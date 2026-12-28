@@ -1,0 +1,27 @@
+{% if cfg.services %}
+<section class="services">
+  <div class="line"><h2>Onboard services</h2><small>No LibertyBridge sign-in required</small></div>
+  <div class="grid">
+    {% for service in cfg.services %}
+    <a class="service" href="{{service.url}}" rel="noreferrer">
+      <span class="tile">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          {% if service.icon == "play" %}
+          <rect x="2" y="4" width="20" height="16" rx="4"/><path d="M10 9l5 3-5 3Z"/>
+          {% elif service.icon == "info" %}
+          <circle cx="12" cy="12" r="10"/><path d="M10 11h2v6m-2 0h4M12 7v.5"/>
+          {% else %}
+          <path d="M9 15l6-6M7 12l-2 2a4 4 0 0 0 6 6l4-4a4 4 0 0 0 0-6M17 12l2-2a4 4 0 0 0-6-6l-4 4a4 4 0 0 0 0 6"/>
+          {% endif %}
+        </svg>
+      </span>
+      <span class="service-label">
+        <strong>{{service.title}}</strong>
+        <small>{{service.domain}}{% if service.url.startswith("http://") %} · <span class="warning">HTTP</span>{% endif %}</small>
+      </span>
+      <span aria-hidden="true">↗</span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}

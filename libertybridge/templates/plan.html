@@ -1,0 +1,22 @@
+<form method="post" class="grid" id="calculator" data-refresh="plan-summary" data-result-target="allocation" action="/admin/settings">{{action("plan")}}
+<section class="panel stack" id="allocation"><h2>Monthly allocation</h2>
+{% set use_tb=plan.total_bytes%1000000000000==0 %}
+<div class="pair"><label>Total data<input type="number" required name="total" min="0.000001" step="any" value="{{plan.total_bytes // 1000000000000 if use_tb else plan.total_bytes / 1000000000}}"></label>
+<label>Unit<select name="unit"><option>TB</option><option {% if not use_tb %}selected{% endif %}>GB</option></select></label></div>
+<div class="pair"><label>Reserve<input name="reserve" type="number" required min="0" step="any" value="{{plan.reserve_value}}"></label>
+<label>Unit<select name="reserve_unit">{% for unit in ('%','GB','TB') %}<option {% if plan.reserve_unit==unit %}selected{% endif %}>{{unit}}</option>{% endfor %}</select></label></div>
+<label>Planned users<input name="users" type="number" min="1" required value="{{plan.users}}"></label>
+<div class="pair"><label>Reset day<select name="day"><option value="0">Last day of month</option>{% for d in range(1,32) %}<option value="{{d}}" {% if plan.day==d %}selected{% endif %}>Day {{d}}</option>{% endfor %}</select></label>
+<label>Time<input type="time" name="clock" required value="{{'%02d:%02d'|format(plan.hour,plan.minute)}}"></label></div>
+<label>Provider time zone<input name="zone" required value="{{plan.zone}}" list="zones"></label>
+<datalist id="zones">{% for zone in ['America/Los_Angeles','America/Anchorage','America/New_York','Pacific/Honolulu','UTC'] %}<option value="{{zone}}"></option>{% endfor %}</datalist>
+<small>Saving applies the new allocation and cycle dates immediately in the preview. Cycle times follow the provider’s local clock.</small>
+<button>Save data plan</button></section>
+<section class="panel stack" id="plan-summary"><div class="eyebrow">Allowance per person</div><output class="number" id="per-user">{{plan.allowance_bytes|gb}} GB</output>
+<div class="line">Reserve <b id="reserved">{{plan.reserve_bytes|gb}} GB</b></div>
+<div class="line">Total allocated <b id="allocated">{{(plan.allowance_bytes * plan.users)|gb}} GB</b></div>
+<div class="line">Unallocated incl. reserve <b id="unused">{{plan.unallocated_bytes|gb}} GB</b></div>
+<p>Uploads and downloads share one allowance. Each share rounds down to 0.01 GB. Signups don’t change the allocation.</p>
+<small>1 TB = 1,000 GB. The provider handles the overall limit. LibertyBridge has no vessel-wide cutoff or rollover.</small>
+<small class="panel-foot">Current reset schedule<br><strong>{{cfg.end|date(plan.zone)}}</strong></small></section>
+</form>

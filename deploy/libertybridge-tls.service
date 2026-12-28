@@ -1,0 +1,30 @@
+[Unit]
+Description=Check and renew the local LibertyBridge TLS identity
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/libertybridge-crew/lan.env
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/libertybridge-crew/lan.env
+ExecStart=/usr/bin/python3 -B -s -E -m libertybridge.portal_tls
+UMask=0077
+WorkingDirectory=/opt/libertybridge/current
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+IPAddressDeny=any
+RestrictNamespaces=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+LimitCORE=0
+ReadWritePaths=/etc/libertybridge-crew
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_NETLINK

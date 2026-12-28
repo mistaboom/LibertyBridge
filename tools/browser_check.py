@@ -1,0 +1,704 @@
+"""Optional Playwright test against a temporary loopback-only copy of the portal."""
+
+import os
+import secrets
+import socket
+import tempfile
+import threading
+import time
+import zipfile
+from unittest.mock import patch
+
+import uvicorn
+from playwright.sync_api import sync_playwright
+
+from libertybridge import admins, state, web
+
+
+def login(page, username, password):
+    form = page.locator('form[action="/login"]')
+    form.locator("[name=username]").fill(username)
+    form.locator("[name=password]").fill(password)
+    form.get_by_role("button", name="Sign in").click()
+    page.wait_for_url("**/dashboard")
+
+
+def check_cards(page, *, stacked=False):
+    """Side-by-side cards share both edges. Stacked cards keep their own heights."""
+    groups = page.locator(".grid").evaluate_all("""grids => grids.map(grid =>
+        [...grid.querySelectorAll(':scope > .panel, :scope > .service')].map(card => {
+            const {left, right, top, bottom} = card.getBoundingClientRect();
+            return {left, right, top, bottom};
+        })
+    ).filter(cards => cards.length > 1)""")
+    assert groups
+    for cards in groups:
+        for left, right in zip(cards, cards[1:]):
+            if stacked:
+                assert left["bottom"] < right["top"] and left["left"] == right["left"]
+                assert left["right"] == right["right"]
+            elif left["left"] < right["left"]:
+                assert left["right"] < right["left"]
+                assert left["top"] == right["top"] and left["bottom"] == right["bottom"], cards
+        if not stacked:
+            assert cards[0]["left"] < cards[1]["left"]
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def open_administration(page):
+    page.wait_for_url("**/dashboard")
+    page.get_by_text("Total usage", exact=False).wait_for()
+    page.get_by_text("Unlimited", exact=True).wait_for()
+    check_cards(page)
+    page.locator("footer").get_by_text("Administrator", exact=True).click()
+    page.wait_for_url("**/admin")
+    page.get_by_role("heading", name="Overview").wait_for()
+
+
+def correct_typed_signature(page, path, full_name, fields=None):
+    form = page.locator(f'form[action="{path}"]')
+    for key, value in (fields or {}).items():
+        form.locator(f"[name={key}]").fill(value)
+    consent = form.locator("[name=agree]")
+    consent.check()
+    typed = form.locator("[name=typed]")
+    submit = form.locator("button:not([type=button])")
+    original = page.url
+    alert = form.locator("#signature-error.form-result[role=alert]")
+    submit.click()
+    alert.wait_for()
+    assert full_name in alert.inner_text()
+    typed.fill(full_name + "x")
+    submit.click()
+    alert.wait_for()
+    assert page.url == original
+    assert typed.evaluate("el => el === document.activeElement")
+    assert typed.get_attribute("aria-invalid") == "true" and full_name in alert.inner_text()
+    assert typed.input_value() == full_name + "x" and consent.is_checked()
+    for key, value in (fields or {}).items():
+        assert form.locator(f"[name={key}]").input_value() == value
+    alert.get_by_role("button", name="Dismiss message").click()
+    alert.wait_for(state="hidden")
+    assert typed.evaluate("el => el === document.activeElement")
+    assert typed.input_value() == full_name + "x" and consent.is_checked()
+    submit.click()
+    alert.wait_for()
+    typed.fill(full_name)
+    alert.wait_for(state="hidden")
+    assert typed.get_attribute("aria-invalid") != "true"
+    with page.expect_response(
+        lambda r: r.url.endswith(path) and r.request.method == "POST"
+    ) as sent:
+        submit.click()
+    assert sent.value.status == 200 and sent.value.request.resource_type == "fetch"
+    page.wait_for_url("**/dashboard")
+
+
+def exercise_overview(page):
+    page.evaluate("window.sameOverview = true")
+    check_cards(page)
+    # Near the two-column breakpoint, some metric labels take a second line.
+    page.set_viewport_size({"width": 750, "height": 900})
+    check_cards(page)
+    for group in page.locator(".stats").all():
+        values = group.locator(".number, strong").evaluate_all(
+            "items => items.map(item => item.getBoundingClientRect().top)"
+        )
+        assert len(values) > 1 and max(values) - min(values) < 1, values
+    page.set_viewport_size({"width": 1340, "height": 880})
+    chart = page.locator(".pace-plot")
+    tooltip = page.locator(".pace-tip")
+    assert page.locator(".pace").get_attribute("data-source") == "sample"
+    if page.locator("tr[data-x]").count() > 1:
+        chart.hover()
+        assert tooltip.is_visible()
+        chart.press("Home")
+        assert chart.get_attribute("aria-valuenow") == "0"
+        chart.press("ArrowRight")
+        assert chart.get_attribute("aria-valuenow") == "1"
+        chart.press("Escape")
+        assert not tooltip.is_visible()
+        page.set_viewport_size({"width": 390, "height": 844})
+        chart.tap()
+        assert "Even pace" in tooltip.inner_text()
+    page.get_by_text("Daily figures").click()
+    page.locator("#crew-preview > summary").click()
+    page.locator(".estimates details summary").first.click()
+    assert page.locator(".estimates details[open] .ranking").is_visible()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("link", name="Recorded", exact=True).click()
+    page.get_by_text("No traffic recorded", exact=False).wait_for()
+    assert not page.locator("#crew-preview").count()
+    page.set_viewport_size({"width": 1340, "height": 880})
+    page.get_by_role("link", name="Sample data", exact=True).click()
+    page.locator("#crew-preview").wait_for()
+    assert page.evaluate("window.sameOverview")
+    if page.locator("tr[data-x]").count() > 1:
+        chart.press("ArrowLeft")
+        tooltip.wait_for()
+    print("PASS  Sample and recorded views, daily totals, crew estimates, keyboard and touch chart")
+
+
+def exercise_rule_tables(page):
+    bypass = page.locator("#bypass")
+    networks = page.locator("#local-networks")
+
+    def add_rule(section, label, address):
+        form = section.locator(":scope > form")
+        form.locator("[name=label]").fill(label)
+        form.locator("[name=address]").fill(address)
+        form.locator("button").click()
+        section.get_by_role("rowheader", name=label, exact=True).wait_for()
+
+    def labels():
+        return bypass.locator("th[scope=row]:visible").all_text_contents()
+
+    # 5A follows 50 in hex. A natural-number sort would compare 5 to 50.
+    add_rule(bypass, "Backup server", "02:10:20:30:40:5A")
+    add_rule(networks, "Local services", "192.0.2.0/24")
+    by_name = bypass.locator("[data-sort=label]")
+    by_address = bypass.locator("[data-sort=address]")
+    assert labels() == ["Backup server", "Test server"]
+    by_name.click()
+    assert labels() == ["Test server", "Backup server"]
+    by_address.click()
+    assert labels() == ["Test server", "Backup server"]
+    by_address.click()
+    assert labels() == ["Backup server", "Test server"]
+    assert networks.locator("th[aria-sort=ascending] [data-sort=label]").count() == 1
+    search = bypass.get_by_role("searchbox")
+    search.fill("server 40:5a")
+    assert labels() == ["Backup server"]
+    assert networks.get_by_role("rowheader", name="Local services").is_visible()
+    search.fill("no match")
+    assert not labels() and bypass.locator("[data-empty]").is_visible()
+    bypass.get_by_text("Show all").click()
+    assert len(labels()) == 2
+
+    page.set_viewport_size({"width": 320, "height": 740})
+    search.fill("server")
+    row = bypass.locator("tbody[data-label='Backup server']")
+    row.locator("[data-expand]").tap()
+    edit = row.locator("form:has([value=edit])")
+    edit.locator("[name=label]").fill("Archive server")
+    edit.locator("[name=address]").fill("bad")
+    edit.locator("button").tap()
+    row.locator("[role=alert]").wait_for()
+    assert edit.locator("[name=label]").input_value() == "Archive server"
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    address = "02:10:20:30:40:01"
+    edit.locator("[name=address]").fill(address)
+    edit.locator("button").tap()
+    updated = bypass.locator("tbody[data-label='Archive server']")
+    updated.locator("[data-expand][aria-expanded=true]").wait_for()
+    assert search.input_value() == "server" and labels() == ["Test server", "Archive server"]
+    assert bypass.locator("th[aria-sort=descending] [data-sort=address]").count() == 1
+    option = page.locator(f"#bypass-macs option[value='{address}']")
+    assert option.count() == 1
+    updated.get_by_role("button", name="Test bypass for Archive server").tap()
+    feedback = updated.locator(".form-result[data-kind=infrastructure]")
+    feedback.wait_for()
+    by_address.tap()
+    assert labels()[0] == "Archive server" and feedback.is_visible()
+    updated.get_by_text("Remove Archive server").click()
+    updated.wait_for(state="detached")
+    assert labels() == ["Test server"] and not option.count()
+    page.set_viewport_size({"width": 1340, "height": 880})
+
+    basic = page.context.browser.new_page(
+        java_script_enabled=False,
+        storage_state=page.context.storage_state(),
+        viewport={"width": 390, "height": 844},
+    )
+    basic.set_default_timeout(5000)
+    basic.goto(page.url)
+    assert not basic.locator("[data-expand]:visible, [data-query]:visible").count()
+    assert basic.locator("#bypass [data-row] [name=label]").is_visible()
+    basic.get_by_text("Remove Local services", exact=True).click()
+    basic.get_by_text("No networks saved.", exact=True).wait_for()
+    basic.get_by_role("button", name="Test bypass for Test server").click()
+    basic.get_by_role("heading", name="Infrastructure", exact=True).wait_for()
+    basic.close()
+    print("PASS  Independent rule tables, hex sorting, search, mobile editing and HTML fallback")
+
+
+def exercise_network(page):
+    # Keep an unrelated draft in the same document throughout local changes.
+    original = page.url
+    draft = page.locator("[name=dns1]")
+    draft.fill("192.0.2.42")
+    add = page.locator("#bypass > form")
+    add.locator("[name=label]").fill("Test server")
+    add.locator("[name=address]").fill("invalid")
+    add.locator("button").click()
+    page.locator("#bypass [role=alert]").wait_for()
+    assert add.locator("[name=label]").input_value() == "Test server"
+    address = "02:10:20:30:40:50"
+    add.locator("[name=address]").fill(address)
+    add.locator("button").click()
+    test = page.get_by_role("button", name="Test bypass for Test server")
+    test.click()
+    result = page.locator("#bypass .form-result[data-kind=infrastructure]")
+    result.wait_for()
+    assert "Bypass confirmed" in result.inner_text()
+    assert page.url == original and draft.input_value() == "192.0.2.42"
+    result.locator("button").click()
+    assert not result.count()
+    exercise_rule_tables(page)
+    page.set_viewport_size({"width": 390, "height": 844})
+    test.tap()
+    result.wait_for()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    simulator = page.locator("#simulator")
+    check = simulator.get_by_text("Check decision")
+    remote = simulator.locator("[name=remote]")
+    mac = simulator.locator("[name=mac]")
+    remote.fill("192.0.2.11")
+    check.click()
+    simulator.locator("[data-kind=blocked]").wait_for()
+    mac.fill("bad")
+    assert not simulator.locator(".form-result").count()
+    check.click()
+    simulator.locator("[role=alert]").wait_for()
+    assert remote.input_value() == "192.0.2.11" and mac.input_value() == "bad"
+    mac.fill(address)
+    check.click()
+    simulator.locator("[data-kind=infrastructure]").wait_for()
+    simulator.locator("select").select_option("fault")
+    check.click()
+    simulator.locator("[data-kind=fault]").wait_for()
+    assert simulator.locator(".form-result").count() == 1
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert page.url == original and draft.input_value() == "192.0.2.42"
+    page.set_viewport_size({"width": 1340, "height": 880})
+    print("PASS  Inline bypass, decision, validation, retry, dismissal and draft preservation")
+
+
+def exercise_accounts(page):
+    page.evaluate("window.sameDirectory = true")
+    badge = page.locator(".tabs .pending-count")
+    banner = page.locator("a.pending-banner")
+    duplicates = page.locator("a[data-duplicates]")
+    reset = page.locator("a[data-reset]")
+    rows = page.locator("tbody[data-row]:visible")
+
+    def usernames():
+        return rows.evaluate_all("rows => rows.map(row => row.dataset.username)")
+
+    assert badge.inner_text().strip() == "1"
+    assert "1 account pending approval" in banner.inner_text().lower()
+    assert not duplicates.is_visible()
+    page.locator("summary").filter(has_text="Test crew").click()
+    page.get_by_text("Add test crew", exact=True).click()
+    page.locator("tbody[data-username=test_pending]").wait_for()
+    assert page.url.endswith("/admin/people")
+    assert badge.inner_text().strip() == "2"
+    assert "2 accounts pending approval" in banner.inner_text().lower()
+    assert rows.count() == 9
+
+    # The applicant has no match. The two Rileys have different middle names.
+    assert not page.locator("tbody[data-username=applicant] .duplicate-flag").count()
+    summary = page.locator("tbody[data-username=test_pending] .account-summary")
+    assert summary.locator("[data-expand]").get_attribute("aria-expanded") == "false"
+    flag = summary.locator(".duplicate-flag")
+    assert flag.is_visible() and "possible duplicate" in flag.inner_text().lower()
+    match = summary.inner_text().lower()
+    assert "test_standard" in match and "active" in match
+    duplicates.click()
+    page.wait_for_url("**/people?status=duplicates")
+    assert usernames() == ["test_pending"]
+    reset.click()
+    page.wait_for_url("**/people")
+    assert rows.count() == 9
+
+    # Compare raw byte counts, including zeros and single- and double-digit GB totals.
+    used = page.locator("th:has(button[data-sort=used])")
+    totals = rows.evaluate_all("rows => rows.map(row => Number(row.dataset.used))")
+    assert len(set(totals)) > 2
+    directions = set()
+    for _ in range(2):
+        used.locator("button").click()
+        direction = used.get_attribute("aria-sort")
+        directions.add(direction)
+        actual = rows.evaluate_all("rows => rows.map(row => Number(row.dataset.used))")
+        assert actual == sorted(totals, reverse=direction == "descending")
+    assert directions == {"ascending", "descending"}
+
+    search = page.locator("input[type=search]")
+    search.fill("RILEY")
+    assert set(usernames()) == {"test_standard", "test_pending"}
+    page.select_option("select[name=status]", "active")
+    assert usernames() == ["test_standard"]
+    page.select_option("select[name=quota]", "custom")
+    assert not usernames()
+    search.fill("test_cust")
+    assert usernames() == ["test_custom"]
+
+    # The banner must replace conflicting filters and order requests oldest first.
+    banner.click()
+    page.wait_for_url("**/people?status=pending")
+    assert usernames() == ["applicant", "test_pending"]
+    assert (
+        page.locator("th:has(button[data-sort=created])").get_attribute("aria-sort") == "ascending"
+    )
+    first = rows.first
+    first.locator("button[data-expand]").click()
+    first.locator("form[action*=review] [name=verified]").check()
+    first.get_by_text("Approve", exact=True).click()
+    page.locator("tbody[data-username=applicant][data-status=active]").wait_for(state="attached")
+    assert page.url.endswith("/admin/people?status=pending")
+    assert badge.inner_text().strip() == "1"
+    assert usernames() == ["test_pending"]
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    first.locator("button[data-expand]").click()
+    matches = first.locator(".match-list")
+    assert matches.is_visible()
+    details = matches.inner_text()
+    assert "Riley Alex Test" in details and "test_standard" in details
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    first.get_by_text("Deny request", exact=True).click()
+    banner.wait_for(state="hidden")
+    assert not badge.is_visible() and not usernames()
+    assert not duplicates.is_visible()
+    reset.click()
+    page.wait_for_url("**/people")
+    assert rows.count() == 9
+    assert not duplicates.is_visible() and not flag.is_visible()
+    assert page.locator("tbody[data-username=applicant]").get_attribute("data-status") == "active"
+    assert (
+        page.locator("tbody[data-username=test_pending]").get_attribute("data-status") == "denied"
+    )
+    custom = page.locator("tbody[data-username=test_custom]")
+    custom.locator("button[data-expand]").click()
+    assert custom.locator("select[name=mode]").input_value() == "custom"
+    search.fill("test_custom")
+    page.select_option("select[name=status]", "active")
+    used.locator("button").click()
+    direction = used.get_attribute("aria-sort")
+    custom.locator("input[name=amount]").fill("15")
+    custom.get_by_text("Save allowance", exact=True).click()
+    page.locator("tbody[data-username=test_custom][data-limit='15000000000']").wait_for()
+    assert page.evaluate("window.sameDirectory")
+    assert used.get_attribute("aria-sort") == direction and usernames() == ["test_custom"]
+    assert (
+        custom.locator("input[name=amount]").is_visible() and search.input_value() == "test_custom"
+    )
+    assert page.locator("select[name=status]").input_value() == "active"
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    # Recovery is a private, dismissible receipt. Do not navigate away or keep it in the DOM.
+    custom.get_by_text("Help with password setup").click()
+    recovery = custom.locator("form[action='/admin/setup']")
+    recovery.locator("input[name=verified]").check()
+    recovery.locator("button").click()
+    page.locator("dialog #setup-code").wait_for()
+    page.get_by_role("button", name="Done").click()
+    page.locator("#setup-code").wait_for(state="detached")
+    assert page.evaluate("window.sameDirectory") and usernames() == ["test_custom"]
+    print(
+        "PASS  Account sorting, combined filters, approval queue, setup receipt and mobile controls"
+    )
+
+
+def exercise_guides(browser, url):
+    page = browser.new_page(viewport={"width": 1280, "height": 850}, has_touch=True)
+    page.set_default_timeout(4000)
+    errors, requests = [], []
+    page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.on("request", lambda request: requests.append(request.url))
+    page.goto(url + "/tips")
+    assert all(resource.startswith(url + "/") for resource in requests)
+    page.evaluate("window.sameGuidePage = true")
+    requests.clear()
+    page.context.set_offline(True)
+    page.locator("[data-guide=iphone]").click()
+    article = page.locator("#iphone")
+    assert article.locator(".guide-topic[open]").count() == 2
+    assert "Back Up This iPhone" in article.inner_text()
+    article.get_by_role("button", name="Expand all").click()
+    assert "Automatically Download" in article.inner_text()
+    assert "Saved to iCloud" in article.inner_text()
+    article.locator('a[href="#media"]').click()
+    assert page.locator("#media").is_visible()
+    page.go_back()
+    article.get_by_role("button", name="Collapse all").click()
+    assert not article.locator(".guide-topic[open]").count()
+    page.set_viewport_size({"width": 320, "height": 740})
+    for guide in page.locator("[data-guide]").all():
+        guide.tap()
+        key = guide.get_attribute("data-guide")
+        current = page.locator(".guide-page:visible")
+        assert current.count() == 1 and current.get_attribute("id") == key
+        assert current.bounding_box()["y"] < 35
+        current.get_by_role("button", name="Expand all").tap()
+        assert not current.locator(".guide-topic:not([open])").count()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        current.locator(".guide-back").tap()
+        assert page.locator("#guides").bounding_box()["y"] < 35
+    assert page.evaluate("window.sameGuidePage") and not errors and not requests, (errors, requests)
+    page.context.set_offline(False)
+    page.goto("about:blank")
+    page.goto(url + "/tips#games")
+    assert page.locator("#games").is_visible()
+    page.locator("#games summary").filter(has_text="Steam").click()
+    page.get_by_text("Only update this game when I launch it", exact=True).wait_for()
+    page.close()
+    basic = browser.new_page(java_script_enabled=False, viewport={"width": 390, "height": 844})
+    basic.set_default_timeout(4000)
+    basic.goto(url + "/tips#mac")
+    assert basic.locator(".guide-page:visible").count() == basic.locator("[data-guide]").count()
+    assert not basic.locator("[data-expand]:visible").count()
+    basic.locator("[data-guide=iphone]").click()
+    assert basic.locator("#iphone").bounding_box()["y"] < 35
+    assert "Low Data Mode" in basic.locator("#iphone").inner_text()
+    basic.close()
+    print("PASS  Offline device guides, touch, history, direct links and script-free navigation")
+
+
+def exercise(browser, url):
+    exercise_guides(browser, url)
+    admin = browser.new_page(viewport={"width": 1340, "height": 880}, has_touch=True)
+    mobile = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
+    errors = []
+    for page in (admin, mobile):
+        page.set_default_timeout(5000)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(url)
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    mobile.get_by_text("Create account", exact=True).click()
+    crew_password = secrets.token_urlsafe()
+    for key, value in dict(
+        first_name="Sample",
+        middle_name="Taylor",
+        last_name="Applicant",
+        username="applicant",
+        password=crew_password,
+        confirm=crew_password,
+    ).items():
+        mobile.fill(f"[name={key}]", value)
+    mobile.check("[name=agree]")
+    mobile.check("[value=drawn]")
+    mobile.get_by_text("Sign and request").click()
+    prompt = mobile.locator("#draw-error.form-result[role=alert]")
+    prompt.wait_for()
+    prompt.get_by_role("button", name="Dismiss message").tap()
+    prompt.wait_for(state="hidden")
+    mobile.locator("canvas").tap()
+    mobile.get_by_text("Sign and request").click()
+    prompt.wait_for()
+    assert mobile.locator("[name=password]").input_value() == crew_password
+    assert mobile.url.endswith("/join") and mobile.locator("[name=agree]").is_checked()
+    loc = mobile.locator("canvas")
+    loc.scroll_into_view_if_needed()
+    box = loc.bounding_box()
+    x, y = box["x"] + 12, box["y"] + 55
+    mobile.mouse.move(x, y)
+    mobile.mouse.down()
+    for dx, dy in [(20, -40), (40, 0), (120, -30), (200, 0)]:
+        mobile.mouse.move(x + dx, y + dy, steps=8)
+    mobile.mouse.up()
+    prompt.wait_for(state="hidden")
+    mobile.get_by_text("Sign and request").click()
+    mobile.get_by_text("Pending approval").wait_for()
+    mobile.get_by_text("Check status", exact=True).click()
+    mobile.get_by_text("Still waiting for approval").wait_for()
+
+    password = secrets.token_urlsafe()
+    with state.database(write=True) as db:
+        admins.bootstrap(
+            db,
+            dict(
+                first_name="Test",
+                last_name="Operator",
+                username="browser-check",
+                password=password,
+                confirm=password,
+            ),
+        )
+    login_form = admin.locator("form[action='/login']")
+    login_form.locator("[name=username]").fill("browser-check")
+    login_form.locator("[name=password]").fill(secrets.token_urlsafe())
+    login_form.get_by_role("button", name="Sign in").click()
+    admin.locator(".login [role=alert]").wait_for()
+    assert (
+        admin.url == url + "/"
+        and login_form.locator("[name=username]").input_value() == "browser-check"
+    )
+    login(admin, "browser-check", password)
+    open_administration(admin)
+    exercise_overview(admin)
+    for section in ("plan", "agreement", "patrol", "network", "site", "administrators", "people"):
+        result = admin.goto(url + "/admin/" + section)
+        assert result.status == 200
+        assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if section in ("plan", "patrol"):
+            check_cards(admin)
+            admin.set_viewport_size({"width": 390, "height": 844})
+            check_cards(admin, stacked=True)
+            admin.set_viewport_size({"width": 1340, "height": 880})
+        if section == "network":
+            exercise_network(admin)
+        if section == "site":
+            admin.evaluate("window.sameSitePage=true")
+            admin.fill("input[name=vessel]", "Unsaved draft")
+            for name in ("Library", "News"):
+                add = admin.locator(".service-editor:has([value=add])")
+                add.locator("[name=title]").fill(name)
+                add.locator("[name=url]").fill("https://" + name.lower() + ".example.test/")
+                add.get_by_text("Add service", exact=True).click()
+                admin.get_by_text(name + ".example.test", exact=False).first.wait_for()
+            admin.get_by_role("button", name="Move News up").click()
+            admin.get_by_text("1. News · Edit").wait_for()
+            assert (
+                admin.evaluate("window.sameSitePage")
+                and admin.input_value("input[name=vessel]") == "Unsaved draft"
+            )
+        if section == "plan":
+            admin.evaluate("window.samePlanPage=true")
+            admin.fill("[name=reserve]", "140")
+            admin.get_by_text("Save data plan").click()
+            admin.locator("#calculator [role=alert]").wait_for()
+            assert admin.input_value("[name=reserve]") == "140"
+            admin.fill("[name=reserve]", "20")
+            assert "28.57" in admin.locator("#per-user").inner_text()
+            admin.get_by_text("Save data plan").click()
+            admin.locator("#saved-message").filter(has_text="Changes saved").wait_for()
+            assert admin.evaluate("window.samePlanPage")
+            admin.fill("[name=reserve]", "25")
+            assert "26.78" in admin.locator("#per-user").inner_text()
+    exercise_accounts(admin)
+    mobile.get_by_role("button", name="Sign out").click()
+    login(mobile, "applicant", crew_password)
+    check_cards(mobile, stacked=True)
+    mobile.set_viewport_size({"width": 820, "height": 900})
+    check_cards(mobile)
+    mobile.set_viewport_size({"width": 390, "height": 844})
+    mobile.evaluate("window.sameCrewPage = true")
+    mobile.get_by_text("Pause internet", exact=True).click()
+    mobile.get_by_text("Resume internet", exact=True).wait_for()
+    assert mobile.evaluate("window.sameCrewPage")
+    assert mobile.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    mobile.locator("footer").get_by_text("Administrator", exact=True).click()
+    mobile.get_by_text("Administrator access is required.", exact=True).wait_for()
+    assert mobile.evaluate("window.sameCrewPage")
+    assert mobile.request.get(url + "/admin").status == 403
+    assert not mobile.get_by_role("heading", name="Overview").count()
+    admin.goto(url + "/admin/patrol")
+    assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    with admin.expect_download() as receipt:
+        admin.get_by_text("Download PDF", exact=False).first.click()
+    assert receipt.value.path().read_bytes().startswith(b"%PDF-")
+    admin.get_by_text("Review and close patrol", exact=True).click()
+    admin.fill("input[name=label]", "Test cruise")
+    admin.fill("input[name=confirm]", "END PATROL")
+    admin.get_by_text("End patrol and save ZIP", exact=True).click()
+    admin.wait_for_url("**/patrol?saved=1")
+    with admin.expect_download() as bundle:
+        admin.get_by_text("Download ZIP", exact=True).click()
+    with zipfile.ZipFile(bundle.value.path()) as archive:
+        assert not archive.testzip()
+        assert len([p for p in archive.namelist() if p.endswith(".pdf")]) == 8
+        assert "patrol.sqlite3" in archive.namelist()
+    admin.get_by_text("Verify or delete archive").click()
+    assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    admin.fill("[name=confirm]", "DELETE")
+    admin.fill("[name=current_password]", password)
+    admin.get_by_text("Delete this ZIP", exact=True).click()
+    admin.get_by_text("Completed patrols will appear", exact=False).wait_for()
+    admin.goto(url + "/admin")
+    admin.get_by_role("link", name="My usage", exact=True).click()
+    admin.get_by_text("Review and sign agreement", exact=True).click()
+    correct_typed_signature(admin, "/accept", "Test Operator")
+    admin.get_by_text("Your devices", exact=True).wait_for()
+    check_cards(admin, stacked=True)
+    admin.set_viewport_size({"width": 1340, "height": 880})
+    open_administration(admin)
+    assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    # The previous patrol is closed. A new applicant can now try the typed path.
+    mobile.goto(url + "/join")
+    new_password = secrets.token_urlsafe()
+    fields = dict(
+        first_name="Jordan",
+        middle_name="Kai",
+        last_name="Example",
+        username="typed-applicant",
+        password=new_password,
+        confirm=new_password,
+    )
+    basic = browser.new_page(java_script_enabled=False)
+    basic.set_default_timeout(5000)
+    basic.goto(url + "/join")
+    for key, value in fields.items():
+        basic.locator(f"[name={key}]").fill(value)
+    basic.locator("[name=agree]").check()
+    basic.locator("[name=typed]").fill("Jordan Kai Exampl")
+    basic.get_by_text("Sign and request").click()
+    fallback = basic.locator("#signature-error.form-result[role=alert]")
+    fallback.wait_for()
+    assert "Jordan Kai Example" in fallback.inner_text()
+    assert not fallback.locator("button").is_visible()
+    assert basic.locator("[name=agree]").is_checked()
+    assert all(not basic.locator(f"[name={key}]").input_value() for key in ("password", "confirm"))
+    basic.close()
+    correct_typed_signature(mobile, "/join", "Jordan Kai Example", fields)
+    mobile.get_by_text("Pending approval").wait_for()
+    mobile.get_by_text("Check status", exact=True).click()
+    mobile.get_by_text("Still waiting for approval").wait_for()
+    pending = mobile.locator("main").inner_text()
+    assert "Bring your ID" in pending and "Test Operator" in pending
+    assert "browser-check" not in pending
+    assert mobile.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert not errors, errors
+    print(
+        "PASS  Typed and drawn signature panels, renewal, script-free signup fallback and approval contacts"
+    )
+    print(
+        "PASS  Shared login, crew access restrictions, approvals, test users, PDF and ZIP "
+        "downloads, archive deletion and administrator dashboard round trip"
+    )
+
+
+def main():
+    if os.geteuid() == 0 or not __debug__:
+        raise SystemExit("Run as a regular user with Python assertions enabled.")
+    with (
+        tempfile.TemporaryDirectory() as work,
+        patch.dict(os.environ, LIBERTYBRIDGE_DATA=work),
+        socket.socket() as sock,
+    ):
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+        server = uvicorn.Server(
+            uvicorn.Config(
+                web.app,
+                host="127.0.0.1",
+                port=port,
+                access_log=False,
+                proxy_headers=False,
+                log_level="warning",
+            )
+        )
+        worker = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        worker.start()
+        try:
+            for _ in range(120):
+                if server.started:
+                    break
+                time.sleep(0.05)
+            if not server.started:
+                raise RuntimeError("No test server")
+            with sync_playwright() as pl:
+                b = pl.chromium.launch(
+                    headless=True, executable_path=os.environ.get("LB_TEST_CHROMIUM")
+                )
+                try:
+                    exercise(b, f"http://127.0.0.1:{port}")
+                finally:
+                    b.close()
+        finally:
+            server.should_exit = True
+            worker.join(10)
+
+
+if __name__ == "__main__":
+    main()

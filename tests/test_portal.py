@@ -1,0 +1,1076 @@
+"""Exercise the portal end to end with independent in-process browser sessions."""
+
+import os
+import unittest
+from collections import deque
+from datetime import UTC, datetime
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from libertybridge import admins, state, web
+from libertybridge.billing import GB, TB, Plan
+
+ORIGIN = "http://127.0.0.1:8787"
+PASSWORD = "test-only passphrase"
+APPLICATION = dict(
+    username="morgan",
+    first_name="Morgan",
+    last_name="Stone",
+    password=PASSWORD,
+    confirm=PASSWORD,
+    version="1",
+    agree="yes",
+    method="typed",
+    typed="Morgan Stone",
+)
+DRAWING = "[[[0,0.8],[0.2,0.1],[0.7,0.7],[1,0.5]]]"
+REVIEWED = "/admin/people?saved=1"
+
+
+class PortalTests(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=directory))
+        self.enterContext(patch.object(web, "attempts", deque()))
+        # Hold the billing cycle fixed across requests, independent of the host clock.
+        clock = self.enterContext(patch.object(state, "datetime", wraps=datetime))
+        clock.now.return_value = datetime(2026, 1, 15, tzinfo=UTC)
+        self.admin = self.browser()
+        self.admin_login = dict(username="operator-test", password=PASSWORD)
+        with state.database(write=True) as db:
+            admins.bootstrap(
+                db,
+                dict(**self.admin_login, first_name="Test", last_name="Operator", confirm=PASSWORD),
+            )
+        self.post(self.admin, "/login", "/dashboard", **self.admin_login)
+        self.member = self.browser()
+
+    def browser(self, start="/"):
+        client = self.enterContext(TestClient(web.app, base_url=ORIGIN, follow_redirects=False))
+        page = self.get(client, start)
+        self.assertIn(self.session(client)["csrf"], page.text)
+        return client
+
+    def session(self, client):
+        with state.database() as db:
+            return web.session(db, client.cookies["lb"])
+
+    def row(self, query, *args):
+        with state.database() as db:
+            return db.execute(query, args).fetchone()
+
+    def check_response(self, response, expected):
+        status = 303 if isinstance(expected, str) else expected
+        self.assertEqual(response.status_code, status, str(response.url))
+        if status == 303:
+            self.assertEqual(response.headers["location"], expected)
+        return response
+
+    def get(self, client, path, expected=200):
+        return self.check_response(client.get(path), expected)
+
+    def post(self, client, path, expected, **fields):
+        form = {"csrf": self.session(client)["csrf"], **fields}
+        return self.check_response(client.post(path, data=form), expected)
+
+    def join(self, client, **fields):
+        self.post(client, "/join", "/dashboard", **(APPLICATION | fields))
+        return self.session(client)["account"]
+
+    def approve(self, uid, expected=REVIEWED, **fields):
+        self.post(
+            self.admin,
+            "/admin/review",
+            expected,
+            id=uid,
+            action="approve",
+            **({"verified": "yes"} | fields),
+        )
+        return self.row("SELECT * FROM accounts WHERE id=?", uid)["person"]
+
+    def test_data_guides_are_local_and_keep_both_iphone_checks_visible(self):
+        page = self.get(self.member, "/tips").text
+        self.assertNotIn("**", page)
+        self.assertNotRegex(page, r'<(?:script|link|img) [^>]*(?:src|href)="(?:https?:)?//')
+        self.assertIn("Next reset", page)
+        self.assertIn("America/Los_Angeles", page)
+        for key in ("iphone", "android", "windows", "mac", "games", "consoles", "media"):
+            self.assertIn(f'data-guide="{key}"', page)
+            self.assertIn(f'id="{key}"', page)
+        iphone = page.split('id="iphone"', 1)[1].split("</article>", 1)[0]
+        for title in ("Turn on Low Data Mode", "Turn off iCloud Backup"):
+            self.assertRegex(
+                iphone, rf'<details class="guide-topic" open>\s*<summary><span>{title}</span>'
+            )
+        self.assertIn("Automatically Download", iphone)
+        self.assertIn("Back Up Now", iphone)
+        self.assertIn("Back ashore", iphone)
+        self.assertEqual(self.row("SELECT count(*) FROM accounts")[0], 0)
+        for asset in ("guides.css", "guides.js"):
+            self.get(self.member, "/static/" + asset)
+
+    def test_public_pages_and_operator_boundary(self):
+        health = self.get(self.member, "/health")
+        self.assertEqual(health.json(), {"status": "ok", "mode": "preview", "enforcement": False})
+        self.assertEqual(health.headers["cache-control"], "no-store")
+        self.get(self.member, "/join")
+        self.get(self.member, "/tips")
+        self.assertTrue(self.get(self.member, "/terms.pdf").content.startswith(b"%PDF-"))
+        self.get(self.member, "/dashboard", "/")
+        self.get(self.member, "/admin", "/")
+        self.post(self.member, "/login", 401, code="obsolete")
+        self.post(self.member, "/admin/settings", "/", action="retire", confirm="END PATROL 1")
+        self.assertEqual(self.row("SELECT patrol FROM settings")[0], 1)
+        for section in (
+            "",
+            "/people",
+            "/plan",
+            "/network",
+            "/agreement",
+            "/patrol",
+            "/site",
+            "/administrators",
+        ):
+            self.get(self.admin, "/admin" + section)
+        self.post(self.admin, "/logout", "/")
+        self.get(self.admin, "/admin", "/")
+
+    def test_forms_require_same_origin_and_session_token(self):
+        self.post(self.member, "/join", 403, csrf=self.session(self.admin)["csrf"], **APPLICATION)
+        self.check_response(self.member.post("/join", data=APPLICATION), 403)
+        valid = dict(APPLICATION, csrf=self.session(self.member)["csrf"])
+        response = self.member.post("/join", data=valid, headers={"origin": "http://example.test"})
+        self.check_response(response, 403)
+        self.check_response(self.member.post("/join", json=valid), 415)
+        self.check_response(self.member.get("/", headers={"host": "example.test"}), 400)
+        self.assertIsNone(self.row("SELECT id FROM accounts"))
+
+    def test_registration_approval_and_private_agreement(self):
+        initial_cookie = self.member.cookies["lb"]
+        self.post(self.member, "/join", 400, **dict(APPLICATION, typed="Different Name"))
+        self.assertIsNone(self.row("SELECT id FROM accounts"))
+        uid = self.join(self.member)
+        self.assertNotEqual(initial_cookie, self.member.cookies["lb"])
+        account = self.row("SELECT * FROM accounts WHERE id=?", uid)
+        self.assertEqual(account["status"], "pending")
+        self.assertNotEqual(account["password_hash"], PASSWORD)
+        self.assertIn("Pending approval", self.get(self.member, "/dashboard").text)
+        self.get(self.admin, "/admin/people")
+        self.post(self.member, "/admin/review", 403, id=uid, action="approve", verified="yes")
+        self.post(
+            self.member, "/device", 404, id=self.session(self.member)["device"], action="pause"
+        )
+        self.assertIsNone(self.approve(uid, 400, verified="no"))
+        self.assertIsNotNone(self.approve(uid))
+        self.approve(uid, 409)
+        self.assertIn("26.78 GB", self.get(self.member, "/dashboard").text)
+        path = f"/record/{uid}/1.pdf"
+        receipt = self.get(self.member, path)
+        self.assertEqual(receipt.headers["content-type"], "application/pdf")
+        self.assertTrue(receipt.content.startswith(b"%PDF-"))
+        self.assertEqual(receipt.content, self.get(self.admin, path).content)
+        self.assertEqual(receipt.content, self.row("SELECT document FROM acceptance")[0])
+        visitor = self.browser()
+        self.get(visitor, path, 403)
+        self.join(visitor, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.get(visitor, path, 403)
+
+    def test_signature_fallback_keeps_safe_fields_and_allows_retry(self):
+        signup = dict(APPLICATION, middle_name="Kai", typed="Morgan Kai Ston")
+        page = self.post(self.member, "/join", 400, **signup).text
+        self.assertIn('action="/join"', page)
+        self.assertNotIn(PASSWORD, page)
+        for field in ("first_name", "middle_name", "last_name", "username"):
+            self.assertRegex(page, f'<input(?=[^>]*name="{field}")[^>]*value="{signup[field]}"')
+        self.assertIn(self.session(self.member)["csrf"], page)
+        for table in ("accounts", "acceptance", "devices"):
+            self.assertIsNone(self.row(f"SELECT 1 FROM {table}"))
+        self.assertEqual(self.row("SELECT last_account FROM settings")[0], 0)
+        uid = self.join(self.member, middle_name="Kai", typed="Morgan Kai Stone")
+        self.approve(uid)
+        self.post(
+            self.admin,
+            "/admin/settings",
+            "/admin/agreement?saved=1",
+            action="publish",
+            version="1",
+            vessel="Test vessel",
+            body="Revised agreement for a new signature.",
+            publish="yes",
+        )
+        renewal = dict(agree="yes", version="2", method="typed", typed="Morgan Kai Ston")
+        retry = self.post(self.member, "/accept", 400, **renewal).text
+        self.assertRegex(retry, r"<details[^>]*open")
+        self.assertIn('action="/accept"', retry)
+        for screen in (page, retry):
+            self.assertRegex(
+                screen,
+                r'<\w+(?=[^>]*class="form-result")(?=[^>]*id="signature-error")[^>]*role="alert"',
+            )
+            self.assertIn("Morgan Kai Stone", screen)
+            self.assertIn('value="Morgan Kai Ston"', screen)
+            self.assertRegex(
+                screen, r'<input(?=[^>]*name="typed")(?=[^>]*aria-invalid="true")[^>]*autofocus'
+            )
+            self.assertRegex(screen, r'<input(?=[^>]*name="agree")[^>]*checked')
+        self.assertIsNone(self.row("SELECT 1 FROM acceptance WHERE version=2"))
+        self.post(self.member, "/accept", "/dashboard", **dict(renewal, typed="Morgan Kai Stone"))
+        self.assertEqual(self.row("SELECT count(*) FROM acceptance WHERE account=?", uid)[0], 2)
+
+    def test_signed_pending_request_shows_enabled_admin_names_only(self):
+        url = "/admin/administrators"
+        secondary = dict(
+            username="extra-reviewer",
+            first_name="Robin",
+            middle_name="Kai",
+            last_name="Example",
+            action="create",
+            password=PASSWORD,
+            confirm=PASSWORD,
+            current_password=PASSWORD,
+        )
+        self.post(self.admin, url, url + "?saved=1", **secondary)
+        self.assertNotIn("Robin Kai Example", self.get(self.member, "/join").text)
+        uid = self.join(self.member)
+        pending = self.get(self.member, "/dashboard").text
+        self.assertIn("Bring your ID", pending)
+        self.assertIn("Test Operator", pending)
+        self.assertIn("Robin Kai Example", pending)
+        self.assertNotIn(self.admin_login["username"], pending)
+        self.assertNotIn(secondary["username"], pending)
+        self.post(
+            self.admin,
+            url,
+            url + "?saved=1",
+            action="disable",
+            username=secondary["username"],
+            current_password=PASSWORD,
+        )
+        pending = self.get(self.member, "/dashboard").text
+        self.assertNotIn("Robin Kai Example", pending)
+        self.assertIn("Test Operator", pending)
+        self.approve(uid)
+        self.assertNotIn("Test Operator", self.get(self.member, "/dashboard").text)
+
+    def test_pending_directory_and_review_redirects(self):
+        directory = "/admin/people"
+        queue = directory + "?status=pending"
+        self.get(self.member, queue, "/")
+        self.assertNotIn('class="pending-banner"', self.get(self.admin, directory).text)
+        first = self.join(self.member)
+        second = self.join(
+            self.browser(), username="second", last_name="Field", typed="Morgan Field"
+        )
+        self.get(self.member, queue, 403)
+        overview = self.get(self.admin, "/admin").text
+        self.assertIn('href="/admin/people?status=pending"', overview)
+        self.assertIn('class="pending-count"', overview)
+        page = self.get(self.admin, queue).text
+        self.assertIn("2 accounts pending approval", page)
+        self.assertIn('aria-sort="ascending"', page)
+        self.assertLess(page.index(f'data-id="{first}"'), page.index(f'data-id="{second}"'))
+        self.assertIn('name="return_status" data-copy-filter="status" value="pending"', page)
+        self.approve(first, REVIEWED + "&status=pending", return_status="pending")
+        page = self.get(self.admin, queue).text
+        self.assertIn("1 account pending approval", page)
+        self.assertRegex(page, f'<tbody data-row data-id="{first}"[^>]*hidden>')
+        self.assertNotRegex(page, f'<tbody data-row data-id="{second}"[^>]*hidden>')
+        self.post(
+            self.admin,
+            "/admin/review",
+            REVIEWED,
+            id=second,
+            action="deny",
+            return_status="pending&extra=1",
+        )
+        page = self.get(self.admin, queue).text
+        self.assertNotIn('class="pending-count"', page)
+        self.assertNotIn('class="pending-banner"', page)
+        self.assertIn("No requests waiting for review.", page)
+        self.assertIn('href="/admin/people" data-reset', page)
+
+    def test_duplicate_review_and_explicit_namesake(self):
+        first = self.join(self.member)
+        other = self.browser()
+        self.post(other, "/join", 409, **dict(APPLICATION, username="MORGAN"))
+        second = self.join(
+            other, username="stone", first_name="Stóne,", last_name="Morgan", typed="Stóne, Morgan"
+        )
+        self.assertIn("Other requests with this name", self.get(self.admin, "/admin/people").text)
+        person = self.approve(first)
+        self.assertIn("Already active as morgan", self.get(self.admin, "/admin/people").text)
+        self.assertIsNone(self.approve(second, 409))
+        self.assertIsNone(self.approve(second, 409, person=person))
+        self.assertNotEqual(self.approve(second, person="new"), person)
+
+    def test_duplicate_filter_follows_pending_pairs_and_suspended_accounts(self):
+        queue = "/admin/people?status=duplicates"
+        saved = REVIEWED + "&status=duplicates"
+        self.get(self.member, queue, "/")
+        first = self.join(self.member)
+        second = self.join(self.browser(), username="another")
+        unrelated = self.join(
+            self.browser(), username="third", last_name="Jones", typed="Morgan Jones"
+        )
+        self.get(self.member, queue, 403)
+        page = self.get(self.admin, queue).text
+        self.assertIn("2 possible duplicates", page)
+        self.assertEqual(page.count('class="duplicate-flag"'), 2)
+        self.assertEqual(page.count("Exact full name"), 2)
+        for uid in (first, second):
+            self.assertNotRegex(page, f'<tbody data-row data-id="{uid}"[^>]*hidden>')
+        self.assertRegex(page, f'<tbody data-row data-id="{unrelated}"[^>]*hidden>')
+        self.approve(first, saved, return_status="duplicates")
+        page = self.get(self.admin, queue).text
+        self.assertIn("1 possible duplicate", page)
+        self.assertIn("morgan · Active", page)
+        self.post(self.admin, "/admin/review", REVIEWED, id=first, action="suspend")
+        page = self.get(self.admin, queue).text
+        self.assertIn("morgan · Suspended", page)
+        self.assertIn("Suspended as morgan", page)
+        self.assertNotIn("Already active as morgan", page)
+        self.assertIsNone(self.approve(second, 409))
+        self.post(
+            self.admin, "/admin/review", saved, id=second, action="deny", return_status="duplicates"
+        )
+        page = self.get(self.admin, queue).text
+        self.assertIn("1 account pending approval", page)
+        self.assertNotIn('class="duplicate-flag"', page)
+        self.assertNotIn("a data-duplicates", page)
+
+    def test_denial_removes_credentials_and_sessions(self):
+        uid = self.join(self.member, method="drawn", drawn=DRAWING)
+        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="deny")
+        self.assertIsNone(self.session(self.member))
+        self.get(self.member, "/dashboard", "/")
+        self.post(self.member, "/login", 401, username="morgan", password=PASSWORD)
+        self.assertIsNone(self.row("SELECT password_hash FROM accounts WHERE id=?", uid)[0])
+        self.approve(uid, 409)
+
+    def test_device_ownership_pause_forget_and_suspension(self):
+        uid = self.join(self.member)
+        person = self.approve(uid)
+        phone = self.browser()
+        credentials = dict(username="morgan", password=PASSWORD)
+        self.post(phone, "/login", 401, username="morgan", password="wrong")
+        self.post(phone, "/login", "/dashboard", **credentials)
+        device = self.session(phone)["device"]
+        self.assertNotEqual(self.session(self.member)["device"], device)
+        other = self.browser()
+        self.approve(
+            self.join(
+                other, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers"
+            )
+        )
+        self.post(other, "/device", 404, id=device, action="forget")
+        self.post(self.member, "/device", "/dashboard", id=device, action="name", name="My phone")
+        self.assertIn("My phone", self.get(self.member, "/dashboard").text)
+        primary = self.session(self.member)["device"]
+        with state.database(write=True) as db:
+            start = state.config(db)["start"]
+            db.executemany(
+                "INSERT INTO usage VALUES(?,?,?,?,?)",
+                [
+                    (person, primary, start, 2 * GB, 0),
+                    (person, device, start, 0, GB),
+                ],
+            )
+        for client in (self.member, phone):
+            self.assertIn("23.78 GB", self.get(client, "/dashboard").text)
+        for action, paused in (("pause", 1), ("resume", 0)):
+            self.post(self.member, "/device", "/dashboard", id=device, action=action)
+            self.assertEqual(self.row("SELECT paused FROM devices WHERE id=?", device)[0], paused)
+        self.post(self.member, "/device", "/dashboard", id=device, action="forget")
+        self.get(phone, "/dashboard", "/")
+        dashboard = self.get(self.member, "/dashboard").text
+        self.assertNotIn("My phone", dashboard)
+        self.assertIn("23.78 GB", dashboard)
+        self.assertIn("2.00 GB up · 1.00 GB down", dashboard)
+        self.assertIn("2.00 GB this cycle", dashboard)
+        self.assertIn("Wed, Dec 31", dashboard)
+        self.post(
+            self.admin, "/admin/review", REVIEWED, id=uid, action="quota", mode="custom", amount="2"
+        )
+        self.assertIn("Allowance exhausted", self.get(self.member, "/dashboard").text)
+        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="suspend")
+        self.get(self.member, "/dashboard", "/")
+        self.post(self.member, "/login", 403, **credentials)
+        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="restore")
+        self.post(self.member, "/login", "/dashboard", **credentials)
+        self.get(self.member, "/dashboard")
+
+    def test_plan_validation_and_individual_allowances(self):
+        fields = dict(
+            action="plan",
+            total="4",
+            unit="TB",
+            reserve="1000",
+            reserve_unit="GB",
+            users="100",
+            day="15",
+            clock="03:25",
+            zone="UTC",
+        )
+        self.post(self.admin, "/admin/settings", 400, **dict(fields, reserve="4000"))
+        with state.database() as db:
+            self.assertEqual(state.config(db)["plan"], Plan())
+        self.post(self.admin, "/admin/settings", "/admin/plan?saved=1", **fields)
+        with state.database() as db:
+            expected = Plan(4 * TB, 100, "GB", "1000", "UTC", 15, 3, 25)
+            self.assertEqual(state.config(db)["plan"], expected)
+        uid = self.join(self.member)
+        self.approve(uid)
+        for mode, label in (
+            ("custom", "1.50 GB"),
+            ("unlimited", "Unlimited"),
+            ("standard", "30.00 GB"),
+        ):
+            self.post(
+                self.admin,
+                "/admin/review",
+                REVIEWED,
+                id=uid,
+                action="quota",
+                mode=mode,
+                amount="1.50",
+            )
+            self.assertIn(label, self.get(self.member, "/dashboard").text)
+
+    def test_inline_checks_use_the_same_decisions_and_reject_unauthorized_posts(self):
+        headers = {"Accept": "application/json", "Origin": ORIGIN}
+        fields = dict(csrf=self.session(self.admin)["csrf"], state="guest", remote="198.51.100.1")
+        path = "/admin/check"
+        result = self.admin.post(path, data=fields, headers=headers)
+        self.assertEqual(result.headers["cache-control"], "no-store")
+        self.assertEqual(result.json()["decision"], "blocked")
+        normal = self.post(self.admin, path, 200, **fields)
+        self.assertIn(result.json()["message"], normal.text)
+        self.post(
+            self.admin,
+            "/admin/settings",
+            "/admin/network?saved=1",
+            action="infrastructure",
+            label="Test",
+            address="02:00:00:00:00:02",
+        )
+        allowed = self.admin.post(path, data=dict(fields, mac="02:00:00:00:00:02"), headers=headers)
+        self.assertEqual(allowed.json()["decision"], "infrastructure")
+        for bad in (dict(mac="broken"), dict(remote="not-an-address"), dict(state="no")):
+            response = self.admin.post(path, data=fields | bad, headers=headers)
+            self.assertEqual(response.status_code, 400)
+            self.assertEqual(set(response.json()), {"message"})
+        for changes, origin in ((dict(csrf=""), ORIGIN), ({}, "http://invalid.test")):
+            denied = self.admin.post(
+                path, data=fields | changes, headers=dict(headers, Origin=origin)
+            )
+            self.assertEqual(denied.status_code, 403)
+            self.assertEqual(set(denied.json()), {"message"})
+        self.join(self.member)
+        forbidden = self.member.post(
+            path, data=dict(fields, csrf=self.session(self.member)["csrf"]), headers=headers
+        )
+        self.assertEqual(forbidden.status_code, 403)
+        self.assertNotIn("decision", forbidden.json())
+
+    def test_inline_errors_roll_back_and_session_cookies_rotate(self):
+        headers = {"Accept": "application/json"}
+        original = self.member.cookies["lb"]
+        fields = dict(APPLICATION, csrf=self.session(self.member)["csrf"])
+        last = self.row("SELECT last_account FROM settings")[0]
+        failed = self.member.post("/join", headers=headers, data=dict(fields, typed="Wrong name"))
+        self.assertEqual(failed.status_code, 400)
+        self.assertEqual(set(failed.json()), {"message"})
+        self.assertNotIn(PASSWORD, failed.text)
+        self.assertEqual(self.row("SELECT last_account FROM settings")[0], last)
+        self.assertIsNone(self.row("SELECT id FROM accounts"))
+        ok = self.member.post("/join", headers=headers, data=fields)
+        self.assertEqual(ok.json(), {"location": "/dashboard"})
+        self.assertNotEqual(self.member.cookies["lb"], original)
+        self.assertIn("Pending approval", self.get(self.member, "/dashboard").text)
+
+    def test_policy_changes_affect_simulation_without_recording_usage(self):
+        saved = "/admin/network?saved=1"
+        rule = dict(action="network", label="Crew LAN", address="192.168.5.0/24")
+        self.post(self.admin, "/admin/settings", 400, **dict(rule, address="0.0.0.0/0"))
+        self.post(self.admin, "/admin/settings", saved, **rule)
+        self.post(self.admin, "/admin/settings", 400, **rule)
+        self.post(
+            self.admin,
+            "/admin/settings",
+            saved,
+            action="infrastructure",
+            address="02-ab-00-00-00-01",
+            label="Router",
+        )
+        self.assertIn("02:AB:00:00:00:01", self.get(self.admin, "/admin/network").text)
+        peer = dict(remote="192.168.5.30", state="guest")
+        self.post(self.member, "/admin/check", "/", **peer)
+        self.assertIn("<h1>Local</h1>", self.post(self.admin, "/admin/check", 200, **peer).text)
+        rule_id = self.row("SELECT id FROM policy WHERE category='network'")[0]
+        self.post(
+            self.admin,
+            "/admin/settings",
+            409,
+            action="remove",
+            id=rule_id,
+            category="network",
+            address="192.168.6.0/24",
+        )
+        self.post(
+            self.admin,
+            "/admin/settings",
+            saved,
+            action="remove",
+            id=rule_id,
+            category="network",
+            address=rule["address"],
+        )
+        for mac, decision in (("", "Blocked"), ("02:ab:00:00:00:01", "Infrastructure")):
+            result = self.post(self.admin, "/admin/check", 200, mac=mac, **peer)
+            self.assertIn(f"<h1>{decision}</h1>", result.text)
+        self.assertIsNone(self.row("SELECT * FROM usage"))
+
+    def test_new_terms_require_current_signature_and_preserve_prior_receipt(self):
+        uid = self.join(self.member)
+        self.approve(uid)
+        prior = self.get(self.member, f"/record/{uid}/1.pdf").content
+        applicant = self.browser()
+        pending = self.join(
+            applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers"
+        )
+        changes = dict(
+            action="publish",
+            version="1",
+            vessel="Test vessel",
+            body="Updated agreement for this patrol.",
+            publish="yes",
+        )
+        self.post(self.admin, "/admin/settings", "/admin/agreement?saved=1", **changes)
+        self.post(self.admin, "/admin/settings", 409, **changes)
+        self.approve(pending, 409)
+        self.post(
+            self.member, "/device", 409, id=self.session(self.member)["device"], action="pause"
+        )
+        self.assertIn(changes["body"], self.get(self.member, "/dashboard").text)
+        signature = dict(agree="yes", version="2", method="drawn", drawn=DRAWING)
+        self.post(self.member, "/accept", 409, **dict(signature, version="1"))
+        self.post(self.member, "/accept", 400, **dict(signature, drawn="[]"))
+        self.post(self.member, "/accept", "/dashboard", **signature)
+        self.post(self.member, "/accept", 409, **signature)
+        self.post(applicant, "/accept", "/dashboard", **signature)
+        self.approve(pending)
+        for account in (uid, pending):
+            record = self.row("SELECT * FROM acceptance WHERE account=? AND version=2", account)
+            self.assertEqual(record["method"], "drawn")
+            self.assertTrue(record["document"].startswith(b"%PDF-"))
+        self.assertEqual(prior, self.get(self.member, f"/record/{uid}/1.pdf").content)
+        self.post(
+            self.admin,
+            "/admin/settings",
+            "/admin/patrol?saved=1",
+            action="retire",
+            current="1",
+            confirm="END PATROL",
+        )
+        self.assertNotIn(f"/record/{pending}/1.pdf", self.get(self.admin, "/admin/patrol").text)
+
+    def test_patrol_relink_preserves_only_current_cycle_usage(self):
+        uid = self.join(self.member)
+        person = self.approve(uid)
+        device = self.session(self.member)["device"]
+        receipt = f"/record/{uid}/1.pdf"
+        original = self.get(self.member, receipt).content
+        # Only the future collector writes usage. Seed both cycle boundaries directly.
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            db.executemany(
+                "INSERT INTO usage VALUES(?,?,?,?,?)",
+                [
+                    (person, device, "2025-12-31T23:59:59+00:00", 10 * GB, 0),
+                    (person, device, cfg["start"], GB, 2 * GB),
+                    (person, device, cfg["end"], GB, 4 * GB),
+                ],
+            )
+        self.post(self.admin, "/admin/settings", 400, action="retire", confirm="END PATROL 2")
+        self.get(self.member, "/dashboard")
+        self.post(
+            self.admin,
+            "/admin/settings",
+            "/admin/patrol?saved=1",
+            action="retire",
+            current="1",
+            confirm="END PATROL",
+        )
+        self.get(self.member, "/dashboard", "/")
+        self.post(self.member, "/login", 401, username="morgan", password=PASSWORD)
+        self.assertEqual(self.row("SELECT revoked FROM devices WHERE id=?", device)[0], 1)
+        old = self.row("SELECT * FROM accounts WHERE id=?", uid)
+        self.assertEqual(old["status"], "archived")
+        self.assertIsNone(old["password_hash"])
+        self.get(self.admin, "/admin/patrol")
+        self.assertTrue(original.startswith(b"%PDF-"))
+        self.get(self.admin, receipt, 404)
+        new_id = self.join(self.member)
+        page = self.get(self.admin, "/admin/people").text
+        self.assertIn("Returning crew", page)
+        self.assertNotIn('class="duplicate-flag"', page)
+        self.get(self.member, receipt, 403)
+        self.assertIsNone(self.approve(new_id, 409))
+        self.assertEqual(self.approve(new_id, person=person), person)
+        with state.database() as db:
+            account = db.execute("SELECT * FROM accounts WHERE id=?", (new_id,)).fetchone()
+            balance = state.balance(db, state.config(db), account)
+            self.assertEqual(balance["used"], 3 * GB)
+            self.assertEqual(balance["left"], Plan().allowance_bytes - 3 * GB)
+        self.assertIn("23.78", self.get(self.member, "/dashboard").text)
+
+    def setup_code(self, **fields):
+        receipt = self.post(self.admin, "/admin/setup", 200, verified="yes", **fields)
+        return receipt.text.split('id="setup-code" class="box">')[1].split("<")[0]
+
+    def test_operator_creation_still_needs_signature_and_approval(self):
+        name = dict(action="add", username="crew", first_name="Test", last_name="Crew")
+        self.post(self.member, "/admin/setup", "/", verified="yes", **name)
+        self.post(self.admin, "/admin/setup", 400, **name)
+        code = self.setup_code(**name)
+        uid = self.row("SELECT id FROM accounts")[0]
+        self.assertIsNone(self.approve(uid, 409))
+        self.get(self.member, "/setup")
+        self.post(
+            self.member,
+            "/setup",
+            "/dashboard",
+            code=code,
+            username="crew",
+            password=PASSWORD,
+            confirm=PASSWORD,
+        )
+        self.assertIsNone(self.approve(uid, 409))
+        self.post(
+            self.member,
+            "/accept",
+            "/dashboard",
+            version=1,
+            method="typed",
+            agree="yes",
+            typed="Test  Crew",
+        )
+        self.assertIsNotNone(self.approve(uid))
+
+    def test_recovery_ends_old_sessions_and_keeps_allowance(self):
+        uid = self.join(self.member)
+        person = self.approve(uid)
+        device = self.session(self.member)["device"]
+        with state.database(write=True) as db:
+            db.execute(
+                "INSERT INTO usage VALUES(?,?,?,?,?)",
+                (person, device, state.config(db)["start"], 2 * GB, GB),
+            )
+        fields = dict(action="recover", id=uid)
+        original = self.setup_code(**fields)
+        code = self.setup_code(**fields)
+        other = self.browser("/setup")
+        new_password = "replacement passphrase"
+        creds = dict(username="morgan", password=new_password, confirm=new_password)
+        self.post(other, "/setup", 403, code=original, **creds)
+        self.post(other, "/setup", "/dashboard", code=code, **creds)
+        self.assertIsNone(self.session(self.member))
+        self.assertIn("23.78 GB", self.get(other, "/dashboard").text)
+        self.assertEqual(self.row("SELECT revoked FROM devices WHERE id=?", device)[0], 1)
+        fresh = self.browser()
+        self.post(fresh, "/setup", 403, code=code, **creds)
+        self.post(fresh, "/login", 401, username="morgan", password=PASSWORD)
+        self.post(fresh, "/login", "/dashboard", username="morgan", password=new_password)
+
+    def test_setup_expiry_and_suspension(self):
+        uid = self.join(self.member)
+        self.approve(uid)
+        fields = dict(action="recover", id=uid)
+        code = self.setup_code(**fields)
+        with state.database(write=True) as db:
+            db.execute("UPDATE password_setup SET expires=0")
+        self.post(
+            self.browser(),
+            "/setup",
+            403,
+            code=code,
+            username="morgan",
+            password=PASSWORD,
+            confirm=PASSWORD,
+        )
+        self.setup_code(**fields)
+        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="suspend")
+        self.assertIsNone(self.row("SELECT * FROM password_setup"))
+        self.post(self.admin, "/admin/setup", 409, verified="yes", **fields)
+
+    def test_administrators_persist_and_revocation_ends_sessions(self):
+        url = "/admin/administrators"
+        success = url + "?saved=1"
+        secondary = dict(
+            username="second",
+            first_name="Alex",
+            middle_name="Sam",
+            last_name="Reed",
+            action="create",
+            password=PASSWORD,
+            confirm=PASSWORD,
+            current_password=PASSWORD,
+        )
+        self.post(self.member, url, "/", **secondary)
+        self.post(self.admin, url, 401, **dict(secondary, current_password="bad"))
+        self.post(self.admin, url, success, **secondary)
+        self.post(self.admin, url, 409, **secondary)
+        self.assertIn("Alex Sam Reed", self.get(self.admin, url).text)
+        with state.database(write=True) as db:
+            with self.assertRaises(web.Problem):
+                admins.bootstrap(db, dict(secondary, username="nope"))
+        second = self.browser()
+        self.post(second, "/login", "/dashboard", username="second", password=PASSWORD)
+        self.join(self.member)
+        self.post(
+            self.admin,
+            "/admin/settings",
+            "/admin/patrol?saved=1",
+            action="retire",
+            current="1",
+            confirm="END PATROL",
+        )
+        self.get(second, "/admin")
+        self.post(second, url, 409, action="disable", username="second", current_password=PASSWORD)
+        self.post(
+            self.admin, url, success, action="disable", username="second", current_password=PASSWORD
+        )
+        self.get(second, "/admin", "/")
+        self.post(second, "/login", 401, username="second", password=PASSWORD)
+        self.post(
+            self.admin, url, success, action="enable", username="second", current_password=PASSWORD
+        )
+        self.post(second, "/login", "/dashboard", username="second", password=PASSWORD)
+
+    def test_admin_password_change(self):
+        value = "a replacement test credential"
+        self.post(
+            self.admin,
+            "/admin/administrators",
+            "/",
+            action="password",
+            current_password=PASSWORD,
+            password=value,
+            confirm=value,
+        )
+        self.assertIsNone(self.session(self.admin))
+        client = self.browser()
+        self.post(client, "/login", 401, **self.admin_login)
+        self.post(client, "/login", "/dashboard", **dict(self.admin_login, password=value))
+
+    def test_cutter_configuration_keeps_signed_history(self):
+        uid = self.join(self.member)
+        self.approve(uid)
+        prior = self.get(self.member, f"/record/{uid}/1.pdf").content
+        self.post(
+            self.admin,
+            "/admin/settings",
+            "/admin/site?saved=1",
+            action="service",
+            operation="add",
+            title="Media library",
+            url="https://media.example.org/",
+            icon="play",
+        )
+        old = self.row("SELECT body FROM terms WHERE version=1")[0]
+        self.post(
+            self.admin,
+            "/admin/settings",
+            "/admin/site?saved=1",
+            action="publish",
+            origin="site",
+            version=1,
+            vessel="Test cutter",
+            publish="yes",
+            body="Should be ignored",
+        )
+        self.assertEqual(self.row("SELECT body FROM terms WHERE version=2")[0], old)
+        new = self.browser()
+        page = self.get(new, "/").text
+        self.assertIn("Test cutter", page)
+        self.assertIn("https://media.example.org/", page)
+        self.assertEqual(self.get(self.member, f"/record/{uid}/1.pdf").content, prior)
+
+    def test_apply_needs_valid_saved_settings_confirmation_and_password(self):
+        from libertybridge import appliance
+
+        url = "/admin/apply-network"
+        draft = dict(
+            action="ipconfig",
+            mode="static",
+            address="192.168.10.8",
+            prefix="24",
+            gateway="192.168.10.1",
+            dns1="192.168.10.2",
+        )
+        self.post(self.admin, "/admin/settings", "/admin/network?saved=1", **draft)
+        raw = self.row("SELECT ipconfig FROM settings")[0]
+        form = dict(draft=raw, revision="a" * 64, confirm="yes", current_password=PASSWORD)
+        with (
+            patch.dict(os.environ, LB_ENABLE_NETWORK="1"),
+            patch.object(appliance, "apply_saved", return_value=True) as apply,
+        ):
+            self.post(self.member, url, "/", **form)
+            self.post(self.admin, url, 409, **dict(form, confirm=""))
+            self.post(self.admin, url, 409, **dict(form, draft="{}"))
+            self.post(self.admin, url, 401, **dict(form, current_password="wrong"))
+            apply.assert_not_called()
+            self.post(self.admin, url, "/admin/network?applied=1", **form)
+            apply.assert_called_once()
+            self.assertEqual(apply.call_args.args[0].dns1, "192.168.10.2")
+            self.assertIsNone(self.row("SELECT ipconfig FROM settings")[0])
+
+    def test_admin_sign_in_shares_one_session_with_usage(self):
+        self.post(self.member, "/login", "/dashboard", **self.admin_login)
+        self.get(self.member, "/admin")
+        self.get(self.member, "/", "/dashboard")
+        screen = self.get(self.member, "/dashboard").text
+        self.assertIn("Sign as Test Operator", screen)
+        self.assertIn("Total usage", screen)
+        self.assertIn("Unlimited", screen)
+        self.post(
+            self.member,
+            "/accept",
+            "/dashboard",
+            agree="yes",
+            version="1",
+            method="typed",
+            typed="Test Operator",
+        )
+        sid = self.session(self.member)
+        with state.database(write=True) as db:
+            person = db.execute(
+                "SELECT person FROM accounts WHERE id=?", (sid["account"],)
+            ).fetchone()[0]
+            db.execute(
+                "INSERT INTO usage VALUES(?,?,?,?,?)",
+                (person, sid["device"], state.now(), 3 * GB, 2 * GB),
+            )
+        self.post(self.admin, "/admin/my-usage", "/dashboard")
+        self.assertEqual(self.session(self.admin)["account"], sid["account"])
+        self.get(self.admin, "/admin")
+        screen = self.get(self.admin, "/dashboard").text
+        self.assertIn("Unlimited", screen)
+        self.assertIn("5.00 GB", screen)
+        self.assertNotIn("Sign as", screen)
+
+    def test_zip_access_download_delete_and_no_recycled_records(self):
+        import hashlib
+        import io
+        import json
+        import zipfile
+
+        uid = self.join(self.member)
+        url = f"/record/{uid}/1.pdf"
+        pdf = self.get(self.admin, url)
+        self.assertIn("attachment", pdf.headers["content-disposition"])
+        self.assertIn(url, self.get(self.admin, "/admin/patrol").text)
+        close = dict(action="retire", current="1", confirm="END PATROL", label="Summer / East")
+        self.post(self.admin, "/admin/settings", "/admin/patrol?saved=1", **close)
+        self.get(self.admin, url, 404)
+        self.assertIsNone(self.row("SELECT * FROM acceptance"))
+        self.post(self.admin, "/admin/settings", 409, **close)
+        state.init()
+        archive = self.row("SELECT label,sha256 FROM patrol_archives")
+        self.assertEqual(archive["label"], close["label"])
+        path = f"/admin/archives/{archive['sha256']}.zip"
+        self.assertIn(path, self.get(self.admin, "/admin/patrol").text)
+        self.get(self.member, path, "/")
+        response = self.get(self.admin, path)
+        self.assertEqual(response.headers["content-type"], "application/zip")
+        self.assertEqual(hashlib.sha256(response.content).hexdigest(), archive["sha256"])
+        with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
+            self.assertIsNone(bundle.testzip())
+            self.assertEqual(json.loads(bundle.read("manifest.json"))["label"], close["label"])
+            self.assertIn("patrol.sqlite3", bundle.namelist())
+            self.assertEqual(pdf.content, bundle.read(f"agreements/account-{uid:06d}-v0001.pdf"))
+        delete = dict(archive=archive["sha256"], confirm="DELETE", current_password=PASSWORD)
+        endpoint = "/admin/archives/delete"
+        self.post(self.admin, endpoint, 401, **dict(delete, current_password="bad"))
+        self.post(self.admin, endpoint, 400, **dict(delete, confirm=""))
+        self.post(self.admin, endpoint, 403, **dict(delete, csrf="bad"))
+        self.get(self.admin, path)
+        self.post(self.admin, endpoint, "/admin/patrol?saved=1", **delete)
+        self.get(self.admin, path, 404)
+        self.get(self.admin, url, 404)
+        self.assertIsNone(self.row("SELECT * FROM patrol_archives"))
+
+    def test_broken_export_keeps_live_patrol(self):
+        close = dict(action="retire", current="1", confirm="END PATROL")
+        self.post(self.admin, "/admin/settings", 409, **close)
+        uid = self.join(self.member)
+        self.approve(uid)
+        with patch("libertybridge.archive.build_patrol", side_effect=OSError):
+            self.post(self.admin, "/admin/settings", 503, **close)
+        self.assertIsNone(self.row("SELECT * FROM patrol_archives"))
+        self.assertEqual(self.session(self.member)["account"], uid)
+        self.get(self.member, f"/record/{uid}/1.pdf")
+        self.assertEqual(self.row("SELECT patrol FROM settings")[0], 1)
+
+    def test_sample_overview_is_read_only_and_defaults_to_recorded_when_populated(self):
+        self.get(self.member, "/admin?view=sample&crew=1", "/")
+        self.approve(self.join(self.member))
+        self.get(self.member, "/admin?view=sample&crew=1", 403)
+        home = self.get(self.admin, "/admin").text
+        self.assertIn('data-source="sample"', home)
+        self.assertIn("Billing cycle usage", home)
+        self.assertIn("Appliance health", home)
+        self.assertIn('href="/admin/network#bypass"', home)
+        preview = self.get(self.admin, "/admin?view=sample&crew=1").text
+        self.assertIn('id="crew-preview" open', preview)
+        self.assertIn("Instagram", preview)
+        self.assertIn("16.00 GB", preview)
+        self.assertNotIn("Instagram", self.get(self.member, "/dashboard").text)
+        recorded = self.get(self.admin, "/admin?view=recorded").text
+        self.assertIn("No traffic recorded this cycle", recorded)
+        self.assertNotIn("Instagram", recorded)
+        for table in ("usage", "service_usage", "infrastructure_usage"):
+            self.assertEqual(self.row("SELECT count(*) FROM " + table)[0], 0)
+        with state.database(write=True) as db:
+            db.execute(
+                "INSERT INTO infrastructure_usage VALUES(?,?,?)", (state.now(), 4 * TB, 2 * TB)
+            )
+        recorded = self.get(self.admin, "/admin").text
+        self.assertIn('data-source="recorded"', recorded)
+        self.assertIn("Over plan", recorded)
+        self.assertIn("6.00 TB", recorded)
+        self.assertIn("above pace", recorded)
+        self.assertNotIn("Instagram", recorded)
+        self.assertIn('data-source="sample"', self.get(self.admin, "/admin?view=sample").text)
+        self.assertEqual(
+            tuple(self.row("SELECT uploaded,downloaded FROM infrastructure_usage")),
+            (4 * TB, 2 * TB),
+        )
+
+    def test_sample_switch_and_archive_are_isolated(self):
+        real = self.join(self.member)
+        post = "/admin/test-crew"
+        saved = "/admin/people?saved=1"
+        self.post(self.admin, post, saved, current="1", action="create")
+        self.post(self.admin, post, 409, current="1", action="switch", id=real)
+        test = self.row("SELECT id FROM accounts WHERE username='test_over'")[0]
+        self.post(self.admin, post, "/dashboard", current="1", action="switch", id=test)
+        self.get(self.admin, "/admin", 403)
+        personal = self.get(self.admin, "/dashboard").text
+        self.assertIn("Allowance exhausted", personal)
+        for item in ("Usage by service", "Instagram", "Unclassified", "Daily usage"):
+            self.assertIn(item, personal)
+        self.assertNotIn("WhatsApp", personal)
+        self.post(self.admin, "/logout", "/")
+        self.get(self.admin, "/")
+        self.post(self.admin, "/login", "/dashboard", **self.admin_login)
+        self.post(self.admin, post, 400, current="1", action="clear")
+        self.post(
+            self.admin,
+            "/admin/settings",
+            "/admin/patrol?saved=1",
+            current="1",
+            confirm="END PATROL",
+            action="retire",
+        )
+        self.assertEqual(self.row("SELECT agreements FROM patrol_archives")[0], 8)
+        self.assertEqual(self.row("SELECT count(*) FROM usage")[0], 0)
+        self.assertEqual(self.row("SELECT status FROM accounts WHERE id=?", real)[0], "archived")
+        self.assertIsNone(self.row("SELECT * FROM accounts WHERE is_sample=1"))
+
+    def test_common_login_footer_and_unprivileged_request_fields(self):
+        public = self.get(self.member, "/").text
+        self.assertIn('action="/login"', public)
+        self.assertIn('href="/join"', public)
+        self.assertNotIn('href="/admin"', public)
+        self.get(self.member, "/operator", "/")
+        self.get(self.member, "/login", "/")
+        self.post(self.member, "/operator", 404, **self.admin_login)
+        self.post(
+            self.member, "/join", 409, **dict(APPLICATION, username=self.admin_login["username"])
+        )
+        uid = self.join(
+            self.member,
+            administrator="operator-test",
+            operator="operator-test",
+            role="admin",
+            is_sample="1",
+        )
+        self.assertIsNone(self.row("SELECT administrator FROM accounts WHERE id=?", uid)[0])
+        self.assertIsNone(self.session(self.member)["operator"])
+        self.get(self.member, "/", "/dashboard")
+        self.approve(uid)
+        self.assertIn('href="/admin"', self.get(self.member, "/dashboard").text)
+        self.get(self.member, "/admin", 403)
+        self.get(self.member, "/admin/administrators", 403)
+        self.post(
+            self.member,
+            "/admin/administrators",
+            403,
+            action="create",
+            username="bad",
+            current_password=PASSWORD,
+        )
+        self.post(self.member, "/logout", "/")
+        self.get(self.member, "/")
+        self.post(
+            self.member,
+            "/login",
+            "/dashboard",
+            username="morgan",
+            password=PASSWORD,
+            operator="operator-test",
+        )
+        self.get(self.member, "/admin", 403)
+        self.get(self.member, "/dashboard")
+
+    def test_single_session_recovers_after_closure_and_rechecks_role(self):
+        before = self.get(self.admin, "/dashboard")
+        self.assertIn('href="/admin"', before.text)
+        previous = self.session(self.admin)
+        self.assertIsNotNone(previous["device"])
+        self.assertIn('href="/dashboard"', self.get(self.admin, "/admin").text)
+        self.post(
+            self.admin,
+            "/admin/settings",
+            "/admin/patrol?saved=1",
+            action="retire",
+            current="1",
+            confirm="END PATROL",
+        )
+        self.get(self.admin, "/admin/patrol")
+        self.assertIsNone(self.session(self.admin)["device"])
+        self.get(self.admin, "/", "/dashboard")
+        self.assertIn("Unlimited", self.get(self.admin, "/dashboard").text)
+        self.assertNotEqual(self.session(self.admin)["device"], previous["device"])
+        self.assertNotEqual(self.session(self.admin)["account"], previous["account"])
+        self.get(self.admin, "/admin")
+        with state.database(write=True) as db:
+            db.execute("UPDATE administrators SET enabled=0")
+        self.get(self.admin, "/admin", "/")
+        self.get(self.admin, "/dashboard", "/")
+
+    def test_admin_can_fix_suspended_personal_access(self):
+        self.get(self.admin, "/dashboard")
+        uid = self.session(self.admin)["account"]
+        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="suspend")
+        self.assertIn("Personal access unavailable", self.get(self.admin, "/dashboard").text)
+        self.post(self.admin, "/logout", "/")
+        self.get(self.admin, "/")
+        self.post(self.admin, "/login", "/dashboard", **self.admin_login)
+        self.get(self.admin, "/admin/people")
+        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="restore")
+        self.assertIn("Total usage", self.get(self.admin, "/dashboard").text)
+
+    def test_crew_only_listener_never_grants_admin(self):
+        with patch.object(web, "CREW_ONLY", True):
+            self.assertIsNone(self.session(self.admin))
+            self.post(self.member, "/login", "/dashboard", **self.admin_login)
+            self.assertIsNone(self.session(self.member)["operator"])
+            self.assertIn("Unlimited", self.get(self.member, "/dashboard").text)
+            self.get(self.member, "/admin", 404)
+        # Re-enabling administration requires a new sign-in for this user.
+        self.assertIsNone(self.session(self.member))
+        self.get(self.member, "/admin", "/")

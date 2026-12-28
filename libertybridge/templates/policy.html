@@ -1,0 +1,137 @@
+{% from "table.html" import search, column, expand, details %}
+
+{% macro rule_key(rule) %}
+  <input type="hidden" name="id" value="{{rule.id}}">
+  <input type="hidden" name="category" value="{{rule.category}}">
+  <input type="hidden" name="previous_label" value="{{rule.label}}">
+{% endmacro %}
+
+{% macro editor(category, rule=none) %}
+  {% set bypass = category == 'infrastructure' %}
+  <form method="post" action="/admin/settings" class="actions" autocomplete="off">
+    {% if rule %}
+      {{action('edit')}}{{rule_key(rule)}}
+      <input type="hidden" name="previous_address" value="{{rule.address}}">
+    {% else %}
+      {{action(category)}}
+    {% endif %}
+    <label>{{'Server or container' if bypass else 'Network name'}}
+      <input name="label" required maxlength="60" value="{{rule.label if rule else ''}}"
+             placeholder="{{'Media server' if bypass else 'Crew LAN'}}">
+    </label>
+    <label>{{'MAC address' if bypass else 'Local CIDR'}}
+      <input name="address" required maxlength="60" spellcheck="false" value="{{rule.address if rule else ''}}"
+             placeholder="{{'02:00:00:00:00:01' if bypass else '192.168.10.0/24'}}">
+    </label>
+    <button>{{'Save changes' if rule else ('Add bypass' if bypass else 'Add network')}}</button>
+  </form>
+{% endmacro %}
+
+{% macro rule_table(rules, bypass, title) %}
+  <div class="directory" data-table data-search-fields="label address">
+    <div class="table-tools table-summary" hidden>
+      {{search("Search bypasses", "Name or MAC address") if bypass else search("Search networks", "Name or CIDR")}}
+      <div class="line">
+        <small role="status"><b data-count>{{rules|length}}</b> of {{rules|length}} saved</small>
+        <button type="button" class="link" data-reset hidden>Show all</button>
+      </div>
+    </div>
+    <table class="data-table" aria-label="{{title}}">
+      <thead><tr>
+        {{column('label', 'Name', order='ascending')}}
+        {{column('address', 'MAC address' if bypass else 'Local CIDR', lexical=bypass)}}
+        <th scope="col" class="action-heading">Actions</th>
+      </tr></thead>
+      {% for rule in rules %}
+      <tbody data-row id="policy-{{rule.id}}" data-id="{{rule.id}}" data-label="{{rule.label}}" data-address="{{rule.address}}">
+        <tr class="record rule-summary">
+          <th scope="row" id="rule-name-{{rule.id}}">{{rule.label}}</th>
+          <td><code>{{rule.address}}</code></td>
+          <td class="record-controls">
+            <div class="actions">
+              {% if bypass %}
+              <form method="post" action="/admin/check" data-decision data-result-target="test-{{rule.id}}">
+                {{csrf()}}
+                <input type="hidden" name="mac" value="{{rule.address}}">
+                <input type="hidden" name="state" value="guest">
+                <input type="hidden" name="remote" value="198.51.100.1">
+                <button class="secondary" aria-label="Test bypass for {{rule.label}}">Test bypass</button>
+              </form>
+              {% endif %}
+              {{expand("Edit", "edit-" ~ rule.id, "rule-name-" ~ rule.id)}}
+            </div>
+          </td>
+        </tr>
+        {% if bypass %}
+        <tr class="record-result"><td colspan="3" id="test-{{rule.id}}"></td></tr>
+        {% endif %}
+        {% call details("edit-" ~ rule.id, 3) %}
+          {{editor(rule.category, rule)}}
+          <form method="post" action="/admin/settings">
+            {{action('remove')}}{{rule_key(rule)}}
+            <input type="hidden" name="address" value="{{rule.address}}">
+            <button class="link warning">Remove {{rule.label}}</button>
+          </form>
+        {% endcall %}
+      </tbody>
+      {% endfor %}
+    </table>
+    <p data-empty data-default="No entries match this search." hidden></p>
+  </div>
+{% endmacro %}
+
+{% macro rule_list(category, anchor, title) %}
+  {% set bypass = category == 'infrastructure' %}
+  {% set rules = policy|selectattr('category', 'equalto', category)|sort(attribute='label') %}
+  <section class="panel policy" data-refresh="{{anchor}}{{' bypass-macs' if bypass else ''}}" id="{{anchor}}" aria-labelledby="{{anchor}}-heading">
+    <h2 id="{{anchor}}-heading">{{title}}</h2>
+    {{caller()}}
+    {{editor(category)}}
+    {% if rules %}{{rule_table(rules, bypass, title)}}
+    {% else %}<p>No {{'bypasses' if bypass else 'networks'}} saved.</p>{% endif %}
+    {% if bypass and rules %}
+      <small>Test bypass simulates a signed-out device reaching 198.51.100.1. Use the <a href="#simulator">simulator</a> for other destinations.</small>
+    {% endif %}
+  </section>
+{% endmacro %}
+
+<div class="line notice">
+  <b>Policy preview only · Live traffic is unchanged</b>
+  <a href="#appliance-network">Appliance IP and DNS ↓</a>
+</div>
+
+{% call rule_list('infrastructure', 'bypass', 'Infrastructure bypass list') %}
+  <p>In the simulator, listed servers and containers skip crew login and quotas. Their uploads and downloads count separately as infrastructure traffic toward the provider plan.</p>
+  <details>
+    <summary>Which MAC addresses should I add?</summary>
+    <p>Use the address visible to the bridge. If containers share the host’s MAC, one entry covers the host and all of those containers. Add each distinct MAC separately. Avoid shared gateways or proxies that could give crew a way around their quota.</p>
+    <p>Local services only need an <a href="#local-networks">unmetered network</a> for crew to reach them on the LAN.</p>
+  </details>
+{% endcall %}
+
+{% call rule_list('network', 'local-networks', 'Unmetered networks') %}
+  <p>Local destinations and sources pass without sign-in or metering, even for paused or exhausted accounts. Enter only onboard network ranges in CIDR notation.</p>
+{% endcall %}
+
+<section class="panel policy" id="simulator">
+  <h2>Policy simulator</h2>
+  <p>Test a traffic decision without sending packets. External IPv6 stays blocked until metering supports it.</p>
+  <form class="actions" method="post" action="/admin/check" data-decision>
+    {{csrf()}}
+    <label>Remote IP<input name="remote" required placeholder="198.51.100.1"></label>
+    <label>Device MAC (optional)<input name="mac" list="bypass-macs" spellcheck="false"></label>
+    <datalist id="bypass-macs">
+      {% for rule in policy if rule.category == 'infrastructure' %}
+        <option value="{{rule.address}}">{{rule.label}}</option>
+      {% endfor %}
+    </datalist>
+    <label>Device state
+      <select name="state">
+        {% for s in ('guest','active','paused','exhausted','unlimited','fault') %}
+          <option value="{{s}}">{{s|capitalize}}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button>Check decision</button>
+  </form>
+</section>

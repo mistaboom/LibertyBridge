@@ -1,0 +1,56 @@
+<div class="grid">
+<section class="panel stack">
+  <div class="eyebrow">Current patrol</div>
+  <h2>{{members|length}} crew account{{'' if members|length==1 else 's'}}</h2>
+  <small>Started {{cfg.patrol_started|date(plan.zone)}}</small>
+  <div class="line">Waiting for approval <b>{{pending|length}}</b></div>
+  <div class="line">Signed agreements <b>{{receipts|length}}</b></div>
+  {% if test_count %}<small>Includes {{test_count}} test accounts. <a href="/admin/people">Manage test crew</a></small>{% endif %}
+</section>
+<section class="panel stack">
+  <h2>End patrol</h2>
+  {% if members %}
+  <p>Save the patrol database and signed PDFs together in a verified ZIP. The database includes any available service estimates and infrastructure totals. Crew will sign out and register again. Administrator logins and the billing cycle continue.</p>
+  <details><summary>Review and close patrol</summary>
+    <form class="stack" method="post" action="/admin/settings">{{action("retire")}}
+      <input type="hidden" name="current" value="{{cfg.patrol}}">
+      <label>Archive name (optional)<input name="label" maxlength="80" placeholder="Use the closing date and time"></label>
+      <small>After closing, agreements are available only in the complete ZIP. This cannot be undone from the console.</small>
+      <label>Type END PATROL to confirm<input name="confirm" autocomplete="off" required></label>
+      <button class="danger">End patrol and save ZIP</button>
+    </form>
+  </details>
+  {% else %}<p>There are no crew accounts to archive. The next registration belongs to the current patrol.</p>{% endif %}
+</section>
+</div>
+<section class="panel" id="archives" data-refresh="archives">
+  <h2>Patrol archives</h2>
+  {% if archives %}<p>Each ZIP contains personal information. Store downloaded copies securely.</p>{% endif %}
+  {% for item in archives %}
+  <article class="row">
+    <div><b>{{item.label}}</b><small>{{item.closed_at|date(plan.zone)}} · {{item.closed_by}}</small>
+      <small>{{item.accounts}} accounts · {{item.agreements}} signed PDFs · {{item.size|volume}}</small>
+    </div>
+    <a class="button secondary" href="/admin/archives/{{item.sha256}}.zip" download>Download ZIP</a>
+    <details class="archive-detail"><summary>Verify or delete archive</summary>
+      <small>SHA-256</small><code>{{item.sha256}}</code>
+      <form class="stack" action="/admin/archives/delete" method="post">{{csrf()}}
+        <input type="hidden" name="archive" value="{{item.sha256}}">
+        <p class="warning">Deleting “{{item.label}}” removes this ZIP and its signed PDFs from the archive. Download a copy first if you need it. Existing backups, identity records and billing history are separate.</p>
+        <label>Type DELETE to confirm<input name="confirm" autocomplete="off" required></label>
+        <label>Current administrator password<input name="current_password" type="password" autocomplete="current-password" maxlength="128" required></label>
+        <button class="danger">Delete this ZIP</button>
+      </form>
+    </details>
+  </article>
+  {% else %}<p>Completed patrols will appear here as downloadable ZIP files.</p>{% endfor %}
+</section>
+<section class="panel">
+  <div class="line"><h2>Current signed agreements</h2>{% if receipts %}<input id="search" type="search" aria-label="Filter signed agreements" placeholder="Find a crew member">{% endif %}</div>
+  {% for item in receipts %}
+  <div class="row" data-search="{{item.full_name}} {{item.username}}">
+    <div><b>{{item.full_name}}</b> {% if item.is_sample %}<span class="tag">Test</span>{% endif %}<small>{{item.username}} · Signed {{item.accepted_at|date(plan.zone)}}</small></div>
+    <a href="/record/{{item.id}}/{{item.version}}.pdf" download>Download PDF · v{{item.version}}</a>
+  </div>
+  {% else %}<p>Signed agreements will appear here until you close the patrol.</p>{% endfor %}
+</section>

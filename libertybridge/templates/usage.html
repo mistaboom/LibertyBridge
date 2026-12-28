@@ -1,0 +1,14 @@
+<div class="grid">
+<section class="panel stack"><div class="eyebrow">Data remaining</div><div class="number">{{'Unlimited' if balance.left is none else (balance.left|volume)}}</div>
+{% if balance.limit %}<div><progress aria-label="Allowance used" value="{{[balance.used,balance.limit]|min}}" max="{{balance.limit}}"></progress>
+<p>{{balance.used|volume}} of {{balance.limit|volume}} used across all devices</p></div>{% endif %}
+{% if balance.left==0 %}<strong class="warning">Allowance exhausted. Local services remain available.</strong>{% endif %}
+<small class="panel-foot">Resets {{cfg.end|date(plan.zone)}}</small></section>
+<section class="panel stack"><h2>Current cycle</h2>
+<div class="line">Total usage <b>{{balance.used|volume}}</b></div>
+<div class="line">Uploads <b>{{balance.up|volume}}</b></div>
+<div class="line">Downloads <b>{{balance.down|volume}}</b></div>
+{% if current %}<a class="panel-foot" href="/record/{{user.id}}/{{terms.version}}.pdf" target="_blank">Signed agreement · v{{terms.version}}</a>{% endif %}</section></div>
+<section class="panel">
+{% include "estimates.html" %}
+</section>

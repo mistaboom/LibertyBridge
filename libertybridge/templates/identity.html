@@ -1,0 +1,23 @@
+{% macro username_field(own=true, value='') %}
+<label>Username<input name="username" value="{{value}}" required maxlength="32" minlength="3" autocapitalize="none" spellcheck="false" autocomplete="{{'username' if own else 'off'}}"></label>
+{% endmacro %}
+
+{% macro login_fields() %}
+{{username_field()}}
+<label>Password<input required type="password" autocomplete="current-password" name="password" maxlength="128"></label>
+{% endmacro %}
+
+{% macro password_fields(label='Password') %}
+<label>{{label}}<input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="12 characters or more"></label>
+<label>Confirm password<input type="password" name="confirm" minlength="12" maxlength="128" required autocomplete="new-password"></label>
+{% endmacro %}
+
+{% macro identity_fields(include_password=true, own=false, profile={}) %}
+<div class="grid">
+<label>First name<input name="first_name" value="{{profile.get('first_name','')}}" required maxlength="80" autocomplete="{{'given-name' if own else 'off'}}"></label>
+<label>Middle name (optional)<input name="middle_name" value="{{profile.get('middle_name','')}}" maxlength="80" autocomplete="{{'additional-name' if own else 'off'}}"></label>
+<label>Last name<input name="last_name" value="{{profile.get('last_name','')}}" required maxlength="80" autocomplete="{{'family-name' if own else 'off'}}"></label>
+{{username_field(own,profile.get('username',''))}}
+{% if include_password %}{{password_fields()}}{% endif %}
+</div>
+{% endmacro %}

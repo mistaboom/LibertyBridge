@@ -1,0 +1,39 @@
+[Unit]
+Description=LibertyBridge local crew portal preview
+After=local-fs.target
+
+[Service]
+Type=exec
+User=libertybridge
+Group=libertybridge
+StateDirectory=libertybridge
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/opt/libertybridge/current
+Environment=LB_ENABLE_NETWORK=1
+Environment=LIBERTYBRIDGE_DATA=/var/lib/libertybridge
+ExecStart=/usr/bin/python3 -B -s -E -m uvicorn libertybridge.web:app --host 127.0.0.1 --port 8787 --no-proxy-headers --no-access-log
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

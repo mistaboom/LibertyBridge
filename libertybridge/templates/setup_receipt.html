@@ -1,0 +1,5 @@
+<h2>{{member.full_name}} · {{member.username}}</h2>
+<p>Show this code only to the verified applicant. It expires in ten minutes. Issuing another code cancels this one.</p>
+<code id="setup-code" class="box">{{code}}</code>
+<p>On their device, select <strong>Set or reset password</strong> on the sign-in page. Use the username and code above. Completing setup signs out their other devices.</p>
+{% if member.status=="pending" %}<p>They still need to sign the agreement and receive approval.</p>{% endif %}

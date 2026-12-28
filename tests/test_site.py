@@ -1,0 +1,128 @@
+"""Reusable portal directory validation and form round trips."""
+
+import json
+import unittest
+from pathlib import Path
+
+from libertybridge.site import DEFAULT_SERVICES, edit_services, load_services
+
+
+def modify(items, operation, index=0, **fields):
+    form = {"operation": operation, **fields}
+    if operation != "add":
+        form["index"] = str(index)
+        for key in ("title", "url", "icon"):
+            form[f"previous_{key}"] = items[index][key]
+    return load_services(edit_services(items, form))
+
+
+class ServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.items = load_services(DEFAULT_SERVICES)
+
+    def test_paths_and_display_hosts_round_trip(self):
+        items = modify(
+            [],
+            "add",
+            title="  Ship  files ",
+            icon="info",
+            url="https://FILES.Example.test:8443/reports/a%20b?year=2026#latest",
+        )
+        self.assertEqual(items[0]["title"], "Ship files")
+        self.assertEqual(items[0]["domain"], "files.example.test:8443")
+        self.assertEqual(
+            items[0]["url"], "https://files.example.test:8443/reports/a%20b?year=2026#latest"
+        )
+        edited = modify(items, "edit", title="Calendar", url="https://[fd00::2]:443")
+        self.assertEqual(edited[0]["url"], "https://[fd00::2]/")
+        self.assertEqual(edited[0]["domain"], "[fd00::2]")
+        self.assertEqual(edited[0]["icon"], "link")
+        self.assertEqual(items[0]["icon"], "info")
+
+    def test_admin_can_reorder_and_empty_the_directory(self):
+        moved = modify(self.items, "down")
+        self.assertEqual(moved, self.items[::-1])
+        self.assertEqual(modify(moved, "up", 1), self.items)
+        self.assertEqual(modify(modify(moved, "remove"), "remove"), [])
+        for action, index in [("up", 0), ("down", 1), ("unsupported", 0)]:
+            with self.assertRaises(ValueError):
+                modify(self.items, action, index)
+
+    def test_stale_form_does_not_target_a_different_link(self):
+        old = {f"previous_{key}": self.items[0][key] for key in ("title", "url", "icon")}
+        with self.assertRaises(ValueError):
+            edit_services(self.items[::-1], dict(index="0", operation="remove", **old))
+        with self.assertRaises(ValueError):
+            edit_services(self.items, dict(index="-1", operation="remove", **old))
+
+    def test_rejects_duplicate_urls_and_invalid_labels(self):
+        with self.assertRaises(ValueError):
+            modify(
+                self.items, "add", title="Duplicate", url=self.items[0]["url"].upper().rstrip("/")
+            )
+        for attrs in ({"title": " "}, {"title": "a" * 61}, {"icon": "unknown"}):
+            with self.assertRaises(ValueError):
+                modify([], "add", url="https://files.test/", **({"title": "Files"} | attrs))
+
+    def test_insecure_transport_needs_explicit_approval(self):
+        for url in ("http://media.local:8096/", "http://172.20.1.2/", "http://[fd00::2]/"):
+            with self.assertRaises(ValueError):
+                modify([], "add", title="Media", url=url)
+            saved = modify([], "add", title="Media", url=url, allow_http="yes")
+            self.assertEqual(saved[0]["url"], url)
+
+    def test_rejects_ambiguous_destinations(self):
+        for url in (
+            "javascript:alert(1)",
+            "//portal.test",
+            "https:///empty",
+            "https://a\tb.test",
+            "https://portal.test:65536",
+            "https://portal.test:0",
+            "https://name@portal.test/",
+            "https://user:password@host.test",
+            "https://portal.test\\@outside.test/",
+            "https://portal%2etest",
+            "https://127.1",
+            "https://0x7f000001",
+            "https://[::1]",
+            "https://[fd00::2]garbage",
+            "https://[::ffff:127.0.0.1]",
+            "https://localhost",
+            "http://203.0.113.8/",
+        ):
+            with self.subTest(url=url), self.assertRaises(ValueError):
+                modify([], "add", title="Reports", url=url, allow_http="yes")
+
+    def test_domain_cannot_be_overridden_by_a_label(self):
+        raw = json.dumps([{"title": "Ship library", "url": "https://ship.test", "domain": "other"}])
+        self.assertEqual(load_services(raw)[0]["domain"], "ship.test")
+
+
+class ServiceTemplateTests(unittest.TestCase):
+    def test_directory_and_editor_escape_input(self):
+        from jinja2 import Environment, FileSystemLoader, StrictUndefined
+
+        path = Path(__file__).resolve().parents[1] / "libertybridge" / "templates"
+        env = Environment(loader=FileSystemLoader(path), autoescape=True, undefined=StrictUndefined)
+        services = modify([], "add", title="<b>Library</b>", url="https://ship.test/books?a=1&b=2")
+        cfg = {"vessel": "Ship & Crew", "services": services}
+        cards = env.get_template("services.html")
+        self.assertEqual(cards.render(cfg={"services": []}).strip(), "")
+        html = cards.render(cfg=cfg)
+        self.assertIn("&lt;b&gt;Library&lt;/b&gt;", html)
+        self.assertIn('href="https://ship.test/books?a=1&amp;b=2"', html)
+        editor = env.get_template("site.html").render(
+            cfg=cfg, terms={"version": 2}, action=lambda name: name
+        )
+        self.assertIn("Ship &amp; Crew", editor)
+        self.assertIn('name="index" value="0"', editor)
+        self.assertIn('name="previous_title" value="&lt;b&gt;Library&lt;/b&gt;"', editor)
+        self.assertNotIn('value="down"', editor)
+        self.assertNotIn('value="up"', editor)
+        cfg["services"] = load_services(DEFAULT_SERVICES)
+        editor = env.get_template("site.html").render(
+            cfg=cfg, terms={"version": 2}, action=lambda name: name
+        )
+        self.assertEqual(editor.count('value="down"'), 1)
+        self.assertEqual(editor.count('value="up"'), 1)

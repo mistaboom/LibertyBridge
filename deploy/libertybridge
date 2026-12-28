@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+[ "$(id -u)" = 0 ] || { echo "Run with sudo." >&2; exit 1; }
+umask 077
+cd /opt/libertybridge/current
+exec /usr/sbin/runuser -u libertybridge -- /usr/bin/env -i PATH=/usr/bin:/bin \
+    LIBERTYBRIDGE_DATA=/var/lib/libertybridge \
+    /usr/bin/python3 -B -s -E -m libertybridge.cli "$@"

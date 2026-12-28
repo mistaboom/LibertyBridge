@@ -1,0 +1,101 @@
+{% from "account_actions.html" import account_actions with context %}
+{% from "table.html" import search, column, expand, details %}
+{% set duplicates_only = reviewing == 'duplicates' %}
+{% set shown = matches|length if duplicates_only else pending|length if reviewing else members|length %}
+{% set no_matches = "No pending requests match another current account." %}
+<div id="directory-region" data-refresh="directory-region admin-tabs test-crew">
+{% if pending %}
+<a data-switch class="pending-banner" href="/admin/people?status=pending">
+  <strong>{{pending|length}} account{{'' if pending|length == 1 else 's'}} pending approval</strong>
+  <span>View pending requests <span aria-hidden="true">→</span></span>
+</a>
+{% endif %}
+
+<section class="panel directory" data-table data-search-fields="name username" aria-label="Current patrol accounts">
+  <div class="table-tools" hidden>
+    {{search("Search accounts", "Name or username")}}
+    <label>Status
+      <select name="status" data-filter autocomplete="off">
+        <option value="">All statuses</option>
+        {% for status in ('pending','active','suspended','denied') %}
+        <option value="{{status}}" {% if status=='pending' %}data-empty-text="No requests waiting for review."{% endif %} {% if reviewing==status %}selected{% endif %}>{{status|capitalize}}</option>
+        {% if status=='pending' %}
+        <option value="duplicates" data-field="review" data-empty-text="{{no_matches}}" {% if duplicates_only %}selected{% endif %}>Flagged</option>
+        {% endif %}
+        {% endfor %}
+      </select>
+    </label>
+    <label>Allowance
+      <select name="quota" data-filter autocomplete="off">
+        <option value="">All types</option>
+        {% for mode in ('standard','custom','unlimited') %}<option value="{{mode}}">{{mode|capitalize}}</option>{% endfor %}
+      </select>
+    </label>
+  </div>
+  <div class="line table-summary">
+    <small role="status"><b data-count>{{shown}}</b> of {{members|length}} account{{'' if members|length == 1 else 's'}}</small>
+    {% if matches %}
+    <a data-switch data-duplicates href="/admin/people?status=duplicates" {% if duplicates_only %}aria-current="page"{% endif %}>
+      {{matches|length}} possible duplicate{{'' if matches|length==1 else 's'}} <span aria-hidden="true">→</span>
+    </a>
+    {% endif %}
+    <a href="/admin/people" data-reset data-switch {% if not reviewing %}hidden{% endif %}>Show all</a>
+  </div>
+  <table class="data-table" aria-label="Accounts">
+    <thead><tr>
+      {{column("name","Name")}}
+      {{column("username","Username")}}
+      {{column("status","Status")}}
+      {{column("used","Used",numeric=true)}}
+      {{column("limit","Allowance",numeric=true)}}
+      {{column("created","Created",order="ascending" if reviewing else "descending")}}
+      <th scope="col" class="action-heading">Actions</th>
+    </tr></thead>
+    {% for a in members %}
+    {% set related = matches.get(a.id, []) %}
+    <tbody data-row data-id="{{a.id}}" data-name="{{a.full_name}}" data-username="{{a.username}}"
+           data-status="{{a.status}}" data-quota="{{a.quota_mode}}" data-created="{{a.created}}"
+           data-used="{{a.balance.used}}" data-limit="{{a.balance.limit if a.balance.limit is not none else 'Infinity'}}"
+           {% if related %}data-review="duplicates"{% endif %}
+           {% if (duplicates_only and not related) or (reviewing and a.status!='pending') %}hidden{% endif %}>
+      <tr class="record account-summary">
+        <th scope="row">{{a.full_name}}
+          {% if a.is_sample %}<small>Test</small>{% elif a.administrator %}<small>Administrator</small>{% endif %}
+          {% if related %}
+          <span class="duplicate-flag">Possible duplicate</span>
+          <span class="match-summary">Matches {{related[0].username}} · {{related[0].status|capitalize}}{% if related|length>1 %} +{{related|length - 1}} more{% endif %}</span>
+          {% endif %}
+        </th>
+        <td class="username" id="user-{{a.id}}">{{a.username}}</td>
+        <td class="state">
+          <span class="tag">{{a.status|capitalize}}</span>
+          {% if not a.signed and a.status!='denied' %}<small class="warning">Signature needed</small>{% endif %}
+        </td>
+        <td class="numeric used">{{a.balance.used|volume}}</td>
+        <td class="numeric allowance">{{'Unlimited' if a.balance.limit is none else a.balance.limit|gb ~ ' GB'}}
+          {% if a.quota_mode=='custom' %}<small>Custom</small>{% endif %}
+        </td>
+        <td class="created"><time datetime="{{a.created}}" title="{{a.created|date(plan.zone)}}">{{a.created|date(plan.zone,short=true)}}</time></td>
+        <td class="record-controls">
+          {{expand('Review' if a.status=='pending' else 'Details' if a.status=='denied' else 'Manage',
+                   'details-' ~ a.id, 'user-' ~ a.id, primary=a.status=='pending')}}
+        </td>
+      </tr>
+      {% call details('details-' ~ a.id, 7) %}{{account_actions(a, related)}}{% endcall %}
+    </tbody>
+    {% endfor %}
+  </table>
+  <p data-empty data-default="{{'No accounts match these filters.' if members else 'No accounts in this patrol yet.'}}" {% if shown %}hidden{% endif %}>
+    {% if duplicates_only and not matches %}{{no_matches}}{% elif reviewing and not pending %}No requests waiting for review.{% elif not members %}No accounts in this patrol yet.{% endif %}
+  </p>
+</section>
+</div>
+
+<details class="panel"><summary>Add an account manually</summary>
+<p>Most people can use Create account without a code. For assisted setup, verify their ID, give them the one-time code and ask them to set a password and sign. Review the signed request before approving access.</p>
+<form method="post" data-refresh="directory-region admin-tabs" data-reset-on-save action="/admin/setup" class="stack">{{action("add")}}
+{% from "identity.html" import identity_fields %}{{identity_fields(include_password=false)}}
+<label class="check"><input type="checkbox" name="verified" value="yes" required>I checked this person’s ID in person.</label>
+<button>Add pending account</button></form></details>
+
+{% include "samples.html" %}

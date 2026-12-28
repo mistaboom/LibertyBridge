@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Data tips{% endblock %}
+{% block assets %}
+<link rel="stylesheet" href="/static/guides.css">
+<script src="/static/guides.js" defer></script>
+{% endblock %}
+
+{# Only paired ** markers have meaning. All copy is still HTML-escaped. #}
+{% macro copy(value) -%}
+  {%- for part in value.split('**') -%}
+    {%- if loop.index0 % 2 -%}<strong>{{part}}</strong>{%- else -%}{{part}}{%- endif -%}
+  {%- endfor -%}
+{%- endmacro %}
+
+{% macro topic_panel(topic, expanded) %}
+<details class="guide-topic"{% if expanded %} open{% endif %}>
+  <summary><span>{{topic.title}}</span><small data-scope="{{topic.scope}}">{{scopes[topic.scope]}}</small></summary>
+  <div class="directions">
+    <ol>{% for step in topic.steps %}<li>{{copy(step)}}</li>{% endfor %}</ol>
+    {% if topic.note %}<p>{{copy(topic.note)}}</p>{% endif %}
+    {% if topic.warning %}<p class="guide-caution">{{copy(topic.warning)}}</p>{% endif %}
+  </div>
+</details>
+{% endmacro %}
+
+{% block body %}
+<div class="tips">
+  <a class="back" href="/">{{'← My usage' if user or session.operator else '← Crew portal'}}</a>
+  <h1>Make your data last</h1>
+  <p>Uploads and downloads on all your devices share one allowance. {% if cfg.services %}<a href="#local-services">Onboard services</a> are free to use.{% endif %}</p>
+  <div class="guide-layout">
+    <div class="guide-sidebar">
+      <nav class="guide-index" id="guides" aria-label="Data guides" tabindex="-1">
+        <div class="eyebrow">Choose a guide</div>
+        {% for guide in guides %}
+        <a href="#{{guide.key}}" data-guide="{{guide.key}}">
+          {% include "guide_icon.html" %}
+          {{guide.label}}
+        </a>
+        {% endfor %}
+      </nav>
+      <div class="guide-reset"><strong>Next reset</strong><br>{{cfg.end|date(plan.zone)}}<small>{{plan.zone}}<br>Unused data does not roll over.</small></div>
+    </div>
+    <div class="guide-pages">
+      {% for guide in guides %}
+      <article class="guide-page panel" id="{{guide.key}}" aria-labelledby="title-{{guide.key}}" tabindex="-1">
+        <div class="line">
+          <h2 id="title-{{guide.key}}">{{guide.label}}</h2>
+          <button type="button" class="link" data-expand hidden>Expand all</button>
+        </div>
+        <p>{{guide.lead}}</p>
+        {% if guide.key in ('windows','mac') %}<a class="guide-see" href="#games">Steam, Epic Games and Battle.net →</a>
+        {% elif guide.key in ('android','iphone') %}<a class="guide-see" href="#media">YouTube, Netflix and WhatsApp →</a>{% endif %}
+        <div class="guide-topics">
+          {% for topic in guide.topics %}{{topic_panel(topic, loop.index <= guide.expanded)}}{% endfor %}
+        </div>
+        <section class="guide-restore">
+          <h3>Back ashore</h3>
+          <p>{{copy(guide.ashore)}}</p>
+        </section>
+        {% if guide.sources %}
+        <details class="guide-sources">
+          <summary>Sources <small>Internet access required</small></summary>
+          <ul>{% for title, url in guide.sources %}
+            <li><a href="{{url}}" target="_blank" rel="noopener noreferrer">{{title}} ↗</a></li>
+          {% endfor %}</ul>
+        </details>
+        {% endif %}
+        <a class="guide-back" href="#guides">↑ Choose another guide</a>
+      </article>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% if cfg.services %}<div id="local-services">{% include "services.html" %}</div>{% endif %}
+{% endblock %}

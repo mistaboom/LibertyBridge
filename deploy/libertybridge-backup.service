@@ -1,0 +1,22 @@
+[Unit]
+Description=Create a verified local LibertyBridge database snapshot
+After=libertybridge.service
+ConditionPathExists=/var/lib/libertybridge/libertybridge.sqlite3
+
+[Service]
+Type=oneshot
+User=libertybridge
+Group=libertybridge
+UMask=0077
+WorkingDirectory=/opt/libertybridge/current
+Environment=LIBERTYBRIDGE_DATA=/var/lib/libertybridge
+ExecStart=/usr/bin/python3 -B -s -E -m libertybridge.cli backup
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/libertybridge
+ProtectHome=yes
+LimitCORE=0

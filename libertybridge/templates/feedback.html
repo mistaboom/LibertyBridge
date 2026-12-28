@@ -1,0 +1,7 @@
+{# Use the same panel for server-rendered field errors and dynamic form results. #}
+{% macro feedback(title="", field_id="", hidden=false) -%}
+<div class="form-result"{% if field_id %} id="{{field_id}}" role="alert" data-kind="error"{% endif %}{% if hidden %} hidden{% endif %}>
+  <div><strong>{{title}}</strong><span data-result-text>{% if caller is defined %}{{caller()}}{% endif %}</span></div>
+  <button type="button" class="link" aria-label="Dismiss message" data-dismiss hidden>×</button>
+</div>
+{%- endmacro %}

@@ -1,0 +1,19 @@
+{% if applied %}<p role="status" class="notice">Network files verified. Static DNS changes apply immediately. IP and route changes take effect at the next boot.</p>{% endif %}
+{% include "policy.html" %}
+<div id="network-draft" data-refresh="network-draft">
+{% include "ipconfig.html" %}
+{% if host %}<section class="panel stack"><h2>Appliance configuration</h2>
+<div class="line">Address at boot <b>{{(host.config.address ~ '/' ~ host.config.prefix) if host.config.mode=='static' else 'DHCP'}}</b></div>
+<div class="line">Gateway <b>{{host.config.gateway or 'Automatic or unset'}}</b></div>
+<div class="line">Configured DNS <b>{{host.config.nameservers|join(', ') or 'System managed'}}</b></div>
+{% if draft %}
+<form method="post" data-navigate action="/admin/apply-network" class="stack">{{csrf()}}
+<input type="hidden" name="revision" value="{{host.revision}}">
+<input type="hidden" name="draft" value="{{draft.to_json()}}">
+<p class="warning">Review the saved draft above before applying it. Specified DNS servers change immediately. An address or gateway change takes effect at the next boot and can affect SSH and the portal. Changing the IP requires trusting a new portal certificate. Have local console access available.</p>
+<label class="check"><input type="checkbox" name="confirm" value="yes" required>I reviewed the saved settings and want to update this appliance.</label>
+<label>Current administrator password<input type="password" name="current_password" required autocomplete="current-password" maxlength="128"></label>
+<button>Apply saved network settings</button></form>
+{% endif %}</section>
+{% else %}<p class="notice">This installation supports saved drafts only. Automatic application requires the supported single-interface Debian configuration.</p>{% endif %}
+</div>

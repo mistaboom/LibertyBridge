@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block title %}Request access{% endblock %}
+{% from "identity.html" import identity_fields %}
+{% block body %}<div class="narrow"><a class="back" href="/">← Back to sign-in</a><h1>Create an account</h1>
+<p>After signing, bring your ID and show your request to an administrator for approval. No ID photo is needed.</p>
+<form method="post" class="panel stack" action="/join">{{csrf()}}
+{{identity_fields(own=true,profile=profile|default({}))}}
+{% if signature_error is defined %}<small class="warning">Please re-enter your password in both fields.</small>{% endif %}
+<small>For a typed signature, enter your first name, any middle name you provided, then your last name.</small>
+{% include "sign.html" %}
+<small>Before connecting, turn on low data mode and pause cloud backups. <a href="/tips" target="_blank">See data tips</a></small>
+<button>Sign and request access</button>
+</form></div>{% endblock %}

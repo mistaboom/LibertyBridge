@@ -1,0 +1,44 @@
+[Unit]
+Description=LibertyBridge LAN portal over HTTPS
+Requires=libertybridge.service libertybridge-tls.service
+Wants=network-online.target libertybridge-redirect.service
+After=network-online.target libertybridge.service libertybridge-tls.service
+PartOf=libertybridge.service
+
+[Service]
+Type=exec
+User=libertybridge
+Group=libertybridge
+Environment=LIBERTYBRIDGE_DATA=/var/lib/libertybridge
+EnvironmentFile=/etc/libertybridge-crew/lan.env
+ReadWritePaths=/var/lib/libertybridge
+UMask=0077
+WorkingDirectory=/opt/libertybridge/current
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
+IPAddressDeny=any
+RestrictNamespaces=yes
+ProtectClock=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictSUIDSGID=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+LimitCORE=0
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressAllow=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
+EnvironmentFile=/etc/libertybridge-crew/current/portal.env
+Restart=on-failure
+RestartSec=5
+LoadCredential=tls.key:/etc/libertybridge-crew/current/tls.key
+LoadCredential=tls.crt:/etc/libertybridge-crew/current/tls.crt
+ExecStart=/usr/bin/python3 -B -s -E -m uvicorn libertybridge.web:app --host ${LB_CREW_HOST} --port 443 --no-proxy-headers --no-access-log --ssl-certfile %d/tls.crt --ssl-keyfile %d/tls.key --no-server-header
+
+[Install]
+WantedBy=multi-user.target

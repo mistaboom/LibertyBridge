@@ -1,0 +1,35 @@
+[Unit]
+Description=Apply reviewed LibertyBridge management network settings
+
+[Service]
+Type=exec
+User=root
+Group=root
+WorkingDirectory=/opt/libertybridge/current
+ExecStart=/usr/bin/python3 -B -s -E -m libertybridge.appliance
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=20s
+UMask=0077
+StateDirectory=libertybridge-network
+StateDirectoryMode=0700
+ProtectSystem=strict
+ReadWritePaths=/etc/network/interfaces /etc/resolv.conf
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+LimitCORE=0

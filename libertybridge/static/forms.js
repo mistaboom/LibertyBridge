@@ -1,0 +1,261 @@
+"use strict";
+
+// The server still owns validation, authorization and all policy decisions.
+// A plain form submit remains available in browsers without these APIs.
+(() => {
+    if (!window.fetch || !window.SubmitEvent || !("submitter" in SubmitEvent.prototype) ||
+        !window.URLSearchParams || !window.AbortController || !window.DOMParser) return;
+
+    const results = new WeakMap();
+    const pending = new WeakMap();
+    const toast = document.getElementById("saved-message");
+    let timeout;
+    let saving = false;
+
+    function notify(text) {
+        clearTimeout(timeout);
+        toast.textContent = text;
+        timeout = setTimeout(() => { toast.textContent = ""; }, 4000);
+    }
+
+    function clearResult(form) {
+        results.get(form)?.remove();
+        results.delete(form);
+    }
+
+    function feedback(form, title, message, kind, status) {
+        clearResult(form);
+        const template = document.getElementById("result-template");
+        const box = template.content.firstElementChild.cloneNode(true);
+        box.dataset.kind = kind;
+        box.setAttribute("role", kind === "error" ? "alert" : "status");
+        box.querySelector("strong").textContent = title;
+        const text = box.querySelector("[data-result-text]");
+        text.textContent = message;
+        if (status === 403 || status === 409) {
+            const help = document.createElement("a");
+            help.href = status === 403 ? "/" : location.href;
+            if (status === 409) help.onclick = event => {
+                event.preventDefault();
+                location.reload();
+            };
+            help.textContent = status === 403 ? "Return to portal" : "Reload page";
+            text.append(" ", help);
+        }
+        bindResult(box, () => {
+            clearResult(form);
+            const control = form.matches("a") ? form : form.querySelector("button:not([type=button])");
+            control?.focus({preventScroll: true});
+        });
+        // Wide forms and table rows can reserve a specific place for the shared panel.
+        const target = form.dataset.resultTarget && document.getElementById(form.dataset.resultTarget);
+        if (target) target.append(box);
+        else form.after(box);
+        results.set(form, box);
+        if (box.getBoundingClientRect().bottom > innerHeight && form.contains(document.activeElement)) {
+            box.scrollIntoView({block: "nearest"});
+        }
+    }
+
+    function decision(form, result) {
+        const key = result.decision;
+        const label = key[0].toUpperCase() + key.slice(1);
+        if (key === "infrastructure" && form.closest("#bypass")) {
+            feedback(form, "Bypass confirmed", "Usage counts as infrastructure.", key);
+        } else {
+            feedback(form, label + " · " + result.remote, result.message, key);
+        }
+    }
+
+    function showReceipt(html) {
+        // Only the server-rendered receipt is shown. It is removed when dismissed.
+        const dialog = document.createElement("dialog");
+        dialog.className = "receipt";
+        dialog.setAttribute("aria-label", "One-time password setup");
+        const content = document.createElement("div");
+        content.className = "stack";
+        content.append(...new DOMParser().parseFromString(html, "text/html").body.children);
+        const close = document.createElement("button");
+        close.textContent = "Done";
+        close.onclick = () => dialog.close();
+        dialog.append(content, close);
+        dialog.addEventListener("close", () => dialog.remove());
+        const discard = () => dialog.remove();
+        window.addEventListener("pagehide", discard, {once: true});
+        dialog.addEventListener("close", () => window.removeEventListener("pagehide", discard));
+        document.body.append(dialog);
+        dialog.showModal();
+    }
+
+    // Only replace named regions from a fresh, same-origin GET. Leave drafts in
+    // other panels alone and give complex controls a chance to restore their state.
+    async function refresh(form, target, signal) {
+        const region = form.closest("[data-refresh]");
+        if (form.hasAttribute("data-navigate") || !region || target.pathname !== location.pathname) {
+            location.assign(target);
+            return;
+        }
+        const response = await fetch(target, {signal, mode: "same-origin", cache: "no-store"});
+        if (response.redirected) {
+            location.assign(response.url);
+            return;
+        }
+        if (!response.ok) throw Error("Refresh failed");
+        const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+        const switching = form.hasAttribute("data-switch");
+        const replacements = region.dataset.refresh.split(" ").map(id => ({
+            switching,
+            previous: document.getElementById(id), current: doc.getElementById(id)
+        }));
+        if (doc.querySelector("[name=csrf]")?.value !== document.querySelector("[name=csrf]")?.value ||
+            replacements.some(({previous, current}) => !previous || !current)) {
+            // A changed session or agreement can replace the dashboard itself.
+            location.assign(target);
+            return;
+        }
+
+        const anchor = form.closest("[id]") || region;
+        const top = anchor.getBoundingClientRect().top;
+        const hadFocus = form.contains(document.activeElement);
+        for (const detail of replacements) {
+            const {previous, current} = detail;
+            if (previous.matches("details[open]")) current.open = true;
+            previous.replaceWith(current);
+            document.dispatchEvent(new CustomEvent("lb:updated", {detail}));
+        }
+        if (switching) history.replaceState(null, "", target);
+        if (region.matches(".policy")) {
+            document.querySelectorAll("[data-decision]").forEach(form => {
+                pending.get(form)?.abort();
+                clearResult(form);
+            });
+        }
+        document.querySelector("[data-saved-banner]")?.remove();
+        if (form.isConnected && form.hasAttribute("data-reset-on-save")) form.reset();
+        const updated = document.getElementById(anchor.id);
+        if (updated?.getClientRects().length) {
+            window.scrollBy(0, updated.getBoundingClientRect().top - top);
+            if (hadFocus && !form.isConnected) {
+                const control = updated.querySelector("[data-switch][aria-current]") ||
+                    updated.querySelector("summary, button:not([hidden]), input:not([type=hidden])");
+                control?.focus({preventScroll: true});
+            }
+        }
+    }
+
+    function edited(event) {
+        const form = event.target.form;
+        if (!form) return;
+        clearResult(form);
+        // A test result belongs only to the inputs that were tested.
+        if (form.hasAttribute("data-decision")) pending.get(form)?.abort();
+    }
+    document.addEventListener("input", edited);
+    document.addEventListener("change", edited);
+
+    document.addEventListener("submit", async event => {
+        const form = event.target;
+        // Controls named action and method can shadow the form's DOM properties.
+        const path = form.getAttribute("action");
+        if (event.defaultPrevented || form.getAttribute("method") !== "post" || form.target ||
+            !path || new URL(path, location.href).origin !== location.origin || path === "/logout" ||
+            (path === "/admin/setup" && !window.HTMLDialogElement)) return;
+        event.preventDefault();
+        const test = form.hasAttribute("data-decision");
+        if (pending.has(form)) return;
+        if (!test && saving) {
+            feedback(form, "Please wait", "Another change is still saving.", "error");
+            return;
+        }
+        const body = new URLSearchParams(new FormData(form));
+        if (event.submitter?.name) body.append(event.submitter.name, event.submitter.value);
+        const controller = new AbortController();
+        const {signal} = controller;
+        const timer = setTimeout(() => controller.abort("timeout"), test ? 12000 : 60000);
+        if (!test) saving = true;
+        pending.set(form, controller);
+        form.setAttribute("aria-busy", "true");
+        clearResult(form);
+        let saved = false;
+        try {
+            const response = await fetch(path, {
+                method: "POST", mode: "same-origin", redirect: "error", signal, body,
+                headers: {Accept: "application/json"}
+            });
+            const result = await response.json();
+            if (!form.isConnected || signal.aborted) return;
+            if (!response.ok) {
+                feedback(form, "Check this request", result.message, "error", response.status);
+            } else if (result.decision) {
+                decision(form, result);
+            } else {
+                const target = new URL(result.location, location.href);
+                if (!result.location || target.origin !== location.origin) throw Error("Invalid destination");
+                saved = true;
+                if (result.receipt) showReceipt(result.receipt);
+                await refresh(form, target, signal);
+                if (!result.receipt && target.pathname === location.pathname) {
+                    notify(form.dataset.saved || "Changes saved");
+                }
+            }
+        } catch {
+            if (!form.isConnected || (signal.aborted && signal.reason !== "timeout")) return;
+            if (test) {
+                feedback(form, "No result", "Couldn’t run this test. Try again.", "error");
+            } else {
+                feedback(form, saved ? "Saved" : "Couldn’t confirm this request",
+                    "Reload the page to check the latest state before submitting again.", "error", 409);
+            }
+        } finally {
+            clearTimeout(timer);
+            pending.delete(form);
+            form.removeAttribute("aria-busy");
+            if (!test) saving = false;
+        }
+    });
+
+    document.addEventListener("click", async event => {
+        const link = event.target.closest("a[data-switch], a[data-restricted]");
+        if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey ||
+            event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (link.hasAttribute("data-restricted")) {
+            notify("Administrator access is required.");
+            return;
+        }
+        if (saving) return;
+        saving = true;
+        link.setAttribute("aria-busy", "true");
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        try {
+            await refresh(link, new URL(link.href), controller.signal);
+        } catch {
+            notify("Couldn’t load this view. Try again.");
+        } finally {
+            clearTimeout(timer);
+            link.removeAttribute("aria-busy");
+            saving = false;
+        }
+    });
+
+    const statusLink = document.querySelector("[data-check-status]");
+    statusLink?.addEventListener("click", async event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (statusLink.getAttribute("aria-busy")) return;
+        clearResult(statusLink);
+        statusLink.setAttribute("aria-busy", "true");
+        try {
+            const response = await fetch(statusLink.href, {mode: "same-origin", cache: "no-store"});
+            if (!response.ok) throw Error();
+            const page = new DOMParser().parseFromString(await response.text(), "text/html");
+            if (page.querySelector("[data-check-status]")) notify("Still waiting for approval");
+            else location.assign(response.url);
+        } catch {
+            feedback(statusLink, "Status unavailable", "Check your connection and try again.", "error");
+        } finally {
+            statusLink.removeAttribute("aria-busy");
+        }
+    });
+})();
