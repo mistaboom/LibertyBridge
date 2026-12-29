@@ -63,7 +63,7 @@
     {% set templates = {} %}
     {% for a in members %}
     {% set related = matches.get(a.id, []) %}
-    <tbody data-row data-id="{{a.id}}" data-name="{{a.full_name}}" data-username="{{a.username}}"
+    <tbody data-row data-id="{{a.id}}" data-name="{{a.full_name|admin_name}}" data-username="{{a.username}}"
            data-status="{{a.status}}" data-quota="{{a.quota_mode}}" data-created="{{a.created}}"
            data-used="{{a.balance.used}}" data-limit="{{a.balance.limit if a.balance.limit is not none else 'Infinity'}}"
            {% if a.custom_bytes %}data-amount="{{a.custom_bytes/1000000000}}"{% endif %}
@@ -71,7 +71,7 @@
            {% if related %}data-review="duplicates"{% endif %}
            {% if (duplicates_only and not related) or (reviewing and a.status!='pending') %}hidden{% endif %}>
       <tr class="record account-summary">
-        <th scope="row">{{a.full_name}}
+        <th scope="row">{{a.full_name|admin_name}}
           {% if a.is_sample %}<small>Simulated</small>{% elif a.administrator %}<small>Administrator</small>{% endif %}
           {% if related %}
           <span class="duplicate-flag">Possible duplicate</span>
@@ -106,10 +106,11 @@
 </section>
 </div>
 
-{% call disclosure('Add an account manually', id='manual-account') %}
+{% call disclosure('Add an account manually', id='manual-account', opened=name_error is defined) %}
 <p>Give the verified applicant a one-time setup code. They must set a password and sign the agreement before approval.</p>
 <form method="post" data-refresh="directory-region admin-tabs" data-reset-on-save action="/admin/setup" class="stack">{{action("add")}}
-{% from "identity.html" import identity_fields %}{{identity_fields(include_password=false)}}
+{% from "identity.html" import identity_fields %}
+{{identity_fields(include_password=false,profile=profile|default({}),error=name_error|default(''))}}
 <label class="check"><input type="checkbox" name="verified" value="yes" required>I checked this person’s ID in person.</label>
 <button>Add pending account</button></form>
 {% endcall %}

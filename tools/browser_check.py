@@ -498,6 +498,9 @@ def exercise_accounts(page, password):
     assert directions == {"ascending", "descending"}
 
     search = page.locator("input[type=search]")
+    search.fill("straße")
+    assert usernames() == ["applicant"]
+    assert "SAMPLE STRASSE APPLICANT" in rows.first.inner_text()
     search.fill("RILEY")
     assert set(usernames()) == {"test_standard", "test_pending"}
     page.select_option("select[name=status]", "active")
@@ -528,7 +531,7 @@ def exercise_accounts(page, password):
     matches = first.locator(".match-list")
     assert matches.is_visible()
     details = matches.inner_text()
-    assert "Riley Alex Test" in details and "test_standard" in details
+    assert "RILEY ALEX TEST" in details and "test_standard" in details
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert "frees the username test_pending" in first.inner_text()
     assert not first.locator(".delete-account").count()
@@ -554,12 +557,12 @@ def exercise_accounts(page, password):
     assert custom.locator("[name=id]").evaluate_all(
         "ids => ids.every(input => input.value === input.closest('tbody').dataset.id)"
     )
-    assert "Devon Lee Test (test_custom)" in custom.locator("form[action='/admin/setup']").text_content()
+    assert "DEVON LEE TEST (test_custom)" in custom.locator("form[action='/admin/setup']").text_content()
     other = page.locator("tbody[data-username=test_unlimited]")
     other.locator("button[data-expand]").click()
     assert other.locator("select[name=mode]").input_value() == "unlimited"
     assert not other.locator("input[name=amount]").input_value()
-    assert "Kai Test (test_unlimited)" in other.locator("form[action='/admin/setup']").text_content()
+    assert "KAI TEST (test_unlimited)" in other.locator("form[action='/admin/setup']").text_content()
     assert other.locator(".delete-account [data-row-text=username]").text_content() == "test_unlimited"
     search.fill("test_custom")
     page.select_option("select[name=status]", "active")
@@ -581,6 +584,7 @@ def exercise_accounts(page, password):
     recovery.locator("input[name=verified]").check()
     recovery.locator("button").click()
     page.locator("dialog #setup-code").wait_for()
+    assert "DEVON LEE TEST · test_custom" in page.locator("dialog h2").inner_text()
     page.get_by_role("button", name="Done").click()
     page.locator("#setup-code").wait_for(state="detached")
     assert page.evaluate("window.sameDirectory") and usernames() == ["test_custom"]
@@ -686,7 +690,7 @@ def exercise(browser, url):
     crew_password = secrets.token_urlsafe()
     for key, value in dict(
         first_name="Sample",
-        middle_name="Taylor",
+        middle_name="Straße",
         last_name="Applicant",
         username="applicant",
         password=crew_password,
@@ -715,6 +719,16 @@ def exercise(browser, url):
         mobile.mouse.move(x + dx, y + dy, steps=8)
     mobile.mouse.up()
     prompt.wait_for(state="hidden")
+    # Correct server-side validation in place without losing the drawn signature.
+    mobile.fill("[name=last_name]", "Applicant😀")
+    mobile.get_by_text("Sign and request").click()
+    name_error = mobile.locator("form[action='/join'] + [role=alert]")
+    name_error.wait_for()
+    assert "last name" in name_error.inner_text()
+    assert mobile.locator("[name=password]").input_value() == crew_password
+    assert mobile.locator("[name=agree]").is_checked()
+    mobile.fill("[name=last_name]", "Applicant")
+    name_error.wait_for(state="hidden")
     mobile.get_by_text("Sign and request").click()
     mobile.get_by_text("Pending approval").wait_for()
     mobile.get_by_text("Check status", exact=True).click()
@@ -817,6 +831,7 @@ def exercise(browser, url):
     exercise_accounts(admin, password)
     mobile.get_by_role("button", name="Sign out").click()
     login(mobile, "applicant", crew_password)
+    assert mobile.locator("main h1").inner_text() == "Sample Straße Applicant"
     check_cards(mobile, stacked=True)
     mobile.set_viewport_size({"width": 820, "height": 900})
     check_cards(mobile)
@@ -840,6 +855,8 @@ def exercise(browser, url):
     admin.goto(url + "/admin/patrol")
     assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")
     admin.locator("#receipts > summary").click()
+    admin.locator("#search").fill("straße")
+    assert "SAMPLE STRASSE APPLICANT" in admin.locator("[data-search]:visible").inner_text()
     with admin.expect_download() as receipt:
         admin.get_by_text("Download PDF", exact=False).first.click()
     assert receipt.value.path().read_bytes().startswith(b"%PDF-")

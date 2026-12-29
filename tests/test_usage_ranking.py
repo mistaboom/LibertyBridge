@@ -60,7 +60,7 @@ class RankingTests(unittest.TestCase):
         self.assertIn("No crew accounts have an unlimited allowance", empty)
         self.assertIn('href="/admin?ranking=all#usage-ranking"', empty)
         zero = render([capped], "all")
-        self.assertIn("1. Example &lt;Crew&gt;", zero)
+        self.assertIn("1. EXAMPLE &lt;CREW&gt;", zero)
         self.assertIn('value="0" max="1"', zero)
         self.assertIn("1.00 GB allowance", zero)
 
@@ -99,15 +99,15 @@ class RankingTests(unittest.TestCase):
         self.assertIn('id="usage-ranking">', overview)
         self.assertIn('href="/admin?ranking=unlimited#usage-ranking"', overview)
         self.assertIn("2 accounts · 7.00 GB", overview)
-        self.assertIn('href="/admin/people?account=1#user-1">1. Alex Example', overview)
+        self.assertIn('href="/admin/people?account=1#user-1">1. ALEX EXAMPLE', overview)
         self.assertIn("alex · Suspended", overview)
         self.assertIn("5.00 GB", overview)
-        self.assertIn("2. Casey Example", overview)
+        self.assertIn("2. CASEY EXAMPLE", overview)
         filtered = client.get("/admin?ranking=unlimited").text
         self.assertIn('id="usage-ranking" open>', filtered)
         self.assertIn("1 unlimited account · 2.00 GB", filtered)
-        self.assertIn("1. Casey Example", filtered)
+        self.assertIn("1. CASEY EXAMPLE", filtered)
         self.assertIn("operator · Administrator", filtered)
-        self.assertNotIn("Alex Example", filtered)
+        self.assertNotIn("ALEX EXAMPLE", filtered)
         for html in (overview, filtered):
             self.assertIn("Data used<strong>11.00 GB</strong>", html)

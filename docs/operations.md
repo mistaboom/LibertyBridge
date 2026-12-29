@@ -212,11 +212,15 @@ For recovery, first verify a candidate separately with the same software version
 
 ## Signing and approval
 
+For crew and administrator accounts, enter a first and last name. The middle name is optional. The portal trims extra spaces and preserves capitalization. Each name field you fill in needs at least one letter. Accents, apostrophes, hyphens and initials such as J.-P. are fine. If the form flags emoji, unsupported symbols or repeated punctuation, correct the indicated name and try again. Without JavaScript, re-enter any passwords and confirm the agreement or ID check again.
+
 A typed signature must match the applicant's name including any middle name. On first signing and renewal, the panel under the signature shows the expected name and returns focus to the field. For a drawn signature, drag to leave a line. A blank pad or taps alone show a prompt under the pad. Dismissing the prompt preserves the form, including consent, and leaves validation in place. If browser scripting is off, the server restores the form and requires password re-entry during signup. After signing, a pending applicant sees the request number, instructions to bring ID and the names of enabled administrators. Disabled administrators and their login details are omitted.
 
 After **End patrol**, administrator credentials and console access continue. The administrator must sign the agreement for the new patrol to qualify for personal internet access, including when their allowance is unlimited.
 
 ## Reviewing accounts
+
+**Administration** displays personal names in uppercase, including in the crew usage ranking, account reviews, policy alerts and signed agreement list. Usernames stay as shown at sign-in. **My usage** and signed PDFs keep the capitalization the person entered. Search by name in either case.
 
 The **Accounts** link shows the number waiting for approval. Select the banner above the table or **Review requests** on Overview to see only pending requests, oldest first. Choose **Review** to check the request number, signed PDF and possible matches. Verify the ID in person before approving. Approving or denying a request in this view keeps the queue open. **Show all** returns to the full list. The count and banner disappear when the queue is empty.
 

@@ -27,7 +27,7 @@ function setupTable(root, previous) {
     const filters = Array.from(tools.querySelectorAll('[data-filter]'));
     const fields = root.dataset.searchFields.split(' ');
     const searchText = new Map(rows.map(row => [
-        row, fields.map(field => row.dataset[field]).join(' ').toLowerCase()
+        row, fields.map(field => row.dataset[field]).join(' ').toUpperCase()
     ]));
     const count = root.querySelector('[data-count]');
     const reset = root.querySelector('[data-reset]');
@@ -49,7 +49,7 @@ function setupTable(root, previous) {
     }
 
     function filterRows() {
-        const terms = search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const terms = search.value.trim().toUpperCase().split(/\s+/).filter(Boolean);
         const selected = filters.filter(input => input.value);
         // A preset may filter by a derived field, e.g. a pending name match.
         const criteria = selected.map(input => [

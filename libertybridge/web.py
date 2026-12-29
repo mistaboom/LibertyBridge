@@ -92,6 +92,8 @@ templates.globals["crew_only"] = CREW_ONLY
 templates.filters["gb"] = state.gigabytes
 templates.filters["volume"] = state.volume
 templates.filters["compact"] = charts.compact
+# Only format names at the point of display. Signatures and editable fields use the original.
+templates.filters["admin_name"] = str.upper
 
 
 def date(stamp, zone="UTC", short=False):
@@ -481,6 +483,18 @@ def admin_page(db, req, ctx, path):
     )
 
 
+def retry_name(db, req, ctx, form, error, *, admin_path=None):
+    """Restore only editable identity fields on a script-free registration retry."""
+    if inline(req):
+        raise error
+    profile = {key: form.get(key, "")[:80] for key in ("first_name", "middle_name", "last_name")}
+    profile["username"] = form.get("username", "")[:32]
+    ctx.update(status_code=error.status, name_error=error, profile=profile)
+    if admin_path:
+        return admin_page(db, req, ctx, admin_path)
+    return page("join", **ctx)
+
+
 class NeedsWrite(Exception):
     """A guest needs an initial session or an operator must register a device."""
 
@@ -694,12 +708,18 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             return redirect("/admin/network?applied=1")
         if path == "admin/administrators":
             throttle()
-            admins.manage(db, op, form)
+            try:
+                admins.manage(db, op, form)
+            except identity.InvalidName as exc:
+                return retry_name(db, req, ctx, form, exc, admin_path=path)
             return redirect(
                 "/" if form.get("action") == "password" else "/admin/administrators?saved=1"
             )
         if path == "admin/setup":
-            member, code = accounts.issue_setup(db, cfg, op, form)
+            try:
+                member, code = accounts.issue_setup(db, cfg, op, form)
+            except identity.InvalidName as exc:
+                return retry_name(db, req, ctx, form, exc, admin_path="admin/people")
             if inline(req):
                 receipt = templates.get_template("setup_receipt.html").render(
                     member=member, code=code
@@ -752,6 +772,8 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             check(a, "Page not found.", 404)
             accounts.accept(db, a, cfg["terms"], form)
             return redirect("/dashboard")
+        except identity.InvalidName as exc:
+            return retry_name(db, req, ctx, form, exc)
         except accounts.TypedSignatureError as exc:
             if inline(req):
                 raise  # Roll back the same transaction as other failed submissions.

@@ -1,3 +1,5 @@
+{% from "feedback.html" import feedback %}
+
 {% macro username_field(own=true, value='') %}
 <label>Username<input name="username" value="{{value}}" required maxlength="32" minlength="3" autocapitalize="none" spellcheck="false" autocomplete="{{'username' if own else 'off'}}"></label>
 {% endmacro %}
@@ -12,11 +14,19 @@
 <label>Confirm password<input type="password" name="confirm" minlength="12" maxlength="128" required autocomplete="new-password"></label>
 {% endmacro %}
 
-{% macro identity_fields(include_password=true, own=false, profile={}) %}
+{% macro identity_fields(include_password=true, own=false, profile={}, error='') %}
+{% if error %}
+  {% call feedback("Check the name", "name-error") %}{{error.message}}{% endcall %}
+{% endif %}
 <div class="grid">
-<label>First name<input name="first_name" value="{{profile.get('first_name','')}}" required maxlength="80" autocomplete="{{'given-name' if own else 'off'}}"></label>
-<label>Middle name (optional)<input name="middle_name" value="{{profile.get('middle_name','')}}" maxlength="80" autocomplete="{{'additional-name' if own else 'off'}}"></label>
-<label>Last name<input name="last_name" value="{{profile.get('last_name','')}}" required maxlength="80" autocomplete="{{'family-name' if own else 'off'}}"></label>
+{% for field, label, completion in [
+    ('first_name', 'First name', 'given-name'),
+    ('middle_name', 'Middle name (optional)', 'additional-name'),
+    ('last_name', 'Last name', 'family-name')] %}
+<label>{{label}}<input name="{{field}}" value="{{profile.get(field,'')}}"{% if field != 'middle_name' %} required{% endif %}
+    maxlength="80" autocomplete="{{completion if own else 'off'}}"
+    {% if error and (error.field == field or (not error.field and loop.first)) %}aria-describedby="name-error" aria-invalid="true" autofocus{% endif %}></label>
+{% endfor %}
 {{username_field(own,profile.get('username',''))}}
 {% if include_password %}{{password_fields()}}{% endif %}
 </div>

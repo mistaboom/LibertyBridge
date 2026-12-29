@@ -17,7 +17,7 @@
     {% for m in rank.rows %}
       <li>
         <div class="line">
-          <a href="/admin/people?account={{m.id}}#user-{{m.id}}">{{loop.index}}. {{m.full_name}}</a>
+          <a href="/admin/people?account={{m.id}}#user-{{m.id}}">{{loop.index}}. {{m.full_name|admin_name}}</a>
           <strong title="{{'{:,}'.format(m.balance.used)}} bytes">{{m.balance.used|volume}}</strong>
         </div>
         <progress aria-label="{{m.username}} compared with the highest usage shown"

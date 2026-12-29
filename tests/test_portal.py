@@ -271,9 +271,13 @@ class PortalTests(unittest.TestCase):
                 policy_events.record(db,cfg,[(link,"adult","tls","example.org",65536)],owners)
         self.assertIn('example.com',self.get(self.member,"/dashboard").text)
         self.assertNotIn('example.com',self.get(self.admin,"/dashboard").text)
-        self.assertIn('example.org',self.get(self.admin,"/admin/alerts").text)
+        alerts = self.get(self.admin, "/admin/alerts").text
+        self.assertIn("example.org", alerts)
+        self.assertIn("<b>MORGAN STONE</b>", alerts)
         self.get(self.member,"/admin/alerts",403)
-        self.assertIn("earlier-usage",self.get(self.admin,"/admin/people").text)
+        directory = self.get(self.admin, "/admin/people").text
+        self.assertIn("earlier-usage", directory)
+        self.assertIn("MORGAN STONE · morgan ·", directory)
         self.assertIn("address-policy",self.get(self.admin,"/admin/network").text)
         self.post(self.admin,"/admin/earlier-usage",401,device=device,reviewed="yes")
         self.post(self.admin,"/admin/address-policy",401,hardware_only="0",previous="1")
@@ -443,6 +447,60 @@ class PortalTests(unittest.TestCase):
         self.get(visitor, path, 403)
         self.join(visitor, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
         self.get(visitor, path, 403)
+
+    def test_admin_names_are_uppercase_without_changing_crew_or_signatures(self):
+        name = "zOë J. O’Neil-Straße"
+        uid = self.join(
+            self.member, first_name="zOë", middle_name="J.", last_name="O’Neil-Straße", typed=name
+        )
+        self.assertIn(name, self.get(self.member, "/dashboard").text)
+        self.approve(uid)
+        for path in ("/admin", f"/admin/people?account={uid}", "/admin/patrol"):
+            with self.subTest(path=path):
+                screen = self.get(self.admin, path).text
+                self.assertIn("ZOË J. O’NEIL-STRASSE", screen)
+                self.assertNotIn(name, screen)
+                self.assertIn("morgan", screen)
+        self.assertIn(f"<h1>{name}</h1>", self.get(self.member, "/dashboard").text)
+        row = self.row(
+            """SELECT a.full_name, p.full_name, s.signature FROM accounts a
+               JOIN people p ON p.id=a.person JOIN acceptance s ON s.account=a.id WHERE a.id=?""",
+            uid,
+        )
+        self.assertEqual(tuple(row), (name, name, name))
+        self.assertIn("TEST OPERATOR", self.get(self.admin, "/admin/administrators").text)
+        self.assertIn("Sign as Test Operator", self.get(self.admin, "/dashboard").text)
+
+    def test_invalid_name_retains_only_identity_fields_for_all_registration_forms(self):
+        fields = dict(APPLICATION, middle_name="Kai", last_name="St--one", typed="Morgan Kai St--one")
+        for client, path, extra, panel in (
+            (self.member, "/join", {}, None),
+            (self.admin, "/admin/setup", dict(action="add", verified="yes"), "manual-account"),
+            (self.admin, "/admin/administrators",
+             dict(action="create", current_password=PASSWORD), "add-administrator"),
+        ):
+            with self.subTest(path=path):
+                form = fields | extra
+                response = client.post(
+                    path, data=dict(form, csrf=self.session(client)["csrf"]),
+                    headers={"Accept": "application/json"},
+                )
+                self.assertEqual(response.status_code, 400)
+                message = response.json()["message"]
+                self.assertIn("last name", message)
+                page = self.post(client, path, 400, **form).text
+                self.assertIn(message, page)
+                self.assertIn('id="name-error" role="alert"', page)
+                self.assertRegex(page, r'<input name="last_name"[^>]*aria-invalid="true" autofocus')
+                if panel:
+                    self.assertRegex(page, f'<details[^>]*id="{panel}"[^>]* open>')
+                for key in ("first_name", "middle_name", "last_name", "username"):
+                    self.assertIn(f'name="{key}" value="{fields[key]}"', page)
+                self.assertNotIn(PASSWORD, page)
+                self.assertNotIn(fields["typed"], page)
+        self.assertEqual(self.row("SELECT last_account FROM settings")[0], 0)
+        self.assertIsNone(self.row("SELECT 1 FROM accounts"))
+        self.assertEqual(self.row("SELECT count(*) FROM administrators")[0], 1)
 
     def test_signature_fallback_keeps_safe_fields_and_allows_retry(self):
         signup = dict(APPLICATION, middle_name="Kai", typed="Morgan Kai Ston")
@@ -675,9 +733,12 @@ class PortalTests(unittest.TestCase):
         second = self.join(
             other, username="stone", first_name="Stóne,", last_name="Morgan", typed="Stóne, Morgan"
         )
-        self.assertIn("Other requests with this name", self.get(self.admin, "/admin/people").text)
+        review = self.get(self.admin, "/admin/people").text
+        self.assertIn("Other requests with this name", review)
+        self.assertIn("<b>STÓNE, MORGAN</b>", review)
+        self.assertNotIn("Stóne, Morgan", review)
         person = self.approve(first)
-        self.assertIn("Already active as morgan", self.get(self.admin, "/admin/people").text)
+        self.assertIn("MORGAN STONE · Already active as morgan", self.get(self.admin, "/admin/people").text)
         self.assertIsNone(self.approve(second, 409))
         self.assertIsNone(self.approve(second, 409, person=person))
         self.assertNotEqual(self.approve(second, person="new"), person)
@@ -1227,7 +1288,7 @@ class PortalTests(unittest.TestCase):
         self.post(self.admin, url, 401, **dict(secondary, current_password="bad"))
         self.post(self.admin, url, success, **secondary)
         self.post(self.admin, url, 409, **secondary)
-        self.assertIn("Alex Sam Reed", self.get(self.admin, url).text)
+        self.assertIn("ALEX SAM REED", self.get(self.admin, url).text)
         with state.database(write=True) as db:
             with self.assertRaises(web.Problem):
                 admins.bootstrap(db, dict(secondary, username="nope"))

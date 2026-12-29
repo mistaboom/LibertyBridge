@@ -8,12 +8,22 @@ from argon2.exceptions import VerificationError
 
 _hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
 _MAX_NAME = 80  # Also the maximum length of a typed signature.
+_HYPHENS = "-‐‑"
+_NAME_PUNCTUATION = _HYPHENS + "'‘’ʻʼ.,·・"
 
 
 class Problem(Exception):
     def __init__(self, message, status=400):
         super().__init__(message)
         self.status, self.message = status, message
+
+
+class InvalidName(Problem):
+    """Return to the identity fields without echoing credentials."""
+
+    def __init__(self, message, field=None):
+        super().__init__(message)
+        self.field = field
 
 
 def check(condition, message, status=400):
@@ -45,14 +55,58 @@ def login_name(form):
     return username.strip().lower() if isinstance(username, str) else ""
 
 
-def registration(form):
+def _check_name(value, label):
+    """Check a nonempty name field without changing the spelling used for signing."""
+    has_letter = after_letter = False
+    punctuation = ""
+    for char in value:
+        if char == " ":
+            after_letter = False  # Spaces do not break up repeated punctuation.
+        elif char in _NAME_PUNCTUATION:
+            # A hyphen can follow an initial, as in J.-P.
+            check(
+                not punctuation or (punctuation == "." and char in _HYPHENS),
+                f"Remove repeated punctuation from the {label}.",
+            )
+            punctuation = char
+            after_letter = False
+        elif char.isalpha():
+            has_letter = after_letter = True
+            punctuation = ""
+        elif char.isdecimal():
+            after_letter = False
+            punctuation = ""
+        else:
+            # Retain combining accents and vowel marks in the original script.
+            check(
+                after_letter
+                and unicodedata.category(char) in ("Mn", "Mc")
+                and char not in "\ufe0e\ufe0f",
+                f"Remove emoji and unsupported symbols from the {label}.",
+            )
+    check(has_letter, f"Include at least one letter in the {label}.")
+
+
+def registration(form, *, existing_identity=False):
     """Derive both the signature text and review key from the individual name fields."""
-    first = text(form.get("first_name", ""), "first name", _MAX_NAME)
-    last = text(form.get("last_name", ""), "last name", _MAX_NAME)
-    middle = text(form.get("middle_name"), "middle name", _MAX_NAME, optional=True)
-    check(name_key(first) and name_key(last), "Enter a first and last name.")
+    def name_part(field, *, optional=False):
+        label = field.replace("_", " ")
+        try:
+            value = text(form.get(field), label, _MAX_NAME, optional=optional)
+            if value and not existing_identity:
+                _check_name(value, label)
+            return value
+        except Problem as exc:
+            raise InvalidName(exc.message, field) from exc
+
+    first = name_part("first_name")
+    last = name_part("last_name")
+    middle = name_part("middle_name", optional=True)
+    if not (name_key(first) and name_key(last)):
+        raise InvalidName("Enter a first and last name.")
     full = " ".join(part for part in (first, middle, last) if part)
-    check(len(full) <= _MAX_NAME, f"Use up to {_MAX_NAME} characters for the full name.")
+    if len(full) > _MAX_NAME:
+        raise InvalidName(f"Use up to {_MAX_NAME} characters for the full name.")
     username = login_name(form)
     check(
         re.fullmatch(r"[a-z0-9][a-z0-9_.-]{2,31}", username),

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from libertybridge import accounts, identity, state
+from libertybridge import accounts, admins, identity, state
 
 PROFILE = dict(first_name="Zoë", last_name="O'Neil", username="zoe")
 
@@ -55,6 +55,32 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(omitted["name_key"], namesake["name_key"])
         self.assertNotEqual(omitted["full_name"], namesake["full_name"])
 
+    def test_preserves_case_punctuation_and_unicode_spelling(self):
+        for first, middle, last in (
+            ("mArIe-ClAiRe", "J.-P.", "O’Neil"),
+            ("Jose\u0301", "M.", "de la Cruz"),
+            ("שירה", "", "כהן"),
+            ("श्रेया", "", "देवी"),
+            ("小林", "太郎", "ヤマダ・サトウ"),
+            ("Keʻala", "", "Crew 001"),
+        ):
+            with self.subTest(first=first):
+                profile = identity.registration(
+                    dict(PROFILE, first_name=first, middle_name=middle, last_name=last)
+                )
+                self.assertEqual(
+                    profile["full_name"], " ".join(filter(None, (first, middle, last)))
+                )
+
+    def test_rejects_junk_in_each_provided_name_field(self):
+        for field in ("first_name", "middle_name", "last_name"):
+            for value in ("Jo😀", "Jo1️⃣", "Jo★", "Jo!!!", "Jo--Lee", "Jo. .", "Jo'’Lee", ".", "123"):
+                with (
+                    self.subTest(field=field, value=value),
+                    self.assertRaisesRegex(identity.InvalidName, field.replace("_", " ")),
+                ):
+                    identity.registration(PROFILE | {field: value})
+
     def test_missing_and_unusable_names(self):
         for fields in (
             {"first_name": "  "},
@@ -62,9 +88,9 @@ class IdentityTests(unittest.TestCase):
             {"middle_name": "A\x00B"},
             {"first_name": "A" * 40, "last_name": "B" * 40},
         ):
-            with self.subTest(fields=fields), self.assertRaises(identity.Problem):
+            with self.subTest(fields=fields), self.assertRaises(identity.InvalidName):
                 identity.registration(PROFILE | fields)
-        with self.assertRaises(identity.Problem):
+        with self.assertRaises(identity.InvalidName):
             identity.registration(dict(username="zoe", full_name="Zoë O'Neil"))
 
     def test_login_and_registration_normalize_username_together(self):
@@ -118,3 +144,22 @@ class CrewIdentityTests(unittest.TestCase):
         member, _ = accounts.issue_setup(self.db, self.cfg, "operator", form)
         for field, value in identity.registration(form).items():
             self.assertEqual(member[field], value)
+
+    def test_rejects_invalid_names_before_creating_new_accounts(self):
+        form = dict(PROFILE, last_name="O'Neil...", action="add", verified="yes")
+        with self.assertRaises(identity.InvalidName):
+            accounts.issue_setup(self.db, self.cfg, "operator", form)
+        with self.assertRaises(identity.InvalidName):
+            admins.bootstrap(self.db, form)
+        self.assertIsNone(self.db.execute("SELECT 1 FROM accounts").fetchone())
+        self.assertIsNone(self.db.execute("SELECT 1 FROM administrators").fetchone())
+
+    def test_existing_administrator_can_still_open_a_crew_account(self):
+        self.db.execute(
+            """INSERT INTO administrators
+               (username,first_name,last_name,full_name,password_hash,created)
+               VALUES ('operator','Alex','Test!','Alex Test!',zeroblob(0),?)""",
+            (state.now(),),
+        )
+        member = admins.crew_account(self.db, self.cfg, "operator")
+        self.assertEqual(member["full_name"], "Alex Test!")

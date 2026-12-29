@@ -7,7 +7,7 @@
 {% macro reset(a) %}
 <details><summary>Help with password setup</summary>
 <form action="/admin/setup" method="post" class="stack">{{action("recover")}}{{account_id(a)}}
-<label class="check"><input type="checkbox" name="verified" value="yes" required><span>I checked this person’s ID against <span data-row-text="name">{{a.full_name}}</span> (<span data-row-text="username">{{a.username}}</span>).</span></label>
+<label class="check"><input type="checkbox" name="verified" value="yes" required><span>I checked this person’s ID against <span data-row-text="name">{{a.full_name|admin_name}}</span> (<span data-row-text="username">{{a.username}}</span>).</span></label>
 <button class="secondary">Issue one-time setup code</button></form></details>
 {% endmacro %}
 
@@ -15,9 +15,9 @@
 <section class="match-list">
   <strong>{{'Other requests with this name' if related[0].status=='pending' else 'Matching accounts this patrol'}}</strong>
   <div class="match-grid">
-    <div><small>This request · #{{a.id}}</small><b>{{a.full_name}}</b><span>{{a.username}}</span></div>
+    <div><small>This request · #{{a.id}}</small><b>{{a.full_name|admin_name}}</b><span>{{a.username}}</span></div>
     {% for m in related %}
-    <div><small>{{m.status|capitalize}} · #{{m.id}}</small><b>{{m.full_name}}</b><span>{{m.username}}</span>
+    <div><small>{{m.status|capitalize}} · #{{m.id}}</small><b>{{m.full_name|admin_name}}</b><span>{{m.username}}</span>
       <strong>{{'Exact full name' if m.exact else 'First and last names match'}}</strong>
     </div>
     {% endfor %}
@@ -32,7 +32,7 @@
 <input type="hidden" name="return_status" data-copy-filter="status" value="{{reviewing}}">
 {% if a.prior %}<label>Choose an identity<select name="person" required>
 <option value="">Review matches</option>
-{% for p in a.prior %}<option value="{{p.id}}" {% if p.username %}disabled{% endif %}>Identity #{{p.id}} · {{p.full_name}} · {{'Suspended as '~p.username if p.status=='suspended' else 'Already active as '~p.username if p.username else 'Returning crew'}}</option>{% endfor %}
+{% for p in a.prior %}<option value="{{p.id}}" {% if p.username %}disabled{% endif %}>Identity #{{p.id}} · {{p.full_name|admin_name}} · {{'Suspended as '~p.username if p.status=='suspended' else 'Already active as '~p.username if p.username else 'Returning crew'}}</option>{% endfor %}
 <option value="new">Different person with the same name</option></select></label>{% endif %}
 {% if a.signed %}<label class="check"><input required type="checkbox" name="verified" value="yes">{{"I reviewed this simulated request." if a.is_sample else "I checked the name on the ID and verified the request number in person."}}</label>{% else %}<small>Needs an updated signature.</small>{% endif %}
 <small>Denying this request removes the login and frees the username <b data-row-text="username">{{a.username}}</b>.</small>
@@ -85,7 +85,7 @@
 
 {% macro account_actions(a, related, templates) %}
   <div class="line">
-    <div><h3>{{a.full_name}} · #{{a.id}}</h3><small>{{a.username}} · {{a.created|date(plan.zone)}}</small></div>
+    <div><h3>{{a.full_name|admin_name}} · #{{a.id}}</h3><small>{{a.username}} · {{a.created|date(plan.zone)}}</small></div>
     {% for v in a.versions %}<a href="/record/{{a.id}}/{{v}}.pdf" download>Download signed PDF · v{{v}}</a>{% endfor %}
   </div>
   {# Share repeated forms only where all controls are identical. An explicit

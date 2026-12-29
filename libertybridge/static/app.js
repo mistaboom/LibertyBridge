@@ -2,9 +2,9 @@
 const byId = id => document.getElementById(id);
 byId('go-back')?.addEventListener('click', () => history.back());
 byId('search')?.addEventListener('input', event => {
-    const needle = event.target.value.trim().toLowerCase();
+    const needle = event.target.value.trim().toUpperCase();
     document.querySelectorAll('[data-search]').forEach(el => {
-        el.hidden = !el.dataset.search.toLowerCase().includes(needle);
+        el.hidden = !el.dataset.search.toUpperCase().includes(needle);
     });
 });
 function bindResult(box, dismiss) {

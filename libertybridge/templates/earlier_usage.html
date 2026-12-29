@@ -4,7 +4,7 @@
   <p>These transfers already count toward the vessel total. Verify who used the device for the full period. Leave shared or uncertain usage unassigned.</p>
   {% for item in earlier_usage %}
   <article class="stack">
-    <div class="line"><b>{{item.full_name}} · {{item.username}} · {{item.name}}</b><strong>{{item.total|volume}}</strong></div>
+    <div class="line"><b>{{item.full_name|admin_name}} · {{item.username}} · {{item.name}}</b><strong>{{item.total|volume}}</strong></div>
     <small>{{item.first|date(plan.zone)}} – {{item.last|date(plan.zone)}} · {{item.up|volume}} up · {{item.down|volume}} down</small>
     <details><summary>Review assignment</summary>
       <form class="stack" method="post" action="/admin/earlier-usage" data-saved="Earlier usage assigned">

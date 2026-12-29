@@ -92,7 +92,8 @@ def accept(db, account, terms, form):
 
 
 def insert_pending(db, cfg, f, credential, *, administrator=None):
-    profile = registration(f)
+    # An administrator opening a new patrol uses their already stored identity.
+    profile = registration(f, existing_identity=administrator is not None)
     if administrator is None:
         check(
             not db.execute(
