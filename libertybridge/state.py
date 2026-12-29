@@ -4,11 +4,14 @@ import hashlib
 import json
 import os
 import sqlite3
+import time
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
+from functools import lru_cache
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from . import site
 from .billing import GB, Plan, cycle_bounds, remaining
@@ -30,13 +33,38 @@ def location():
     return Path(os.environ.get("LIBERTYBRIDGE_DATA", "data")).resolve() / "libertybridge.sqlite3"
 
 
+LOCK_SECONDS = 8
+
+
+def _begin_write(db):
+    """Check frequently for a gap between writes from other portal processes.
+
+    SQLite's default backoff can sleep through many short commits in a row.
+    Only retry acquiring a fresh transaction, never its body or commit.
+    """
+    deadline = time.monotonic() + LOCK_SECONDS
+    db.execute("PRAGMA busy_timeout=0")
+    while True:
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            break
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode != sqlite3.SQLITE_BUSY or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.002)
+    db.execute(f"PRAGMA busy_timeout={LOCK_SECONDS * 1000}")
+
+
 @contextmanager
 def database(write=False):
-    db = sqlite3.connect(location(), timeout=8)
+    db = sqlite3.connect(location(), timeout=LOCK_SECONDS)
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA foreign_keys = ON")
-        db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        if write:
+            _begin_write(db)
+        else:
+            db.execute("BEGIN")
         yield db
         db.commit()
     finally:
@@ -117,6 +145,20 @@ def init():
             attribution.initialize(db)
             collector.migrate_patrols(db)
             db.execute("PRAGMA user_version=5")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 6:
+            # schema.sql built the covering index in this same transaction.
+            db.execute("DROP INDEX IF EXISTS time_index")
+            db.execute("PRAGMA user_version=6")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 7:
+            # schema.sql adds the passive ledger and an initially inert mode row.
+            db.execute("PRAGMA user_version=7")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 8:
+            from . import policy_events, unassigned
+
+            policy_events.initialize(db)
+
+            unassigned.initialize(db)
+            db.execute("PRAGMA user_version=8")
         if legacy:
             from .patrols import migrate_archives
 
@@ -188,27 +230,68 @@ def gigabytes(amount):
     return f"{Decimal(amount) / GB:,.2f}"
 
 
-def breakdown(db, cfg, person):
-    """Group the current cycle by provider calendar day and registered device."""
-    from zoneinfo import ZoneInfo
+@lru_cache(maxsize=32)
+def day_ranges(zone_name, start, end):
+    """Indexable UTC ranges for provider days. Cache only calendar boundaries."""
+    zone = ZoneInfo(zone_name)
+    start = datetime.fromisoformat(start)
+    end = datetime.fromisoformat(end)
+    day = start.astimezone(zone).date()
+    ranges = []
+    lower = start
+    while lower < end:
+        tomorrow = day + timedelta(days=1)
+        upper = min(end, datetime.combine(tomorrow, datetime.min.time(), zone).astimezone(UTC))
+        if upper > lower:
+            ranges.append((day.isoformat(), lower.isoformat(), upper.isoformat()))
+            lower = upper
+        day = tomorrow
+    values = ",".join(["(?,?,?)"] * len(ranges))
+    return f"WITH days(day,lo,hi) AS (VALUES {values}) ", tuple(x for row in ranges for x in row)
 
-    zone = ZoneInfo(cfg["plan"].zone)
+
+def daily_query(db, cfg, sql, *params):
+    # SQL is a fixed query from the caller. Keep all dates and keys parameterized.
+    prefix, boundaries = day_ranges(cfg["plan"].zone, cfg["start"], cfg["end"])
+    return db.execute(prefix + sql, (*boundaries, *params))
+
+
+def device_totals(db, cfg, person):
+    """The dashboard only needs cycle totals for the device list."""
+    rows = db.execute(
+        """SELECT device, SUM(uploaded), SUM(downloaded) FROM usage
+           WHERE person=? AND stamp>=? AND stamp<? GROUP BY device""",
+        (person, cfg["start"], cfg["end"]),
+    )
+    return {device: up + down for device, up, down in rows}
+
+
+def breakdown(db, cfg, person):
+    """Group in SQLite so the portal only materializes one row per day and device."""
     days = {}
     devices = {}
-    for row in db.execute(
+    # The ledger key is (person,device,stamp). Enumerate even revoked devices
+    # with earlier usage, then seek into each time interval using that same key.
+    rows = daily_query(
+        db,
+        cfg,
         """
-        SELECT stamp,device,uploaded,downloaded FROM usage
-        WHERE person=? AND stamp>=? AND stamp<? ORDER BY stamp DESC
+        , ids AS (SELECT DISTINCT device FROM usage WHERE person=?)
+        SELECT day, u.device, sum(uploaded), sum(downloaded)
+        FROM ids CROSS JOIN days CROSS JOIN usage u
+        WHERE u.person=? AND u.device=ids.device AND stamp>=lo AND stamp<hi
+        GROUP BY day,u.device ORDER BY day DESC
         """,
-        (person, cfg["start"], cfg["end"]),
-    ):
-        day = datetime.fromisoformat(row["stamp"]).astimezone(zone).date()
+        person,
+        person,
+    )
+    for stamp, device, up, down in rows:
+        day = date.fromisoformat(stamp)
         entry = days.setdefault(day, {"up": 0, "down": 0, "total": 0})
-        entry["up"] += row["uploaded"]
-        entry["down"] += row["downloaded"]
-        n = row["uploaded"] + row["downloaded"]
-        entry["total"] += n
-        devices[row["device"]] = devices.get(row["device"], 0) + n
+        entry["up"] += up
+        entry["down"] += down
+        entry["total"] += up + down
+        devices[device] = devices.get(device, 0) + up + down
     return dict(days=days, devices=devices)
 
 

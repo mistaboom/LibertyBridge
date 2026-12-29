@@ -1,61 +1,59 @@
-{% set last=plot.markers[-1] %}
-{% set difference=cycle.used-cycle.target %}
-{% set remaining=cycle.capacity-cycle.used %}
-{% macro delta(n) %}{% if n %}{{n|abs|compact}} {{'above' if n>0 else 'below'}} pace{% else %}On pace{% endif %}{% endmacro %}
-<section class="panel pace" aria-labelledby="cycle-title" data-source="{{'sample' if sample else 'recorded'}}">
-<div class="line">
-  <div><h2 id="cycle-title">Billing cycle usage</h2>
+{% set personal = personal|default(false) %}
+{% set capped = cycle.capacity is not none %}
+{% set last = plot.markers[-1] %}
+<section class="pace {{'pace-personal' if personal else 'panel'}}" aria-labelledby="cycle-title" data-source="recorded">
+{% if personal %}
+  <h3 id="cycle-title">Billing cycle usage</h3>
+{% else %}
+  {% set remaining = cycle.capacity - cycle.used %}
+  <div class="line">
+    <h2 id="cycle-title">Billing cycle usage</h2>
     <small>{{cfg.start|date(plan.zone,true)}} – {{cfg.end|date(plan.zone,true)}}</small>
   </div>
-  <nav class="pace-mode" aria-label="Usage source">
-    {% for value,label in [('recorded','Recorded'),('sample','Sample data')] %}
-    <a data-switch href="/admin?view={{value}}" {% if (value=='sample')==sample %}aria-current="true"{% endif %}>{{label}}</a>
-    {% endfor %}
-  </nav>
-</div>
-<div class="stats pace-metrics">
-  <div>Data used<strong>{{cycle.used|compact}}</strong><small>{{'%.1f'|format(100*cycle.used/cycle.capacity)}}% of plan</small></div>
-  <div>Expected by now<strong>{{cycle.target|compact}}</strong><small>{{'%.1f'|format(100*cycle.fraction)}}% elapsed</small></div>
-  <div>{{'Remaining' if remaining>=0 else 'Over plan'}}<strong {% if remaining<0 %}class="warning"{% endif %}>{{remaining|abs|compact}}</strong><small>{{cycle.capacity|compact}} plan</small></div>
-  <div>Projected total<strong {% if cycle.projected and cycle.projected>cycle.capacity %}class="warning"{% endif %}>{{cycle.projected|compact if cycle.projected is not none else '—'}}</strong><small>At this rate</small></div>
-</div>
-<div class="line pace-key">
-  <div><span>{{'Sample usage' if sample else 'Actual usage'}}</span><span>Even pace</span></div>
-  <b {% if difference>0 %}class="ahead"{% endif %}>{{delta(difference)}}</b>
-</div>
+  <div class="stats pace-metrics">
+    <div>Data used<strong>{{cycle.used|compact}}</strong><small>of {{cycle.capacity|compact}}</small></div>
+    <div>{{'Remaining' if remaining>=0 else 'Over plan'}}<strong{% if remaining<0 %} class="warning"{% endif %}>{{remaining|abs|compact}}</strong><small>{{'%.0f'|format(100*cycle.fraction)}}% of cycle elapsed</small></div>
+    <div>Projected total<strong{% if cycle.projected and cycle.projected>cycle.capacity %} class="warning"{% endif %}>{{cycle.projected|compact if cycle.projected is not none else '—'}}</strong><small>At this rate</small></div>
+  </div>
+{% endif %}
+{% if capped %}
+  <div class="line pace-key">
+    <div><span>Actual usage</span><span>Even pace</span></div>
+    <b{% if cycle.used>cycle.target %} class="ahead"{% endif %}>{{last.delta}}</b>
+  </div>
+{% endif %}
 <div class="pace-graph">
   <div class="pace-grid" aria-hidden="true">{% for tick in plot.ticks %}<div><span>{{tick}}</span></div>{% endfor %}</div>
   <div class="pace-dates" aria-hidden="true">{% for date in plot.dates %}<span>{{date}}</span>{% endfor %}</div>
-  <div class="pace-plot" role="img" aria-label="Cumulative {{'sample' if sample else 'recorded'}} usage compared with even pace. Daily figures follow.">
+  <div class="pace-plot" role="img" data-markers='{{plot.markers|tojson}}'
+       aria-label="Cumulative usage through {{last.label}}. {{last.used}} used{% if capped %}, {{last.delta}}{% endif %}.">
     <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-      <defs><linearGradient id="water" x2="0%" y2="100%"><stop stop-color="#17af91" stop-opacity=".32"/><stop offset="1" stop-color="#17af91" stop-opacity=".04"/></linearGradient></defs>
+      <defs><linearGradient id="water" x2="0%" y2="100%"><stop stop-opacity=".24"/><stop offset="1" stop-opacity=".02"/></linearGradient></defs>
       <polygon fill="url(#water)" points="0,100 {{plot.line}} {{last.x}},100"/>
-      <line x1="0" y1="100" x2="100" y2="{{plot.guide}}" class="pace-plan"/>
+      {% if capped %}<line x1="0" y1="100" x2="100" y2="{{plot.guide}}" class="pace-plan"/>{% endif %}
       <polyline points="{{plot.line}}" class="pace-trend"/>
     </svg>
     <svg aria-hidden="true">
       <line class="pace-cursor" x1="{{last.x}}%" x2="{{last.x}}%" y1="0" y2="100%"/>
-      <circle class="pace-expected" r="4.5" cx="{{last.x}}%" cy="{{last.guide}}%"/>
+      {% if capped %}<circle class="pace-expected" r="4.5" cx="{{last.x}}%" cy="{{last.guide}}%"/>{% endif %}
       <circle class="pace-used" r="6" cx="{{last.x}}%" cy="{{last.y}}%"/>
     </svg>
-    <div class="pace-tip" hidden aria-hidden="true"><b></b><span></span><span></span><strong></strong></div>
+    <div class="pace-tip" hidden aria-hidden="true"><b></b><span></span>{% if capped %}<span></span><strong></strong>{% endif %}</div>
   </div>
 </div>
+{% if not personal %}
 <div class="pace-foot">
-  {% if sample %}<small><b>Sample data</b> · This preview leaves recorded totals and allowances unchanged.</small>
-  {% elif not cycle.used %}<small>No traffic recorded this cycle. Live metering is offline.</small>
-  {% else %}<small>{{cycle.crew|volume}} crew · {{cycle.infrastructure|volume}} infrastructure · Uploads and downloads included</small>{% endif %}
+  {% if not cycle.used %}<small>No traffic recorded this cycle.</small>{% endif %}
   <details>
     <summary>Daily figures</summary>
-    <p>Even pace spreads the full plan across the cycle. The projection uses the average since the last reset. Both include crew and infrastructure uploads and downloads. Resets {{cfg.end|date(plan.zone)}}.</p>
+    <p>Even pace spreads the plan across the cycle. The projection uses average usage since the last reset. Resets {{cfg.end|date(plan.zone)}}.</p>
     <table>
-      <thead><tr><th>Through</th><th>{{'Sample' if sample else 'Actual'}}</th><th>Even pace</th><th>Difference</th></tr></thead>
+      <thead><tr><th>Through</th><th>Actual</th><th>Even pace</th><th>Difference</th></tr></thead>
       <tbody>{% for m in plot.markers %}
-        <tr data-x="{{m.x}}" data-used="{{m.y}}" data-guide="{{m.guide}}">
-          <th scope="row">{{m.label}}</th><td>{{m.used|volume}}</td><td>{{m.target|volume}}</td><td>{{delta(m.used-m.target)}}</td>
-        </tr>
+        <tr><th scope="row">{{m.label}}</th><td>{{m.used}}</td><td>{{m.target}}</td><td>{{m.delta}}</td></tr>
       {% endfor %}</tbody>
     </table>
   </details>
 </div>
+{% endif %}
 </section>

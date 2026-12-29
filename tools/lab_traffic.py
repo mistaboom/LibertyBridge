@@ -23,7 +23,7 @@ UPLOAD = b"U" * 65536
 DOWNLOAD = b"D" * 65536
 
 
-def _require_endpoint():
+def require_endpoint():
     """Refuse to open a TCP socket outside a disposable lab child."""
     mapping = Path("/proc/self/uid_map").read_text().split()
     if (
@@ -134,7 +134,7 @@ def main():
     fetch.add_argument("--profile", choices=HOSTS, default="ordinary")
     args = parser.parse_args()
     try:
-        _require_endpoint()
+        require_endpoint()
         if args.mode == "serve":
             _serve(args.address)
     except (OSError, ValueError) as exc:

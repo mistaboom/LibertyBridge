@@ -6,6 +6,7 @@ from secrets import token_hex
 from typing import Protocol
 
 from . import collector, grants, state
+from .rollup import Hourly
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,8 +28,10 @@ class Backend(Protocol):
 class Engine:
     """Single writer. Stop and drain before changing any grant or clock window."""
 
-    def __init__(self, backend: Backend):
+    def __init__(self, backend: Backend, *, aggregate: bool = False):
+        """Use aggregation only for exclusive, unclassified device streams."""
         self.backend = backend
+        self._hourly = Hourly() if aggregate else None
 
     def start(self, bindings: dict[str, int]) -> grants.Policy:
         """Register a fresh generation durably before admitting any packets."""
@@ -67,13 +70,16 @@ class Engine:
                 if data.generation != expected:
                     raise ValueError("Bridge and database generations differ")
                 commit = collector.finish if close else collector.ingest
+                staged = self._hourly.stage() if self._hourly else None
                 recorded = commit(
                     db,
                     expected,
                     data.devices,
                     datetime.now(UTC),
                     infrastructure=data.infrastructure,
+                    hourly=staged,
                 )
+            self._hourly = staged
             if not close:
                 # A failed commit must never extend the forwarding lease.
                 self.backend.renew(expected)

@@ -185,6 +185,10 @@ class PatrolExportTests(unittest.TestCase):
 
     def test_scope_tracks_devices_and_excludes_all_authentication_data(self):
         self.populate()
+        self.db.executemany(
+            "INSERT INTO traffic_hours VALUES(?,?,?,?,?,?,?)",
+            [(p, "window", STAMP, "unassigned", "unknown", p, 2) for p in (18,31)]
+        )
         manifest, files, db = self.read()
         for data in (*files.values(), json.dumps(manifest).encode()):
             self.assertNotIn(self.marker.encode(), data)
@@ -201,11 +205,13 @@ class PatrolExportTests(unittest.TestCase):
                 "usage",
                 "service_usage",
                 "infrastructure_usage",
+                "traffic_hours",
                 "acceptance",
                 "audit",
             },
         )
         self.assertEqual(db.execute("PRAGMA freelist_count").fetchone(), (0,))
+        self.assertEqual(db.execute("SELECT uploaded FROM traffic_hours").fetchall(), [(31,)])
         self.assertEqual(db.execute("SELECT event FROM audit").fetchall(), [("Current event",)])
         self.assertEqual(db.execute("SELECT id FROM people").fetchall(), [(6,)])
         self.assertEqual(db.execute("SELECT id FROM devices").fetchall(), [(55,)])

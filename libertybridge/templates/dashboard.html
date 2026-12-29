@@ -1,11 +1,18 @@
-{% extends "base.html" %}{% block title %}My account{% endblock %}
+{% extends "base.html" %}
+{% block title %}My usage{% endblock %}
+{% block assets %}
+<script src="/static/device-address.js" defer></script>
+{% if user.status=='active' %}<link rel="stylesheet" href="/static/pace.css"><script src="/static/pace.js" defer></script>{% endif %}
+{% endblock %}
 {% block body %}
-<div class="line"><div class="eyebrow">Current patrol &nbsp; / &nbsp; {{user.username}}</div>
-<a href="/tips">Data tips by device →</a></div>
-{% if user.is_sample %}<p class="notice">Test crew · All usage is simulated. Sign out to return to your own account.</p>{% endif %}
 {% if user.status=='active' %}
 <h1>{{user.full_name}}</h1>
-<p class="notice">This is a preview. Live metering is offline. Device controls only save your preferences.</p>
+{% if monitoring and traffic.mode == 'block' %}
+<p class="notice">Internet access is off. Onboard services are still available.</p>
+{% elif monitoring and not traffic.available %}
+<p class="notice">Usage may be out of date.</p>
+{% endif %}
+{% if monitoring and session.device and not user.is_sample %}{% include "device_address.html" %}{% endif %}
 {% include "usage.html" %}
 {% endif %}
 {% if not current %}
@@ -20,18 +27,10 @@
 <div class="panel stack"><div><h2>{{user.full_name}} · Request #{{user.id}}</h2>
 <p>Bring your ID and show this request to {% if approvers %}one of the following administrators{% else %}a network administrator{% endif %} for approval.</p>
 {% if approvers %}<ul id="approvers">{% for name in approvers %}<li>{{name}}</li>{% endfor %}</ul>{% endif %}
-<p>You can use the local services below while you wait.</p></div>
+{% if cfg.services %}<p>You can use onboard services while you wait.</p>{% endif %}</div>
 <div class="actions"><a class="button" data-check-status href="/dashboard">Check status</a><a href="/record/{{user.id}}/{{terms.version}}.pdf" target="_blank">View signed agreement</a></div></div>
 {% else %}
-<section class="panel" id="devices" data-refresh="devices"><h2>Your devices</h2><p>Each browser represents one device in this preview.</p>
-{% for d in devices %}<div class="row" id="device-{{d.id}}">
-<div><b>{{d.name}}</b> {% if d.id==session.device %}<span class="tag">This device</span>{% endif %}
-<small>{{usage.devices.get(d.id,0)|volume}} this cycle</small><small>{{'Paused' if d.paused else 'Enabled'}} · Last sign-in {{d.last_login|date(plan.zone)}}</small></div>
-<form method="post" action="/device" class="actions">{{csrf()}}<input type="hidden" name="id" value="{{d.id}}">
-<button class="secondary" name="action" value="{{'resume' if d.paused else 'pause'}}">{{'Resume' if d.paused else 'Pause'}} internet</button>
-<button class="link warning" name="action" value="forget">Remove</button></form>
-</div>
-<details id="rename-{{d.id}}"><summary>Rename device</summary><form method="post" action="/device" class="actions" data-saved="Device renamed">{{action("name")}}
-<input type="hidden" name="id" value="{{d.id}}"><label>Device name<input name="name" required value="{{d.name}}" maxlength="45"></label><button>Save name</button></form></details>
-{% endfor %}</section>
-{% endif %}{% include "services.html" %}{% endblock %}
+{% include "devices.html" %}
+{% endif %}
+{% include "services.html" %}
+{% endblock %}

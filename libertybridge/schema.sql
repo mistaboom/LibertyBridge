@@ -53,13 +53,14 @@ CREATE TABLE IF NOT EXISTS policy (
     id INTEGER PRIMARY KEY, category TEXT NOT NULL CHECK(category IN ('network','infrastructure')),
     address TEXT NOT NULL, label TEXT NOT NULL, UNIQUE(category,address)
 );
--- Future collector input. Never populated from portal requests or by the policy simulator.
+-- Collector input. Never populated from portal requests or by the policy simulator.
 CREATE TABLE IF NOT EXISTS usage (
     person INTEGER NOT NULL REFERENCES people, device INTEGER NOT NULL REFERENCES devices,
     stamp TEXT NOT NULL, uploaded INTEGER NOT NULL CHECK(uploaded>=0),
     downloaded INTEGER NOT NULL CHECK(downloaded>=0), PRIMARY KEY(person,device,stamp)
 );
-CREATE INDEX IF NOT EXISTS time_index ON usage(stamp);
+-- Cycle totals can be read without looking up every ledger row by rowid.
+CREATE INDEX IF NOT EXISTS usage_timeline ON usage(stamp,uploaded,downloaded);
 CREATE TABLE IF NOT EXISTS admin_people (
     username TEXT PRIMARY KEY COLLATE NOCASE REFERENCES administrators(username),
     person INTEGER UNIQUE NOT NULL REFERENCES people
@@ -69,3 +70,57 @@ CREATE TABLE IF NOT EXISTS patrol_archives (
     closed_by TEXT NOT NULL, accounts INTEGER NOT NULL, agreements INTEGER NOT NULL,
     size INTEGER NOT NULL, sha256 TEXT NOT NULL, content BLOB NOT NULL
 );
+
+-- No traffic control or observation on installation. The independent workers
+-- publish their own heartbeats. No raw packet, destination or URL column.
+CREATE TABLE IF NOT EXISTS traffic_state (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    requested TEXT NOT NULL DEFAULT 'monitor' CHECK(requested IN ('monitor','quota','block')),
+    mode TEXT NOT NULL DEFAULT 'monitor' CHECK(mode IN ('monitor','quota','block','unknown')),
+    capture INTEGER NOT NULL DEFAULT 0, controller INTEGER NOT NULL DEFAULT 0,
+    drops INTEGER NOT NULL DEFAULT 0, unsupported INTEGER NOT NULL DEFAULT 0,
+    fault INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO traffic_state(id) VALUES(1);
+CREATE TABLE IF NOT EXISTS traffic_requests (
+    device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
+    address TEXT NOT NULL, port INTEGER NOT NULL, created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS traffic_links (
+    device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
+    vlan INTEGER NOT NULL, mac TEXT NOT NULL, address TEXT NOT NULL,
+    UNIQUE(vlan,mac), UNIQUE(vlan,address)
+);
+CREATE TABLE IF NOT EXISTS traffic_hours (
+    patrol INTEGER NOT NULL, window TEXT NOT NULL, stamp TEXT NOT NULL,
+    category TEXT NOT NULL CHECK(category IN ('unassigned','infrastructure','assigned')),
+    service TEXT NOT NULL, uploaded INTEGER NOT NULL, downloaded INTEGER NOT NULL,
+    PRIMARY KEY(patrol,window,category,service)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS observed_cycle ON traffic_hours(stamp);
+CREATE TABLE IF NOT EXISTS traffic_anchors (
+    device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
+    person INTEGER NOT NULL, window TEXT NOT NULL, stamp TEXT NOT NULL,
+    FOREIGN KEY(person,device,stamp) REFERENCES usage(person,device,stamp) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS traffic_settings (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    hardware_only INTEGER NOT NULL DEFAULT 1 CHECK(hardware_only IN (0,1))
+);
+INSERT OR IGNORE INTO traffic_settings(id) VALUES(1);
+
+-- Counts from the passive observer. Never store a DNS log or remote IP list.
+CREATE TABLE IF NOT EXISTS detection_hours (
+    patrol INTEGER NOT NULL, window TEXT NOT NULL, stamp TEXT NOT NULL,
+    queries INTEGER NOT NULL, replies INTEGER NOT NULL, matches INTEGER NOT NULL,
+    dns_bytes INTEGER NOT NULL, missed_events INTEGER NOT NULL,
+    PRIMARY KEY(patrol,window)
+) WITHOUT ROWID;
+-- Current cycle and patrol only. Summary by registrable domain for the
+-- corresponding crew dashboard. Excluded from exports and rotating backups.
+CREATE TABLE IF NOT EXISTS personal_sites (
+    patrol INTEGER NOT NULL, cycle TEXT NOT NULL, person INTEGER NOT NULL REFERENCES people,
+    domain TEXT NOT NULL, uploaded INTEGER NOT NULL, downloaded INTEGER NOT NULL,
+    PRIMARY KEY(patrol,cycle,person,domain)
+) WITHOUT ROWID;

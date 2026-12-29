@@ -57,16 +57,6 @@
         }
     }
 
-    function decision(form, result) {
-        const key = result.decision;
-        const label = key[0].toUpperCase() + key.slice(1);
-        if (key === "infrastructure" && form.closest("#bypass")) {
-            feedback(form, "Bypass confirmed", "Usage counts as infrastructure.", key);
-        } else {
-            feedback(form, label + " · " + result.remote, result.message, key);
-        }
-    }
-
     function showReceipt(html) {
         // Only the server-rendered receipt is shown. It is removed when dismissed.
         const dialog = document.createElement("dialog");
@@ -124,12 +114,6 @@
             document.dispatchEvent(new CustomEvent("lb:updated", {detail}));
         }
         if (switching) history.replaceState(null, "", target);
-        if (region.matches(".policy")) {
-            document.querySelectorAll("[data-decision]").forEach(form => {
-                pending.get(form)?.abort();
-                clearResult(form);
-            });
-        }
         document.querySelector("[data-saved-banner]")?.remove();
         if (form.isConnected && form.hasAttribute("data-reset-on-save")) form.reset();
         const updated = document.getElementById(anchor.id);
@@ -147,8 +131,6 @@
         const form = event.target.form;
         if (!form) return;
         clearResult(form);
-        // A test result belongs only to the inputs that were tested.
-        if (form.hasAttribute("data-decision")) pending.get(form)?.abort();
     }
     document.addEventListener("input", edited);
     document.addEventListener("change", edited);
@@ -161,9 +143,8 @@
             !path || new URL(path, location.href).origin !== location.origin || path === "/logout" ||
             (path === "/admin/setup" && !window.HTMLDialogElement)) return;
         event.preventDefault();
-        const test = form.hasAttribute("data-decision");
         if (pending.has(form)) return;
-        if (!test && saving) {
+        if (saving) {
             feedback(form, "Please wait", "Another change is still saving.", "error");
             return;
         }
@@ -171,8 +152,8 @@
         if (event.submitter?.name) body.append(event.submitter.name, event.submitter.value);
         const controller = new AbortController();
         const {signal} = controller;
-        const timer = setTimeout(() => controller.abort("timeout"), test ? 12000 : 60000);
-        if (!test) saving = true;
+        const timer = setTimeout(() => controller.abort("timeout"), 60000);
+        saving = true;
         pending.set(form, controller);
         form.setAttribute("aria-busy", "true");
         clearResult(form);
@@ -186,8 +167,6 @@
             if (!form.isConnected || signal.aborted) return;
             if (!response.ok) {
                 feedback(form, "Check this request", result.message, "error", response.status);
-            } else if (result.decision) {
-                decision(form, result);
             } else {
                 const target = new URL(result.location, location.href);
                 if (!result.location || target.origin !== location.origin) throw Error("Invalid destination");
@@ -200,29 +179,21 @@
             }
         } catch {
             if (!form.isConnected || (signal.aborted && signal.reason !== "timeout")) return;
-            if (test) {
-                feedback(form, "No result", "Couldn’t run this test. Try again.", "error");
-            } else {
-                feedback(form, saved ? "Saved" : "Couldn’t confirm this request",
-                    "Reload the page to check the latest state before submitting again.", "error", 409);
-            }
+            feedback(form, saved ? "Saved" : "Couldn’t confirm this request",
+                "Reload the page to check the latest state before submitting again.", "error", 409);
         } finally {
             clearTimeout(timer);
             pending.delete(form);
             form.removeAttribute("aria-busy");
-            if (!test) saving = false;
+            saving = false;
         }
     });
 
     document.addEventListener("click", async event => {
-        const link = event.target.closest("a[data-switch], a[data-restricted]");
+        const link = event.target.closest("a[data-switch]");
         if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey ||
             event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
-        if (link.hasAttribute("data-restricted")) {
-            notify("Administrator access is required.");
-            return;
-        }
         if (saving) return;
         saving = true;
         link.setAttribute("aria-busy", "true");

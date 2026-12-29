@@ -1,0 +1,12 @@
+{% macro ranking(entries, total=none) %}
+  {% if total is none %}{% set total=entries|sum(attribute="total") %}{% endif %}
+  <ol class="ranking">
+  {% for item in entries %}
+    <li {% if item.key=='unknown' %}class="unknown"{% endif %}>
+      <div class="line"><b>{{item.label}}</b><strong>{{item.total|volume}}</strong></div>
+      <progress aria-label="{{item.label}} share" value="{{item.total}}" max="{{total}}"></progress>
+      <div class="line"><small>{{item.up|volume}} up · {{item.down|volume}} down</small><small>{{'%.1f'|format(100*item.total/total)}}%</small></div>
+    </li>
+  {% endfor %}
+  </ol>
+{% endmacro %}

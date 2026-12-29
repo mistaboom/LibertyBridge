@@ -1,0 +1,15 @@
+{% from "sections.html" import disclosure %}
+{% call disclosure("Your devices", id="devices", refresh="devices") %}
+{% for d in devices %}<div class="device"><div class="row" id="device-{{d.id}}">
+<div><b>{{d.name}}</b> {% if d.id==session.device %}<span class="tag">This device</span>{% endif %}
+<small>{{device_totals.get(d.id,0)|volume}} this cycle</small><small>{{'Paused' if d.paused else 'Enabled'}} · Last sign-in {{d.last_login|date(plan.zone)}}</small></div>
+<form method="post" action="/device" class="actions">{{csrf()}}<input type="hidden" name="id" value="{{d.id}}">
+<button class="secondary" name="action" value="{{'resume' if d.paused else 'pause'}}">{{'Resume' if d.paused else 'Pause'}} internet</button>
+<button class="link warning" name="action" value="forget">Remove</button></form>
+</div>
+<details id="rename-{{d.id}}"><summary>Rename device</summary><form method="post" action="/device" class="actions" data-saved="Device renamed">{{action("name")}}
+<input type="hidden" name="id" value="{{d.id}}"><label>Device name<input name="name" required value="{{d.name}}" maxlength="45"></label><button>Save name</button></form></details>
+</div>
+{% else %}<p>Sign in on a device to link it to your account.</p>
+{% endfor %}
+{% endcall %}

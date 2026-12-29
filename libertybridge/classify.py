@@ -1,4 +1,4 @@
-"""Estimate a service from an initial client stream supplied by the offline lab.
+"""Estimate a service from an initial client stream supplied by the meter or lab.
 
 Only a coarse service key leaves this module. A client-supplied hostname can be
 misleading, and a single connection can carry traffic for multiple services.
@@ -7,24 +7,68 @@ Never use this hint for access control, quota accounting or policy enforcement.
 
 import re
 
-LABELS = {
-    "instagram": "Instagram",
-    "facebook": "Facebook",
-    "whatsapp": "WhatsApp",
-    "youtube": "YouTube",
-    "netflix": "Netflix",
-    "unknown": "Unclassified",
-}
+from . import providers
 
-# Deliberately exclude shared media, hosting and CDN domains.
-_DOMAINS = {
-    b"instagram.com": "instagram",
-    b"facebook.com": "facebook",
-    b"whatsapp.com": "whatsapp",
-    b"whatsapp.net": "whatsapp",
-    b"youtube.com": "youtube",
-    b"netflix.com": "netflix",
+# Keep display labels with their high-confidence domain suffixes. Shared
+# hosting and shared media domains are intentionally absent.
+_CATALOG = {
+    "instagram": ("Instagram", ("instagram.com", "cdninstagram.com")),
+    "facebook": ("Facebook", ("facebook.com",)),
+    "whatsapp": ("WhatsApp", ("whatsapp.com", "whatsapp.net")),
+    "youtube": ("YouTube", ("youtube.com", "youtube-nocookie.com")),
+    "netflix": ("Netflix", ("netflix.com", "nflxvideo.net")),
+    "icloud": ("iCloud", ("icloud.com", "icloud-content.com")),
+    "windows_update": ("Windows Update", ("windowsupdate.com", "windowsupdate.microsoft.com")),
+    "steam": ("Steam", ("steampowered.com", "steamcontent.com", "steamcommunity.com")),
+    "epic": ("Epic Games", ("epicgames.com",)),
+    "xbox": ("Xbox", ("xboxlive.com", "xbox.com")),
+    "playstation": ("PlayStation", ("playstation.net", "playstation.com")),
+    "discord": ("Discord", ("discord.com", "discordapp.com", "discordapp.net")),
+    "spotify": ("Spotify", ("spotify.com", "scdn.co")),
+    "reddit": ("Reddit", ("reddit.com", "redd.it", "redditmedia.com")),
+    "twitch": ("Twitch", ("twitch.tv", "ttvnw.net")),
+    "tiktok": ("TikTok", ("tiktok.com", "tiktokcdn.com")),
+    "snapchat": ("Snapchat", ("snapchat.com",)),
+    "primevideo": ("Prime Video", ("primevideo.com",)),
+    "hulu": ("Hulu", ("hulu.com",)),
+    "disneyplus": ("Disney+", ("disneyplus.com",)),
+    "apple_updates": ("Apple updates", ("mesu.apple.com","swcdn.apple.com","swscan.apple.com","updates.cdn-apple.com")),
+    "apple_music": ("Apple Music", ("music.apple.com","audio-ssl.itunes.apple.com")),
+    "appstore": ("Apple App Store", ("apps.apple.com","apps.itunes.apple.com")),
+    "playstore": ("Google Play", ("play.google.com","play.googleapis.com","play-fe.googleapis.com")),
+    "photos": ("Google Photos", ("photos.google.com","photoslibrary.googleapis.com")),
+    "drive": ("Google Drive", ("drive.google.com","drive.usercontent.google.com","drive.googleapis.com")),
+    "onedrive": ("OneDrive", ("onedrive.com","onedrive.live.com","1drv.com")),
+    "dropbox": ("Dropbox", ("dropbox.com","dropboxusercontent.com")),
+    "github": ("GitHub", ("github.com","githubusercontent.com")),
+    "battlenet": ("Battle.net", ("battle.net","blizzard.com")),
+    "riot": ("Riot Games", ("riotgames.com","leagueoflegends.com")),
+    "roblox": ("Roblox", ("roblox.com","rbxcdn.com")),
+    "ea": ("EA", ("ea.com","origin.com")),
+    "nintendo": ("Nintendo", ("nintendo.net","nintendo.com")),
+    "teams": ("Teams", ("teams.microsoft.com","teams.live.com")),
+    "zoom": ("Zoom", ("zoom.us","zoom.com")),
+    "signal": ("Signal", ("signal.org","signal.art")),
+    "messenger": ("Messenger", ("messenger.com",)),
+    "telegram": ("Telegram", ("telegram.org","t.me")),
+    "x": ("X", ("x.com","twitter.com","twimg.com")),
+    "pinterest": ("Pinterest", ("pinterest.com","pinimg.com")),
+    "tubi": ("Tubi", ("tubitv.com",)),
+    "peacock": ("Peacock", ("peacocktv.com",)),
+    "paramount": ("Paramount+", ("paramountplus.com",)),
+    "soundcloud": ("SoundCloud", ("soundcloud.com","sndcdn.com")),
+    "pandora": ("Pandora", ("pandora.com",)),
+    "crunchyroll": ("Crunchyroll", ("crunchyroll.com",)),
+    "max": ("HBO Max", ("hbomax.com","max.com")),
+    "chatgpt": ("ChatGPT", ("chatgpt.com","chat.openai.com")),
+    "gmail": ("Gmail", ("gmail.com","mail.google.com","gmail.googleapis.com")),
+    "speedtest": ("Speedtest", ("speedtest.net","ooklaserver.net")),
 }
+LABELS = {key: name for key, (name, _) in _CATALOG.items()}
+LABELS.update({"adult": "Adult-domain estimate", "gambling": "Gambling-domain estimate"})
+LABELS.update(providers.LABELS)
+LABELS["unknown"] = "Unclassified"
+_DOMAINS = {host.encode("ascii"): key for key, (_, hosts) in _CATALOG.items() for host in hosts}
 _LABEL = re.compile(rb"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _REQUEST = re.compile(rb"(?:GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) /[!-~]* HTTP/1\.[01]")
 _HEADER = re.compile(rb"([!#$%&'*+.^_`|~a-zA-Z0-9-]+):[\t -~]*")
@@ -114,18 +158,31 @@ def service(payload: bytes) -> str:
     The caller provides the start of an ordered client byte stream. There is
     no packet capture, stream reassembly, decryption, lookup or persistence.
     """
+    return domain_service(visible_host(payload))
+
+
+def visible_host(payload):
+    """Never use ambiguous outer names, paths, certificates or packet text."""
     if not isinstance(payload, bytes):
-        return "unknown"
+        return b""
     try:
         host = _tls_host(payload) if payload.startswith(b"\x16") else _http_host(payload)
     except ValueError:
-        return "unknown"
-    if not 1 <= len(host) <= 253:
+        return b""
+    if not 1 <= len(host) <= 253 or not all(_LABEL.fullmatch(label) for label in host.lower().split(b".")):
+        return b""
+    return host.lower()
+
+
+def domain_service(host: bytes) -> str:
+    """One conservative name catalog for DNS, TLS and HTTP. Most specific suffix wins."""
+    if not isinstance(host, bytes) or not 1 <= len(host) <= 253:
         return "unknown"
     name = host.lower()
     if not all(_LABEL.fullmatch(part) for part in name.split(b".")):
         return "unknown"
-    for domain, key in _DOMAINS.items():
-        if name == domain or name.endswith(b"." + domain):
-            return key
+    while name:
+        if name in _DOMAINS:
+            return _DOMAINS[name]
+        name = name.partition(b".")[2]
     return "unknown"

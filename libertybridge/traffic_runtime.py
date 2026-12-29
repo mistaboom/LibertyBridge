@@ -1,0 +1,167 @@
+"""Two independent systemd workers. Only the controller can manage its nft table."""
+
+import ipaddress
+import logging
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from threading import Event
+
+from . import live_meter, state, traffic, traffic_rules
+from .network import canonical_mac
+from .observe import Observer
+from .portal import portal_address
+
+LOG = logging.getLogger("libertybridge.traffic")
+
+
+@dataclass(frozen=True)
+class Ports:
+    lan: str
+    router: str
+    macs: tuple
+    address: str
+
+    @classmethod
+    def load(cls):
+        directory = Path(os.environ["CREDENTIALS_DIRECTORY"])
+        bridge = Path("/sys/class/net") / os.environ["LB_INTERFACE"]
+        if (bridge / "ifalias").read_text().strip() != "LibertyBridge":
+            raise ValueError("Unknown managed bridge")
+        names, macs = [], []
+        for role in ("lan", "router"):
+            name, mac = (directory / role).read_text().split()
+            mac = canonical_mac(mac).lower()
+            if (bridge / "brif" / name).resolve().parent.name != name:
+                raise ValueError("Incorrect interface")
+            if (Path("/sys/class/net") / name / "address").read_text().strip() != mac:
+                raise ValueError("Interface identity changed")
+            names.append(name)
+            macs.append(mac)
+        if len(set(names)) != 2 or sorted(names) != sorted(p.name for p in (bridge / "brif").iterdir()):
+            raise ValueError("Unexpected port list")
+        return cls(*names, tuple(macs), portal_address())
+
+    def validate(self, networks):
+        if not any(ipaddress.ip_address(self.address) in net for net in networks):
+            raise ValueError("Management prefix missing in local networks")
+
+
+def observe(ports, stop):
+    from . import catalog, policy_events
+
+    with state.database() as db:
+        cfg = state.config(db)
+        networks, bypass = traffic.policy(db)
+        ports.validate(networks)
+        owners = traffic.bindings(db, cfg, networks, bypass)
+    index = catalog.Index()
+    next_check = time.monotonic() + 60
+    source = Observer(ports.lan, ports.address, router=ports.router, local_macs=ports.macs, buffered=True,
+                      policy_match=index.match)
+    last_log = last_drops = last_bad = uploaded = downloaded = 0
+    LOG.info("Metering started. Policy matches stay in the restricted local event log.")
+    try:
+        while not stop.is_set():
+            if time.monotonic() >= next_check:
+                index.refresh()
+                next_check = time.monotonic() + 60
+            # Request the last flush at the boundary, not after a full new interval.
+            delay = max(0.01, min(2, (datetime.fromisoformat(cfg["end"]) - cfg["as_of"]).total_seconds()))
+            readings = source.poll(networks, delay)
+            with state.database(write=True) as db:
+                fresh = state.config(db)
+                if fresh["patrol"] != cfg["patrol"]:
+                    owners = {}
+                    source.clear_hints()
+                live_meter.record(db, fresh, readings, networks, bypass, owners)
+                # Event storage must never roll back the vessel's byte ledger.
+                db.execute("SAVEPOINT traffic_alerts")
+                try:
+                    events = ((*key, count) for key, count in source.events.items())
+                    policy_events.record(db, fresh, events, owners, policy_match=index.match)
+                    live_meter.sites(db, fresh, source.sites, owners)
+                except (ValueError, OverflowError, sqlite3.Error):
+                    db.execute("ROLLBACK TO traffic_alerts")
+                    source.diagnostics["missed_events"] += len(source.events)
+                    LOG.warning("Policy event batch unavailable")
+                finally:
+                    db.execute("RELEASE traffic_alerts")
+                live_meter.diagnostics(db, fresh, source.diagnostics)
+                networks, bypass = traffic.policy(db)
+                ports.validate(networks)
+                traffic.match_peers(db, source.peers(), networks, bypass)
+                owners = traffic.bindings(db, fresh, networks, bypass)
+                db.execute("""UPDATE traffic_state SET capture=?,drops=drops+?,
+                              unsupported=unsupported+? WHERE id=1""",
+                           (int(time.time()), source.drops-last_drops, source.unsupported-last_bad))
+                cfg = fresh
+            last_drops, last_bad = source.drops, source.unsupported
+            for up, down in readings.values():
+                uploaded += up
+                downloaded += down
+            if time.monotonic() - last_log > 300:
+                LOG.info("Since start: up=%d down=%d capture_drops=%d unsupported=%d",
+                         uploaded, downloaded, last_drops, last_bad)
+                last_log = time.monotonic()
+                if Ports.load() != ports:
+                    raise RuntimeError("Bridge ports changed")
+    finally:
+        source.close()
+
+
+def reconcile(ports):
+    """Never touch the ruleset for an already nonblocking installation."""
+    with state.database() as db:
+        cfg = state.config(db)
+        status = traffic.status(db, cfg)
+        desired = status["requested"]
+        networks, bypass, allowed = (), (), ()
+        if desired != "monitor":
+            networks, bypass = traffic.policy(db)
+            ports.validate(networks)
+            if desired == "quota" and status["available"]:
+                allowed = tuple(traffic.allowed(db, cfg, networks, bypass))
+            else:
+                bypass = ()
+    mode = traffic_rules.current()
+    fault = mode == "unknown"
+    if not fault and (mode != desired or desired != "monitor"):
+        try:
+            traffic_rules.apply(desired, ports.lan, ports.router, networks, allowed, bypass)
+        except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+            fault = True
+        mode = traffic_rules.current()
+        fault |= mode != desired
+    with state.database(write=True) as db:
+        before = db.execute("SELECT mode,fault FROM traffic_state WHERE id=1").fetchone()
+        if tuple(before) != (mode, int(fault)):
+            event = "Internet controls require attention" if fault else f"Internet mode applied · {traffic.MODES[mode]}"
+            state.audit(db, "bridge", event)
+            LOG.info("%s", event)
+        db.execute("UPDATE traffic_state SET controller=?,mode=?,fault=? WHERE id=1",
+                   (int(time.time()), mode, int(fault)))
+
+
+def control(ports, stop):
+    while not stop.is_set():
+        reconcile(ports)
+        stop.wait(3)
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    stop = Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    worker = {"monitor": observe, "controller": control}[sys.argv[1]]
+    worker(Ports.load(), stop)
+
+
+if __name__ == "__main__":
+    main()

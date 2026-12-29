@@ -42,6 +42,69 @@ class AttributionTests(unittest.TestCase):
             "INSERT INTO usage VALUES(?,?,?,?,?)", (person, device, stamp.isoformat(), up, down)
         )
 
+    def test_monthly_ranking_groups_domains_without_adding_them_to_service_bytes(self):
+        db, cfg = self.db, self.cfg
+        self.record(up=20, down=100)
+        attach(db, 1, 1, START, {"netflix": (2, 25), "net_aws": (18, 75)})
+        db.executemany(
+            "INSERT INTO personal_sites VALUES(?,?,?,?,?,?)",
+            [
+                (1, cfg["start"], 1, "netflix.com", 1, 20),
+                (1, cfg["start"], 1, "nflxvideo.net", 1, 5),
+                (1, cfg["start"], 1, "example.org", 5, 55),
+                (1, cfg["start"], 2, "private.example", 10, 90),
+                (2, cfg["start"], 1, "later.example", 10, 90),
+                (1, cfg["end"], 1, "another.example", 10, 90),
+            ],
+        )
+        self.assertEqual(attribution.usage_month(db, cfg, None), [])
+        self.assertEqual(attribution.usage_month(db, cfg, 2), [])
+        self.assertEqual(
+            attribution.usage_month(db, cfg, 1),
+            [
+                Entry("example.org", "example.org", 5, 55),
+                Entry("unknown", "Unclassified", 13, 20),
+                Entry("netflix", "Netflix", 2, 25),
+            ],
+        )
+
+    def test_monthly_ranking_uses_metered_services_when_sites_overlap_or_exceed_ledger(self):
+        db, cfg = self.db, self.cfg
+        self.record()
+        self.record(device=2, stamp=MIDNIGHT)
+        self.record(stamp=datetime.fromisoformat(cfg["end"]))
+        self.record(2, 3)
+        attach(db, 1, 1, START, {"youtube": (3, 19)})
+        attach(db, 1, 2, MIDNIGHT, {"youtube": (2, 10)})
+        attach(db, 1, 1, datetime.fromisoformat(cfg["end"]), {"steam": (10, 35)})
+        attach(db, 2, 3, START, {"steam": (10, 35)})
+        db.execute("UPDATE devices SET revoked=1 WHERE id=2")
+        db.execute("INSERT INTO personal_sites VALUES(1,?,1,'youtube.com',5,29)", (cfg["start"],))
+        account = db.execute("SELECT * FROM accounts WHERE id=1").fetchone()
+        balance = state.balance(db, cfg, account)
+        expected = [Entry("unknown", "Unclassified", 15, 41), Entry("youtube", "YouTube", 5, 29)]
+        self.assertEqual(attribution.usage_month(db, cfg, 1, balance=balance), expected)
+        db.execute("UPDATE personal_sites SET uploaded=21")
+        self.assertEqual(attribution.usage_month(db, cfg, 1), expected)
+
+    def test_repeated_hour_and_partial_days_have_matching_device_and_service_totals(self):
+        # Pacific clocks repeat 01:30 on November 3, 2024. Exclude both outer readings.
+        start = datetime(2024, 11, 3, 6, 30, tzinfo=UTC)
+        end = start + timedelta(hours=26)
+        cfg = dict(self.cfg, start=start.isoformat(), end=end.isoformat())
+        for offset in (-1, 0, 2, 3, 25.5, 26):
+            stamp = start + timedelta(hours=offset)
+            self.record(stamp=stamp)
+            attach(self.db, 1, 1, stamp, {"netflix": (10, 35)})
+        result = state.breakdown(self.db, cfg, 1)
+        self.assertEqual(result["devices"], {1: 180})
+        services = breakdown(self.db, cfg, 1)
+        self.assertEqual(services[None][0].total, 180)
+        for day, total in ((2, 45), (3, 90), (4, 45)):
+            key = date(2024, 11, day)
+            self.assertEqual(result["days"][key]["total"], total)
+            self.assertEqual(services[key][0].total, total)
+
     def test_exact_retry_and_conflict_preserve_ledger_and_estimates(self):
         self.record()
         db = self.db

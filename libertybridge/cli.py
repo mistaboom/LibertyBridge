@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import __version__, health, state
+from . import __version__, health, state, traffic
 
 
 def backup():
@@ -30,6 +30,15 @@ def backup():
             live.backup(copy)
             copy.execute("DELETE FROM sessions")
             copy.execute("DELETE FROM password_setup")
+            if copy.execute("SELECT 1 FROM sqlite_master WHERE name='traffic_requests'").fetchone():
+                copy.execute("DELETE FROM traffic_requests")
+                copy.execute("UPDATE traffic_state SET controller=0, capture=0, requested='monitor', mode='monitor'")
+            if copy.execute("SELECT 1 FROM sqlite_master WHERE name='policy_events'").fetchone():
+                from . import policy_events, unassigned
+
+                policy_events.clear(copy)
+                copy.execute("DELETE FROM personal_sites")
+                unassigned.clear(copy)
             copy.commit()
             copy.execute("VACUUM")
             if (
@@ -51,7 +60,9 @@ def status():
         count = db.execute(
             "SELECT count(*) FROM accounts WHERE patrol=?", (cfg["patrol"],)
         ).fetchone()[0]
-        print(f"LibertyBridge {__version__} | single-port preview | enforcement off")
+        info = traffic.status(db, cfg)
+        mode = info["mode"] if info["enabled"] else "preview"
+        print(f"LibertyBridge {__version__} | {mode} | monitoring {info['available']}")
         print(f"Current patrol · {count} account(s) · agreement v{cfg['terms']['version']}")
         print(
             f"Standard {state.gigabytes(cfg['plan'].allowance_bytes)} GB · next reset {cfg['end']}"

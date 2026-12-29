@@ -1,5 +1,22 @@
 "use strict";
 
+// Keep unexpanded forms out of the DOM. Clone the server's form once on first
+// use and bind only values and text, never HTML. Without scripting the original
+// link requests a server-rendered copy of those controls for the selected row.
+function showRowControls(panel) {
+    const link = panel.querySelector('[data-row-template]');
+    if (!link) return;
+    const data = panel.closest('tbody').dataset;
+    const content = document.getElementById(link.dataset.rowTemplate).content.cloneNode(true);
+    for (const input of content.querySelectorAll('[data-row-value]')) {
+        input.value = data[input.dataset.rowValue] ?? '';
+    }
+    for (const label of content.querySelectorAll('[data-row-text]')) {
+        label.textContent = data[label.dataset.rowText];
+    }
+    link.replaceWith(content);
+}
+
 // Each tbody keeps a record and its forms together through sorting and filtering.
 function setupTable(root, previous) {
     const tools = root.querySelector('.table-tools');
@@ -9,6 +26,9 @@ function setupTable(root, previous) {
     const search = tools.querySelector('[data-query]');
     const filters = Array.from(tools.querySelectorAll('[data-filter]'));
     const fields = root.dataset.searchFields.split(' ');
+    const searchText = new Map(rows.map(row => [
+        row, fields.map(field => row.dataset[field]).join(' ').toLowerCase()
+    ]));
     const count = root.querySelector('[data-count]');
     const reset = root.querySelector('[data-reset]');
     const empty = root.querySelector('[data-empty]');
@@ -37,10 +57,11 @@ function setupTable(root, previous) {
         ]);
         let visible = 0;
         for (const row of rows) {
-            const text = fields.map(field => row.dataset[field]).join(' ').toLowerCase();
-            row.hidden = !terms.every(term => text.includes(term)) ||
+            const text = searchText.get(row);
+            const hidden = !terms.every(term => text.includes(term)) ||
                 !criteria.every(([key, value]) => row.dataset[key] === value);
-            if (!row.hidden) visible++;
+            if (hidden !== row.hidden) row.hidden = hidden;
+            if (!hidden) visible++;
         }
         count.textContent = visible;
         empty.hidden = visible > 0;
@@ -69,7 +90,13 @@ function setupTable(root, previous) {
             const order = result || Number(left.dataset.id) - Number(right.dataset.id);
             return ascending ? order : -order;
         });
-        table.append(...rows);
+        // The directory arrives in the selected order. Avoid detaching
+        // hundreds of rows on initial load or refresh if they already match.
+        let cursor = table.tBodies[0];
+        for (const row of rows) {
+            if (cursor === row) cursor = cursor.nextElementSibling;
+            else table.insertBefore(row, cursor);
+        }
         table.querySelector('th[aria-sort]')?.removeAttribute('aria-sort');
         header.setAttribute('aria-sort', ascending ? 'ascending' : 'descending');
     }
@@ -77,16 +104,24 @@ function setupTable(root, previous) {
     filterRows();
     for (const button of table.querySelectorAll('[data-expand]')) {
         const panel = document.getElementById(button.getAttribute('aria-controls'));
-        panel.hidden = !expanded.has(panel.id) || panel.closest('tbody').hidden;
-        const details = panel.querySelector('details');
-        if (details && expanded.get(panel.id)) details.open = true;
+        const row = panel.closest('tbody');
+        panel.hidden = row.hidden || !(expanded.has(panel.id) || row.hasAttribute('data-expanded'));
+        if (!panel.hidden) {
+            showRowControls(panel);
+            const details = panel.querySelector('details');
+            if (details && expanded.get(panel.id)) details.open = true;
+        }
         button.setAttribute('aria-expanded', String(!panel.hidden));
         button.hidden = false;
-        button.addEventListener('click', () => {
-            panel.hidden = !panel.hidden;
-            button.setAttribute('aria-expanded', String(!panel.hidden));
-        });
     }
+    table.addEventListener('click', event => {
+        const button = event.target.closest('[data-expand]');
+        if (!button) return;
+        const panel = document.getElementById(button.getAttribute('aria-controls'));
+        if (panel.hidden) showRowControls(panel);
+        panel.hidden = !panel.hidden;
+        button.setAttribute('aria-expanded', String(!panel.hidden));
+    });
     for (const button of table.querySelectorAll('[data-sort]')) {
         button.disabled = false;
         button.addEventListener('click', () => sortRows(button));
@@ -114,5 +149,7 @@ document.querySelectorAll('[data-table]').forEach(root => setupTable(root));
 document.addEventListener('lb:updated', event => {
     const {previous, current} = event.detail;
     const root = current.querySelector('[data-table]');
-    if (root) setupTable(root, event.detail.switching ? null : previous.querySelector('[data-table]'));
+    if (!root) return;
+    const newFilter = event.detail.switching && !root.querySelector('[data-expanded]');
+    setupTable(root, newFilter ? null : previous.querySelector('[data-table]'));
 });

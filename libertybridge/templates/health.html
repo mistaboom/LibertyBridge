@@ -1,6 +1,7 @@
 {% set warning = health.backup_warning(cfg.as_of) %}
-<section class="panel stack" aria-labelledby="health-heading">
-  <h2 id="health-heading">Appliance health</h2>
+{% from "sections.html" import disclosure %}
+{% set issue = warning or health.low_space or health.synchronized is false %}
+{% call disclosure("Appliance health", meta="Check status" if issue else "", opened=issue) %}
   <div class="grid">
     <div class="line">Provider time <b>{{cfg.as_of.isoformat()|date(plan.zone)}}</b></div>
     <div class="line">Next reset <b>{{cfg.end|date(plan.zone)}}</b></div>
@@ -13,4 +14,4 @@
   </div>
   {% if warning %}<small class="warning">{{warning}}</small>{% endif %}
   {% if health.low_space %}<small class="warning">Low disk space. Review storage before the next backup.</small>{% endif %}
-</section>
+{% endcall %}

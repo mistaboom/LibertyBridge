@@ -47,6 +47,12 @@ class ServiceTests(unittest.TestCase):
                 self.assertIn(key, classify.LABELS)
                 self.assertEqual(classify.service(request(host)), key)
 
+    def test_service_catalog_requires_an_exact_label_boundary(self):
+        for suffix, key in classify._DOMAINS.items():
+            with self.subTest(service=key):
+                self.assertEqual(classify.service(request(b"test." + suffix)), key)
+                self.assertEqual(classify.service(request(suffix + b".example")), "unknown")
+
     def test_http_uses_only_first_request_host(self):
         first = b"POST /facebook.com HTTP/1.1\r\nhOsT:\tyoutube.com\r\nContent-Length: 0\r\n\r\n"
         self.assertEqual(classify.service(first + request(b"netflix.com")), "youtube")

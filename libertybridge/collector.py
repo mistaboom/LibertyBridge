@@ -175,7 +175,7 @@ def _delta(row, pair):
     return up, down
 
 
-def _record(db, generation, readings, stamp, infrastructure, close):
+def _record(db, generation, readings, stamp, infrastructure, close, hourly):
     stamp = _validate(generation, readings, stamp)
     with _checkpoint(db):
         head = db.execute("SELECT * FROM collector_head").fetchone()
@@ -219,8 +219,15 @@ def _record(db, generation, readings, stamp, infrastructure, close):
 
         # A retry matching the latest checkpoint has zero deltas. A new delta
         # colliding with an existing import must never advance the checkpoint.
-        if samples and meter.import_usage(db, samples) != len(samples):
-            raise ValueError("Usage already exists at this timestamp")
+        inserts = samples
+        if hourly is not None and samples:
+            inserts = hourly.merge(db, generation, cfg["plan"], stamp, samples)
+        if inserts:
+            if meter.import_usage(db, inserts) != len(inserts):
+                raise ValueError("Usage already exists at this timestamp")
+        elif samples:
+            # All rows merged. Run the same cycle-wide overflow check as the meter.
+            state.totals(db, bounds)
         if up or down:
             db.execute(
                 "INSERT INTO infrastructure_usage VALUES(?,?,?)", (stamp.isoformat(), up, down)
@@ -241,11 +248,11 @@ def _record(db, generation, readings, stamp, infrastructure, close):
         return up + down + sum(s.uploaded + s.downloaded for s in samples)
 
 
-def ingest(db, generation, readings, stamp, *, infrastructure=(0, 0)) -> int:
+def ingest(db, generation, readings, stamp, *, infrastructure=(0, 0), hourly=None) -> int:
     """Commit deltas for complete (up, down) readings. Return new bytes including infrastructure."""
-    return _record(db, generation, readings, stamp, infrastructure, False)
+    return _record(db, generation, readings, stamp, infrastructure, False, hourly)
 
 
-def finish(db, generation, readings, stamp, *, infrastructure=(0, 0)) -> int:
+def finish(db, generation, readings, stamp, *, infrastructure=(0, 0), hourly=None) -> int:
     """Ingest final cumulative readings and retire the generation in the same transaction."""
-    return _record(db, generation, readings, stamp, infrastructure, True)
+    return _record(db, generation, readings, stamp, infrastructure, True, hourly)

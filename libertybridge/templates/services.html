@@ -1,7 +1,7 @@
 {% if cfg.services %}
-<section class="services">
-  <div class="line"><h2>Onboard services</h2><small>No LibertyBridge sign-in required</small></div>
-  <div class="grid">
+{% from "sections.html" import disclosure %}
+{% call disclosure("Onboard services", id="services", opened=true, meta=service_hint|default("")) %}
+  <div class="grid services">
     {% for service in cfg.services %}
     <a class="service" href="{{service.url}}" rel="noreferrer">
       <span class="tile">
@@ -23,5 +23,5 @@
     </a>
     {% endfor %}
   </div>
-</section>
+{% endcall %}
 {% endif %}

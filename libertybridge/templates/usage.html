@@ -1,14 +1,23 @@
-<div class="grid">
-<section class="panel stack"><div class="eyebrow">Data remaining</div><div class="number">{{'Unlimited' if balance.left is none else (balance.left|volume)}}</div>
-{% if balance.limit %}<div><progress aria-label="Allowance used" value="{{[balance.used,balance.limit]|min}}" max="{{balance.limit}}"></progress>
-<p>{{balance.used|volume}} of {{balance.limit|volume}} used across all devices</p></div>{% endif %}
-{% if balance.left==0 %}<strong class="warning">Allowance exhausted. Local services remain available.</strong>{% endif %}
-<small class="panel-foot">Resets {{cfg.end|date(plan.zone)}}</small></section>
-<section class="panel stack"><h2>Current cycle</h2>
-<div class="line">Total usage <b>{{balance.used|volume}}</b></div>
-<div class="line">Uploads <b>{{balance.up|volume}}</b></div>
-<div class="line">Downloads <b>{{balance.down|volume}}</b></div>
-{% if current %}<a class="panel-foot" href="/record/{{user.id}}/{{terms.version}}.pdf" target="_blank">Signed agreement · v{{terms.version}}</a>{% endif %}</section></div>
-<section class="panel">
-{% include "estimates.html" %}
+{% from "sections.html" import disclosure %}
+{% from "ranking.html" import ranking %}
+<section class="panel balance" aria-labelledby="balance-title">
+  <div>
+    <h2 id="balance-title">{{'Data remaining' if balance.limit is not none else 'Total usage'}}</h2>
+    <strong class="number">{{(balance.left if balance.limit is not none else balance.used)|volume}}</strong>
+    {% if balance.limit is not none %}
+    {% if balance.limit %}<progress aria-label="Allowance used" value="{{[balance.used,balance.limit]|min}}" max="{{balance.limit}}"></progress>{% endif %}
+    <small>{{balance.used|volume}} of {{balance.limit|volume}} used</small>
+    {% else %}<span class="tag">Unlimited</span>{% endif %}
+    {% if balance.left==0 %}<strong class="warning">Allowance exhausted</strong>{% endif %}
+  </div>
+  <div>
+    <div class="line">Downloads <b>{{balance.down|volume}}</b></div>
+    <div class="line">Uploads <b>{{balance.up|volume}}</b></div>
+    <small>Resets {{cfg.end|date(plan.zone)}}</small>
+  </div>
 </section>
+{% call disclosure("Usage stats", id="usage-stats") %}
+  {% with personal=true %}{% include "pace.html" %}{% endwith %}
+  {% if usage_month %}{{ranking(usage_month)}}
+  {% else %}<p>No traffic recorded this cycle.</p>{% endif %}
+{% endcall %}

@@ -1,16 +1,15 @@
 {% extends "base.html" %}
 {% from "identity.html" import login_fields %}
 {% block body %}
-{% if crew_only %}<p class="notice">Preview only · Sign-in does not grant internet access yet. Use test details while the system is being evaluated.</p>{% endif %}
 <div class="hero">
 <section class="art">
-<div class="eyebrow">{{cfg.vessel}} &nbsp; / &nbsp; Morale network</div>
+<div class="eyebrow">{{cfg.vessel}}</div>
 <h1>Welcome aboard.</h1>
-<p>Enjoy local services for free. Sign in only if you need internet access.</p>
+<p>Sign in to check your data usage.</p>
 </section>
 <section class="login">
 <h2>Sign in</h2>
-<p>One allowance across all your devices.</p>
+
 <form action="/login" method="post" class="stack">{{csrf()}}
 {{login_fields()}}
 <button>Sign in <span aria-hidden="true">→</span></button>
@@ -19,5 +18,5 @@
 </form>
 </section>
 </div>
-{% include "services.html" %}
+{% with service_hint="No sign-in required" %}{% include "services.html" %}{% endwith %}
 {% endblock %}

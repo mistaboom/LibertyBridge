@@ -1,0 +1,422 @@
+"""Passive IP byte and service estimates. Only domain summaries leave the observer.
+
+Counts exclude Ethernet framing and padding. Offloads, capture loss and traffic
+outside the bridge can create differences from the ISP. Forwarding never
+depends on these sockets.
+"""
+
+import math
+import select
+import socket
+import struct
+import time
+from collections import Counter, OrderedDict
+from dataclasses import dataclass
+from ipaddress import IPv4Address, ip_address
+
+from .packet_ring import PacketRing
+from . import classify, providers, domain_names
+from .transfers import Download, DatagramDownloads
+from .dns_hints import DnsHints
+
+# Linux <linux/if_packet.h>. Auxdata carries a VLAN stripped by the NIC.
+_SOL_PACKET = 263
+_PACKET_STATISTICS = 6
+_PACKET_AUXDATA = 8
+_AUX = struct.Struct("=IIIHHHH")
+_VLAN_VALID = 1 << 4
+_ETH_P_ALL = 3
+_MAX_BUCKETS = 8192
+_MAX_FLOWS = 4096
+_HELLO_BYTES = 8192
+
+
+def _aux_vlan(controls):
+    for level, kind, data in controls:
+        if level == _SOL_PACKET and kind == _PACKET_AUXDATA:
+            status, _, _, _, _, tci, _ = _AUX.unpack_from(data)
+            if status & _VLAN_VALID:
+                return tci & 0xFFF
+    return None
+
+
+def _unicast(address):
+    if address.version == 4:
+        top = int(address) >> 24
+        return top not in (0, 127) and top < 224 and not address.is_link_local
+    return (
+        int(address) > 0xFFFFFFFF and address.ipv4_mapped is None
+        and not address.is_multicast and not address.is_link_local
+    )
+
+
+def _decode(frame, vlan, down):
+    """Identify the client and remote peer before looking at any TCP data."""
+    if len(frame) < 14:
+        raise ValueError
+    if frame[0] & 1 or frame[6] & 1:
+        return None
+    mac = frame[:6] if down else frame[6:12]
+    if mac == bytes(6):
+        return None
+    ethertype = struct.unpack_from("!H", frame, 12)[0]
+    offset = 14
+    if ethertype in (0x8100, 0x88A8):
+        tci, ethertype = struct.unpack_from("!HH", frame, offset)
+        # A single VLAN key cannot represent a stack. Never merge it into native.
+        if vlan is not None or ethertype in (0x8100, 0x88A8):
+            raise ValueError
+        vlan = tci & 0xFFF
+        offset += 4
+    if vlan == 4095:
+        raise ValueError
+    if ethertype == 0x0800:
+        if len(frame) < offset + 20 or frame[offset] >> 4 != 4:
+            raise ValueError
+        header = (frame[offset] & 15) * 4
+        length, _, fragment = struct.unpack_from("!HHH", frame, offset + 2)
+        if header < 20 or length < header or offset + length > len(frame):
+            raise ValueError
+        src, dst = struct.unpack_from("!4s4s", frame, offset + 12)
+        protocol = frame[offset + 9] if not fragment & 0x3FFF else 0
+    elif ethertype == 0x86DD:
+        header = 40
+        if len(frame) < offset + header or frame[offset] >> 4 != 6:
+            raise ValueError
+        length = header + struct.unpack_from("!H", frame, offset + 4)[0]
+        if (length == header and frame[offset + 6] != 59) or offset + length > len(frame):
+            raise ValueError
+        # Neighbor advertisements can be unicast and use a global IPv6
+        # address. They never leave the link, even on a public LAN prefix.
+        if (frame[offset + 6] == 58 and frame[offset + 7] == 255 and length > header
+                and frame[offset + header] in (133, 134, 135, 136, 137)):
+            return None
+        src, dst = struct.unpack_from("!16s16s", frame, offset + 8)
+        protocol = frame[offset + 6]  # Count unknown extensions without parsing through them.
+    else:
+        return None
+    client, remote = (dst, src) if down else (src, dst)
+    address, peer = ip_address(client), ip_address(remote)
+    if not _unicast(address) or not _unicast(peer):
+        return None
+    device = (vlan or 0, mac.hex(":"), str(address))
+    return device, peer, length, protocol, offset + header, offset + length
+
+
+@dataclass(slots=True)
+class _Flow:
+    seen: float
+    started: float
+    sequence: int | None
+    service: str = "unknown"
+    partial: bytes = b""
+    download: Download | None = None
+
+    def forget_prefix(self):
+        self.partial = b""
+        self.sequence = None
+
+    def feed(self, port, sequence, payload):
+        # Observe only an in-order start after the client's SYN. Never buffer
+        # plaintext HTTP across frames. Keep only an incomplete ClientHello
+        # prefix briefly, then replace it with the catalog label.
+        if sequence != self.sequence:
+            self.forget_prefix()
+            return
+        if port == 443:
+            payload = self.partial + payload
+            if not payload.startswith(b"\x16\x03") or len(payload) < 6 or payload[5] != 1:
+                self.forget_prefix()
+                return
+            size = 5 + int.from_bytes(payload[3:5], "big")
+            if len(payload) < size <= _HELLO_BYTES:
+                self.sequence = (sequence + len(payload) - len(self.partial)) & 0xFFFFFFFF
+                self.partial = payload
+                return
+        self.forget_prefix()
+        return classify.visible_host(payload)
+
+
+class _Hints:
+    def __init__(self, observer):
+        self.observer = observer
+        self.flows = OrderedDict()
+
+    def expire(self, now):
+        for key, flow in list(self.flows.items()):
+            if now - flow.seen > 180:
+                del self.flows[key]
+            elif flow.sequence is not None and now - flow.started > 5:
+                flow.forget_prefix()
+
+    def label(self, device, peer, frame, start, end, down, now):
+        if end - start < 20:
+            return "unknown"
+        src, dst, seq = struct.unpack_from("!HHI", frame, start)
+        port, server = (dst, src) if down else (src, dst)
+        header = (frame[start + 12] >> 4) * 4
+        if server not in (80, 443) or header < 20 or start + header > end:
+            return "unknown"
+        key = device, peer, port, server
+        flags = frame[start + 13]
+        flow = self.flows.get(key)
+        if not down and flags & 2 and not flags & 16:
+            flow = self.flows[key] = _Flow(now, now, (seq + 1) & 0xFFFFFFFF)
+            self.flows.move_to_end(key)
+            if len(self.flows) > _MAX_FLOWS:
+                self.flows.popitem(last=False)
+            seq = flow.sequence
+        if flow is None:
+            return "unknown"
+        flow.seen = now
+        self.flows.move_to_end(key)
+        if flags & 4:
+            del self.flows[key]
+        elif flow.download:
+            delta = flow.download.tcp(frame, start + header, end, seq, down)
+            category = self.observer.delivery(device, flow.download, delta, down, end-start-header)
+            if category != "unknown":
+                return category
+        elif not down and flow.sequence is not None and start + header < end:
+            if now - flow.started > 5:
+                flow.forget_prefix()
+            else:
+                prefix = frame[start + header : min(end, start + header + _HELLO_BYTES)]
+                name = flow.feed(server, seq, prefix)
+                if name:
+                    flow.download = self.observer.download(name, "tls" if server == 443 else "http")
+                    flow.service = classify.domain_service(name)
+        return flow.service
+
+
+class Observer:
+    """Read packet copies without changing promiscuity, firewall or link state.
+
+    In two-port mode read only egress for accounting on each side. LAN ingress
+    is used only for HTTPS peer hints. In single-port mode LAN ingress upload
+    totals will include any traffic blocked farther upstream.
+    """
+
+    def __init__(self, interface: str, portal_ip=None, router=None, local_macs=(), *, buffered=False, policy_match=None):
+        self.interface = interface
+        self.router = router
+        self.portal = IPv4Address(portal_ip) if portal_ip is not None else None
+        self.local_macs = {mac.lower() for mac in local_macs}
+        self.drops = self.unsupported = self.packets = 0
+        self._policy_match = policy_match
+        self.events = {}
+        self.sites = {}
+        self._udp = DatagramDownloads()
+        self.diagnostics = Counter()
+        self.dns = DnsHints(track_sites=True)
+        self._hints = _Hints(self)
+        self._peers = OrderedDict()
+        self._sockets = []
+        self._rings = {}
+        if router == interface:
+            raise ValueError("Expected different LAN and router interfaces")
+        try:
+            for name in ([interface, router] if router is not None else [interface]):
+                if not name or "\0" in name:
+                    raise ValueError("An interface name is required")
+                # Protocol zero disables delivery until bind selects one interface.
+                sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0)
+                self._sockets.append(sock)
+                if buffered:
+                    self._rings[sock] = PacketRing(sock, name, name == router)
+                else:
+                    sock.setsockopt(_SOL_PACKET, _PACKET_AUXDATA, 1)
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
+                sock.bind((name, _ETH_P_ALL))
+                sock.setblocking(False)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        for ring in self._rings.values():
+            ring.close()
+        for sock in self._sockets:
+            sock.close()
+        self.clear_hints()
+
+    def clear_hints(self):
+        """Discard connection evidence and peer hints at a patrol boundary."""
+        self.dns.clear()
+        self.events.clear()
+        self.sites.clear()
+        self._udp.flows.clear()
+        self._hints.flows.clear()
+        self._peers.clear()
+
+    def download(self, name, evidence):
+        if self._policy_match:
+            category, site = self._policy_match(name)
+            if category in ("adult", "gambling"):
+                return Download(category, site, evidence)
+        domain = domain_names.registrable(name)
+        return Download("unknown", domain, evidence) if domain else None
+
+    def delivery(self, device, item, delta, down, size):
+        # No site row or policy label for lookups, denials or handshakes.
+        sensitive = item.category != "unknown"
+        if not item.received or (sensitive and not item.reported):
+            return "unknown"
+        if sensitive and delta:
+            key = (device, item.category, item.evidence, item.site)
+            if key in self.events or len(self.events) < 1024:
+                self.events[key] = self.events.get(key, 0) + delta
+            else:
+                self.diagnostics["missed_events"] += 1
+        if size > 0 and len(self.sites) < 8192:
+            self.sites.setdefault((device, item.site), [0, 0])[down] += size
+        return item.category
+
+    def _inspect_dns(self, protocol, device, peer, frame, start, end, down, now):
+        if protocol not in (6, 17) or start + 8 > end:
+            return
+        src, dst = struct.unpack_from("!HH", frame, start)
+        client, server = (dst, src) if down else (src, dst)
+        if server != 53:
+            return
+        if protocol == 17:
+            size = struct.unpack_from("!H", frame, start + 4)[0]
+            if not 20 <= size <= 4104 or start + size > end:
+                return
+            self.dns.observe(device, peer, client, frame[start + 8:start + size], down, now)
+        elif end - start >= 20:
+            # Only a complete length-prefixed message in one TCP segment.
+            header = (frame[start + 12] >> 4) * 4
+            if header >= 20 and start + header + 2 <= end:
+                size = struct.unpack_from("!H", frame, start + header)[0]
+                if start + header + 2 + size == end:
+                    self.dns.observe(device, peer, client, frame[start + header + 2:end], down, now)
+
+    def _remember(self, device, frame, start, end, now):
+        if start is None or end - start < 20:
+            return
+        src, dst = struct.unpack_from("!HH", frame, start)
+        header = (frame[start + 12] >> 4) * 4
+        if not src or dst != 443 or header < 20 or start + header > end:
+            return
+        vlan, mac, address = device
+        key = (address, src)
+        identity = (vlan, mac)
+        previous = self._peers.get(key)
+        if previous and now - previous[0] <= 45 and previous[1] != identity:
+            identity = None
+        self._peers[key] = (now, identity)
+        self._peers.move_to_end(key)
+        if len(self._peers) > _MAX_FLOWS:
+            self._peers.popitem(last=False)
+
+    def peers(self):
+        """Recent direct LAN HTTPS peer hints. A hint alone cannot authenticate."""
+        now = time.monotonic()
+        while self._peers and now - next(iter(self._peers.values()))[0] > 45:
+            self._peers.popitem(last=False)
+        return {key: value for key, (_, value) in self._peers.items() if value is not None}
+
+    def _record(self, totals, networks, frame, controls, flags, sender, now):
+        if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
+            self.drops += 1
+            return
+        try:
+            vlan = _aux_vlan(controls)
+        except struct.error:
+            self.unsupported += 1
+            return
+        side, _, kind = sender[:3]
+        self._frame(totals, networks, side, kind, frame, vlan, now)
+
+    def _frame(self, totals, networks, side, kind, frame, vlan, now):
+        outgoing = kind == socket.PACKET_OUTGOING
+        if side == self.interface:
+            if not outgoing and kind not in (socket.PACKET_HOST, socket.PACKET_OTHERHOST):
+                return
+            down = outgoing
+        elif side == self.router and outgoing:
+            down = False
+        else:
+            return
+        try:
+            packet = _decode(frame, vlan, down)
+        except (ValueError, struct.error):
+            self.unsupported += 1
+            return
+        if packet is None:
+            return
+        device, peer, length, protocol, start, end = packet
+        if device[1] in self.local_macs or device[2] == str(self.portal):
+            return
+        if peer == self.portal:
+            if not outgoing and protocol == 6:
+                self._remember(device, frame, start, end, now)
+            return
+        if self.router and not outgoing:
+            return
+        # Observe local DNS before excluding onboard bytes. With a two-port
+        # bridge only the forwarded client leg of a routed exchange qualifies.
+        self._inspect_dns(protocol, device, peer, frame, start, end, down, now)
+        if any(peer in network for network in networks):
+            return
+        label = "unknown"
+        if protocol == 6:
+            label = self._hints.label(device, peer, frame, start, end, down, now)
+        elif protocol == 17:
+            label = self._udp.observe(device, peer, frame, start, end, down, now, self)
+        if label == "unknown" and protocol in (6, 17):
+            label = self.dns.lookup(device, peer, now)
+            if label != "unknown":
+                self.diagnostics["dns_bytes"] += length
+        if label == "unknown":
+            label = providers.lookup(peer)
+        key = (*device, label)
+        if key not in totals:
+            if len(totals) >= _MAX_BUCKETS:
+                self.drops += 1
+                return
+            totals[key] = [0, 0]
+        totals[key][down] += length
+        self.packets += 1
+
+    def poll(self, networks, timeout: float):
+        """Return interval (VLAN, MAC, client IP, service) -> (up, down) IP bytes.
+
+        Pass a tuple of local ipaddress networks. VLAN zero denotes untagged
+        or priority-only traffic. Packet and drop counters are cumulative.
+        """
+        if not math.isfinite(timeout) or timeout < 0:
+            raise ValueError("Expected a finite nonnegative timeout")
+        totals = {}
+        self.events.clear()
+        self.sites.clear()
+        self.diagnostics.clear()
+        queries, responses, answers = self.dns.queries, self.dns.responses, self.dns.matches
+
+        def visit(side, kind, frame, vlan):
+            self._frame(totals, networks, side, kind, frame, vlan, time.monotonic())
+
+        deadline = time.monotonic() + timeout
+        while (now := time.monotonic()) < deadline:
+            for sock in select.select(self._sockets, [], [], deadline - now)[0]:
+                if sock in self._rings:
+                    self.drops += self._rings[sock].drain(visit)
+                    continue
+                for _ in range(64):
+                    try:
+                        message = sock.recvmsg(65600, socket.CMSG_SPACE(_AUX.size))
+                    except BlockingIOError:
+                        break
+                    self._record(totals, networks, *message, time.monotonic())
+                    del message
+        self._hints.expire(time.monotonic())
+        self.dns.expire(time.monotonic())
+        self._udp.expire(time.monotonic())
+        self.diagnostics.update(queries=self.dns.queries-queries, replies=self.dns.responses-responses,
+                                matches=self.dns.matches-answers)
+        # Linux resets each packet socket's counts when read.
+        for sock in self._sockets:
+            stats = sock.getsockopt(_SOL_PACKET, _PACKET_STATISTICS, 8)
+            self.drops += struct.unpack("=II", stats)[1]
+        return {key: tuple(pair) for key, pair in totals.items()}

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check LibertyBridge policy catalog freshness daily
+
+[Timer]
+OnCalendar=*-*-* 10:25:00 UTC
+RandomizedDelaySec=30min
+Persistent=yes
+
+[Install]
+WantedBy=timers.target

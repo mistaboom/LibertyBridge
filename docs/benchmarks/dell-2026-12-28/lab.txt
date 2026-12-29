@@ -1,0 +1,86 @@
+integrated-v11
+PASS  Kernel loaded 140 shared quotas and 280 device counter pairs
+PASS  Private switch, two-port bridge, router and TCP endpoints ready
+PASS  Guests and pending members have local access only. Local TCP and IPv6 are free.
+PASS  Portal approval and a second login enabled both devices
+PASS  Synthetic Instagram payload and unclassified bytes reconciled privately after retry
+PASS  Dashboard reconciled 1,758,718 up + 2,258,464 down on two devices. Infrastructure 2,056 bytes separate.
+PASS  Reopened database and restored backup reconciled with the running bridge without duplicate charges
+PASS  Device pause, resume, changed private address and sign-in preserved the shared balance
+PASS  10,000,000 admitted bytes across both devices. Internet cut off for both. LAN, unlimited and infrastructure still work.
+PASS  In-process captive portal API matched blocked, capped, unlimited and server access
+PASS  Rebuilt rules retained exhaustion. Only the simulated provider reset restored access.
+PASS  Agreement renewal, removal, suspension and restoration required valid current grants
+PASS  Stale counters and an expired kernel lease each stopped internet while preserving LAN access
+PASS  End patrol preserved the admin console, invalidated old registrations and required a new signature for internet
+PASS  Virtual bridge lab complete
+
+scale
+Reconciled 47,040 hourly rows and service estimates in 1.38 seconds
+Created 140 approved accounts, 280 registrations and 235.20 GB of sample usage in 12.95 seconds
+Recorded overview rendered in 40 ms
+Directory with 141 accounts rendered in 53 ms, 223,925 bytes
+Agreement ZIP 11,129,909 bytes
+SQLite 21,786,624 bytes, snapshot 20,750,336 bytes
+PASS  Removed temporary test database
+
+throughput-v11
+PASS  Kernel loaded 140 shared quotas and 280 device counter pairs
+PASS  Private switch, two-port bridge, router and TCP endpoints ready
+140 people, 280 entries, four active devices. Policy load 0.167s
+local   maximum duplex   80.44 up   87.87 down Gbit/s  2.005s  payload=42188406784 counted=0 packets/s=660921
+metered target  up       10.00 up    0.00 down Gbit/s  2.000s  payload=2500000000 counted=2504174416 packets/s=40137 mean_bytes=31195
+metered target  down      0.00 up   10.00 down Gbit/s  2.000s  payload=2500000000 counted=2504231304 packets/s=40685 mean_bytes=30776
+metered target  duplex    9.99 up    9.99 down Gbit/s  2.001s  payload=5000000000 counted=5008415496 packets/s=80857 mean_bytes=30948
+metered maximum up      256.00 up    0.00 down Gbit/s  2.000s  payload=64000000000 counted=64117553680 packets/s=1130323 mean_bytes=28362
+metered maximum down      0.00 up  256.00 down Gbit/s  2.000s  payload=64000000000 counted=64117865884 packets/s=1127362 mean_bytes=28437
+metered maximum duplex  141.79 up  163.58 down Gbit/s  2.000s  payload=76347342848 counted=76499107412 packets/s=1408802 mean_bytes=27149
+560 people, 1120 entries, four active devices. Policy load 0.447s
+metered maximum duplex  128.23 up  126.33 down Gbit/s  2.007s  payload=63877152768 counted=64000749668 packets/s=1103466 mean_bytes=28893
+Single-segment TCP, 1500-byte endpoints then 256-byte TCP MSS
+metered maximum duplex   18.75 up   15.71 down Gbit/s  2.007s  payload=8646033408 counted=9029229160 packets/s=3661302 mean_bytes=1229
+metered tiny    duplex    2.26 up    2.10 down Gbit/s  2.003s  payload=1089994752 counted=1427558912 packets/s=3221102 mean_bytes=221
+PASS  All payloads, shared quota totals and lease expiry verified
+
+packets-v11
+PASS  Kernel loaded 140 shared quotas and 280 device counter pairs
+PASS  Private switch, two-port bridge, router and TCP endpoints ready
+140 people, 280 entries, four active devices. Policy load 0.125s
+Single-segment TCP, 1500-byte endpoints then 256-byte TCP MSS
+metered maximum duplex   16.64 up   16.65 down Gbit/s  2.008s  payload=8356626432 counted=8708576548 packets/s=3363494 mean_bytes=1289
+metered tiny    duplex    1.82 up    1.77 down Gbit/s  2.010s  payload=902823936 counted=1164555608 packets/s=2442959 mean_bytes=237
+PASS  All payloads, shared quota totals and lease expiry verified
+
+duplex-final
+PASS  Kernel loaded 140 shared quotas and 280 device counter pairs
+PASS  Private switch, two-port bridge, router and TCP endpoints ready
+140 people, 280 entries, four active devices. Policy load 0.098s
+START  30s of duplex TCP targeting 10 Gbit/s per direction
+metered sustain duplex   10.00 up   10.00 down Gbit/s  30.000s  payload=75000000000 counted=75122583732 packets/s=78579 mean_bytes=31867
+PASS  All payloads, shared quota totals and lease expiry verified
+
+duplex6
+PASS  Kernel loaded 140 shared quotas and 280 device counter pairs
+PASS  Private switch, two-port bridge, router and TCP endpoints ready
+140 people, 280 entries, four active devices. Policy load 0.087s
+START  30s of duplex TCP targeting 10 Gbit/s per direction
+metered sustain duplex   10.00 up   10.00 down Gbit/s  30.000s  payload=75000000000 counted=75121268132 packets/s=77736 mean_bytes=32212
+PASS  All payloads, shared quota totals and lease expiry verified
+
+throughput6
+PASS  Kernel loaded 140 shared quotas and 280 device counter pairs
+PASS  Private switch, two-port bridge, router and TCP endpoints ready
+140 people, 280 entries, four active devices. Policy load 0.092s
+local   maximum duplex   78.99 up   85.01 down Gbit/s  2.006s  payload=41123315712 counted=0 packets/s=648586
+metered target  up       10.00 up    0.00 down Gbit/s  2.000s  payload=2500000000 counted=2503885504 packets/s=37360 mean_bytes=33510
+metered target  down      0.00 up   10.00 down Gbit/s  2.000s  payload=2500000000 counted=2503828928 packets/s=36813 mean_bytes=34005
+metered target  duplex   10.00 up   10.00 down Gbit/s  2.000s  payload=5000000000 counted=5008209732 packets/s=78937 mean_bytes=31722
+metered maximum up      246.04 up    0.00 down Gbit/s  2.000s  payload=61510598656 counted=61633241540 packets/s=1175544 mean_bytes=26214
+metered maximum down      0.00 up  248.22 down Gbit/s  2.000s  payload=62054809600 counted=62168963856 packets/s=1094475 mean_bytes=28401
+metered maximum duplex   77.84 up   65.51 down Gbit/s  2.005s  payload=35934961664 counted=35992828016 packets/s=538584 mean_bytes=33323
+560 people, 1120 entries, four active devices. Policy load 0.227s
+metered maximum duplex   80.20 up   93.18 down Gbit/s  2.005s  payload=43456397312 counted=43531976392 packets/s=690085 mean_bytes=31461
+Single-segment TCP, 1500-byte endpoints then 256-byte TCP MSS
+metered maximum duplex   17.93 up   14.81 down Gbit/s  2.010s  payload=8224505856 counted=8578144768 packets/s=3372853 mean_bytes=1265
+metered tiny    duplex    1.96 up    1.83 down Gbit/s  2.005s  payload=948961280 counted=1244410740 packets/s=2802885 mean_bytes=221
+PASS  All payloads, shared quota totals and lease expiry verified

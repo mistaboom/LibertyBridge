@@ -1,0 +1,48 @@
+{% from 'sections.html' import disclosure %}
+{% set issue = traffic.enabled and (catalog.failed or catalog.overdue) %}
+{% if issue %}
+  <p class="notice" role="status">
+    {% if catalog.failed %}Policy catalog update failed. The current copy stays active. The appliance retries daily.
+    {% else %}Policy catalog update overdue. Check the catalog timer and internet connection.{% endif %}
+  </p>
+{% endif %}
+<section class="panel">
+  <div class="line"><h2>Recent downloads</h2><a href="/admin/alerts">Refresh</a></div>
+  {% if alerts %}
+    <p>Review each alert before acting. Background apps and embedded content can trigger downloads. A match cannot establish what someone viewed.</p>
+    <small>Latest {{alerts|length}} · 15-minute groups · {{plan.zone}}</small>
+  {% else %}
+    <p>No matching downloads recorded.</p>
+  {% endif %}
+  {% for event in alerts %}
+  <div class="row transfer-row">
+    <div>
+      <span class="tag">{{'Adult' if event.category=='adult' else 'Gambling'}}</span>
+      <b>{{event.site}}</b>
+      <small>{{event.last|date(plan.zone)}} · VLAN {{event.vlan if event.vlan else 'untagged'}}</small>
+    </div>
+    <div>
+      {% if event.username %}<b>{{event.full_name}}</b><small>{{event.username}} · {{event.name}}</small>
+      {% else %}<b>Unassigned</b><small>{{event.address}}</small>{% endif %}
+    </div>
+    <div><b>{{event.downloaded|volume}} down</b><small>{{{'tls':'TLS server name','http':'HTTP host','udp':'DNS + QUIC estimate'}[event.evidence]}}</small></div>
+  </div>
+  {% endfor %}
+</section>
+
+{% call disclosure('How alerts work', id='alert-details') %}
+  <p>A single connection must download at least 64 KiB from a listed adult or gambling domain. DNS lookups and handshakes alone cannot trigger alerts.</p>
+  <p>TLS and HTTP use visible server names. A DNS match with a two-way QUIC transfer is less certain. Encrypted names, VPNs and shared hosts can hide traffic. Local addresses may be shared.</p>
+  <small>Up to 250 groups appear here. Alerts expire after 30 days or at patrol end, whichever comes first.</small>
+{% endcall %}
+
+{% call disclosure('Policy catalog', id='policy-catalog', meta='Update needed' if issue else '') %}
+  <div class="line">Adult domains <b>{{"{:,}".format(catalog.counts.adult)}}</b></div>
+  <div class="line">Gambling domains <b>{{"{:,}".format(catalog.counts.gambling)}}</b></div>
+  <small>
+    {% if catalog.source == 'online' %}Last successful refresh {{catalog.updated|date(plan.zone)}}
+    {% elif catalog.source == 'seed' %}Imported {{catalog.updated|date(plan.zone)}}
+    {% else %}Packaged copy dated {{catalog.updated[:10]}}{% endif %}
+    {% if traffic.enabled %} · Weekly updates with daily retries{% endif %}
+  </small>
+{% endcall %}

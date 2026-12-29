@@ -1,0 +1,189 @@
+"""Shared policy snapshots, live progress and authenticated mode requests.
+
+The portal cannot open packet sockets or install forwarding rules. A session
+identifies a registration. An observation on the LAN supplies its attachment.
+"""
+
+import time
+from ipaddress import ip_address, ip_network
+
+from . import attribution, grants, state
+from .network import canonical_mac
+from .classify import LABELS
+
+MODES = {"monitor": "Monitor only", "quota": "Enforce quotas", "block": "Block all internet"}
+STALE = 15
+PEER_SECONDS = 30
+
+
+def status(db, cfg, *, totals=False):
+    row = db.execute("SELECT * FROM traffic_state WHERE id=1").fetchone()
+    now = int(time.time())
+    age = now - row["capture"]
+    available = 0 <= age < STALE
+    controlled = 0 <= now - row["controller"] < STALE
+    message = ""
+    if row["fault"] or row["mode"] == "unknown":
+        message = "Unable to verify the internet controls. Check the controller service."
+    elif row["controller"] and not controlled:
+        message = "Controller offline. The last confirmed setting may still apply."
+    elif row["unsupported"]:
+        message = "Some network frames were unsupported. Usage may be incomplete."
+    info = dict(
+        enabled=bool(row["capture"] or row["controller"]), available=available,
+        mode=row["mode"], requested=row["requested"],
+        ready=available and controlled and row["mode"] != "unknown" and not row["fault"],
+        updated=f"{age}s ago" if row["capture"] and age >= 0 else "Waiting",
+        drops=row["drops"], error=message,
+        observed=0, unassigned=0, assigned=0, infrastructure=0, classified=0, network=0,
+        hardware_only=hardware_required(db),
+    )
+    if totals:
+        services = {}
+        for group, service, up, down in db.execute(
+            """SELECT category,service,sum(uploaded),sum(downloaded) FROM traffic_hours
+               WHERE stamp>=? AND stamp<? GROUP BY category,service""", (cfg["start"], cfg["end"])
+        ):
+            if service not in LABELS:
+                service = "unknown"
+            amounts = services.setdefault(service, [0, 0])
+            amounts[0] += up
+            amounts[1] += down
+            info[group] += up + down
+            info["observed"] += up + down
+            if service.startswith("net_"):
+                info["network"] += up + down
+            elif service != "unknown":
+                info["classified"] += up + down
+        info["services"] = attribution.entries(services)
+        info["unidentified"] = info["observed"] - info["classified"] - info["network"]
+        info["detection"] = dict(db.execute(
+            """SELECT coalesce(sum(queries),0) queries,coalesce(sum(replies),0) replies,
+                     coalesce(sum(matches),0) matches,coalesce(sum(dns_bytes),0) dns_bytes,
+                     coalesce(sum(missed_events),0) missed_events FROM detection_hours
+               WHERE stamp>=? AND stamp<?""", (cfg["start"], cfg["end"])).fetchone())
+    return info
+
+
+def request_mode(db, actor, current, mode, previous):
+    from .identity import check
+
+    check(mode in MODES, "Choose an internet mode.")
+    check(previous == current["requested"], "Another operator changed the mode. Refresh first.", 409)
+    if mode != "monitor":
+        check(current["ready"], "The bridge is not ready for internet controls.", 409)
+        check(db.execute("SELECT 1 FROM policy WHERE category='network'").fetchone(),
+              "Configure onboard networks before enabling restrictions.", 409)
+    if mode != previous:
+        db.execute("UPDATE traffic_state SET requested=? WHERE id=1", (mode,))
+        state.audit(db, actor, f"Requested internet mode · {MODES[mode]}")
+
+
+def policy(db):
+    networks, infrastructure = grants.exceptions(db)
+    return tuple(ip_network(net) for net in networks), frozenset(m.lower() for m in infrastructure)
+
+
+def queue_peer(db, device, client):
+    """Called after real authentication. Never take a MAC or IP from a form or proxy."""
+    if not device or not client:
+        return
+    address, port = client
+    if not isinstance(port, int) or not 1 <= port <= 65535:
+        return
+    try:
+        ip = ip_address(address)
+    except ValueError:
+        return
+    if ip.version != 4 or ip.is_loopback or not ip.is_private:
+        return
+    db.execute(
+        """INSERT OR REPLACE INTO traffic_requests(device,address,port,created)
+           SELECT d.id,?,?,? FROM devices d JOIN accounts a ON a.id=d.account
+           WHERE d.id=? AND d.revoked=0 AND a.is_sample=0 AND a.status IN ('active','pending')""",
+        (str(ip), port, int(time.time()), device),
+    )
+
+
+def match_peers(db, peers, networks, bypass):
+    """A direct HTTPS flow must have been seen on the client-facing interface."""
+    now = int(time.time())
+    db.execute("DELETE FROM traffic_requests WHERE created NOT BETWEEN ? AND ?", (now-PEER_SECONDS, now))
+    db.execute("""DELETE FROM traffic_links WHERE device IN
+                  (SELECT id FROM devices WHERE revoked=1)""")
+    rows = db.execute("""SELECT r.* FROM traffic_requests r JOIN devices d ON r.device=d.id
+                         WHERE d.revoked=0 ORDER BY created,device""").fetchall()
+    for device, address, port, _ in rows:
+        peer = peers.get((address, port))
+        if not peer or not any(ip_address(address) in net for net in networks):
+            continue
+        vlan, mac = peer
+        mac = canonical_mac(mac).lower()
+        if not 0 <= vlan <= 4094 or mac in bypass:
+            continue
+        # Only the latest authenticated owner of a physical attachment can
+        # receive future usage. Never transfer the previous owner's history.
+        db.execute("INSERT OR REPLACE INTO traffic_links VALUES(?,?,?,?)",
+                   (device, vlan, mac, address))
+        from . import unassigned
+
+        unassigned.linked(db, device, vlan, mac)
+        db.execute("DELETE FROM traffic_requests WHERE device=?", (device,))
+
+
+def bindings(db, cfg, networks, bypass):
+    """Eligible linked users only. A grant is always scoped to VLAN, MAC and IP."""
+    result = {}
+    for device, vlan, mac, address in db.execute("SELECT * FROM traffic_links"):
+        if mac in bypass or not any(ip_address(address) in net for net in networks):
+            continue
+        record = grants.eligible_device(db, device, cfg["patrol"], cfg["terms"]["version"], cfg["as_of"])
+        if record is not None and not record["is_sample"]:
+            result[vlan, mac, address] = device, record
+    return result
+
+
+def hardware_required(db):
+    return bool(db.execute("SELECT hardware_only FROM traffic_settings WHERE id=1").fetchone()[0])
+
+
+def local_address(mac):
+    """IEEE U/L bit. It cannot prove the origin of a hardware-looking address."""
+    return bool(int(canonical_mac(mac)[:2], 16) & 2)
+
+
+def device_status(db, device, address):
+    row = db.execute("SELECT mac FROM traffic_links WHERE device=? AND address=?",
+                     (device, address)).fetchone()
+    if not row:
+        return "waiting"
+    return "private" if local_address(row["mac"]) else "linked"
+
+
+def allowed(db, cfg, networks, bypass):
+    require_hardware = hardware_required(db)
+    balances = {}
+    for attachment, (_, account) in bindings(db, cfg, networks, bypass).items():
+        if require_hardware and local_address(attachment[1]):
+            continue
+        person = account["person"]
+        if person not in balances:
+            balances[person] = state.balance(db, cfg, account)["left"]
+        if balances[person] is None or balances[person] > 0:
+            yield attachment
+
+
+def export(db, cfg):
+    import csv
+    import io
+
+    report = io.StringIO()
+    writer = csv.writer(report)
+    writer.writerow(("first_sample_utc", "category", "service_estimate", "upload_bytes", "download_bytes"))
+    for row in db.execute(
+        """SELECT stamp,category,service,uploaded,downloaded FROM traffic_hours
+           WHERE stamp>=? AND stamp<? ORDER BY stamp,category,service""",
+        (cfg["start"], cfg["end"]),
+    ):
+        writer.writerow(row)
+    return report.getvalue()

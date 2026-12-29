@@ -27,4 +27,4 @@ PY
 )
 echo "Authenticate to SSH, then sign in on the web page. Leave this terminal open."
 exec ssh "${options[@]}" -T -L "127.0.0.1:$port:127.0.0.1:8787" "$target" \
-    "printf '%s\\n' 'Portal  http://127.0.0.1:$port/' 'Sign in and use Administrator on your dashboard to manage the appliance. Ctrl+C closes this tunnel. It expires after four hours.' && exec sleep 14400"
+    "printf '%s\\n' 'Portal  http://127.0.0.1:$port/' 'Sign in and use Administration on your dashboard to manage the appliance. Ctrl+C closes this tunnel. It expires after four hours.' && exec sleep 14400"

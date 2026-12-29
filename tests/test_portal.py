@@ -1,5 +1,6 @@
 """Exercise the portal end to end with independent in-process browser sessions."""
 
+import asyncio
 import os
 import unittest
 from collections import deque
@@ -9,7 +10,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from libertybridge import admins, state, web
+from libertybridge import admins, samples, state, web
 from libertybridge.billing import GB, TB, Plan
 
 ORIGIN = "http://127.0.0.1:8787"
@@ -29,11 +30,55 @@ DRAWING = "[[[0,0.8],[0.2,0.1],[0.7,0.7],[1,0.5]]]"
 REVIEWED = "/admin/people?saved=1"
 
 
+class AdmissionTests(unittest.IsolatedAsyncioTestCase):
+    async def test_waiting_for_writes_cannot_exhaust_valid_logins(self):
+        # Run real dispatch and throttling while a slow commit lets the
+        # password workers get ahead. No credentials or database are needed.
+        self.enterContext(patch.object(state, "init"))
+        self.enterContext(patch.object(web, "attempts", deque()))
+        slots = await self.enterAsyncContext(web.lifespan(web.app))
+        peak = 0
+
+        async def receive():
+            return {"type": "http.request", "body": b""}
+
+        def request():
+            return web.Request(
+                dict(
+                    type="http",
+                    method="POST",
+                    path="/login",
+                    state=slots,
+                    headers=[(b"content-type", b"application/x-www-form-urlencoded")],
+                ),
+                receive,
+            )
+
+        async def worker(fn, *args):
+            nonlocal peak
+            if fn is web.prepare_credentials:
+                t = web.throttle()
+                peak = max(peak, len(web.attempts))
+                return t, None
+            self.assertIs(fn, web.run)
+            await asyncio.sleep(0)
+            return web.redirect("/dashboard")
+
+        with patch.object(web, "run_in_threadpool", worker):
+            responses = await asyncio.gather(
+                *(web.dispatch(request(), "login") for _ in range(140))
+            )
+        self.assertEqual({r.status_code for r in responses}, {303})
+        self.assertLess(peak, 35)
+        self.assertFalse(web.attempts)
+
+
 class PortalTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=directory))
         self.enterContext(patch.object(web, "attempts", deque()))
+        self.enterContext(patch.object(web, "enrollments", deque()))
         # Hold the billing cycle fixed across requests, independent of the host clock.
         clock = self.enterContext(patch.object(state, "datetime", wraps=datetime))
         clock.now.return_value = datetime(2026, 1, 15, tzinfo=UTC)
@@ -90,6 +135,91 @@ class PortalTests(unittest.TestCase):
         )
         return self.row("SELECT * FROM accounts WHERE id=?", uid)["person"]
 
+    def test_internet_switch_requires_password_for_every_change(self):
+        import time
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),)*2)
+            db.execute("INSERT INTO policy VALUES(1,'network','10.0.0.0/24','Lab')")
+        path = "/admin/traffic-mode"
+        self.assertIn('Confirm internet block', self.get(self.admin, "/admin/traffic-status").text)
+        self.assertIn('upload_bytes', self.get(self.admin, "/admin/traffic.csv").text)
+        self.get(self.member, "/admin/traffic.csv", "/")
+        self.post(self.member, path, "/", mode="block", previous="monitor", password=PASSWORD)
+        for previous, mode in (("monitor","quota"), ("quota","block"), ("block","monitor")):
+            args = dict(mode=mode, previous=previous, section="people")
+            self.post(self.admin, path, 401, **args)
+            self.post(self.admin, path, 401, **args, password="incorrect")
+            self.post(self.admin, path, 403, **args, password=PASSWORD, csrf="incorrect")
+            self.assertEqual(self.row("SELECT requested FROM traffic_state")[0], previous)
+            self.post(self.admin, path, "/admin/people", **args, password=PASSWORD)
+            self.post(self.admin, path, 409, **args, password=PASSWORD)
+            self.assertEqual(self.row("SELECT requested FROM traffic_state")[0], mode)
+        self.assertEqual(self.row("SELECT count(*) FROM audit WHERE event LIKE 'Requested internet mode%'")[0], 3)
+
+    def test_signed_profile_receives_only_verified_live_service_usage(self):
+        import time
+        from libertybridge import traffic, live_meter
+        uid = self.join(self.member)
+        self.approve(uid)
+        device = self.session(self.member)["device"]
+        address = "192.168.3.12"
+        mac = "02:00:00:00:00:19"
+        with state.database(write=True) as db:
+            db.execute("INSERT INTO policy VALUES(1,'network','192.168.3.0/24','Lab')")
+            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),)*2)
+            cfg = state.config(db)
+            policy = traffic.policy(db)
+            traffic.queue_peer(db, device, (address, 2345))
+            traffic.match_peers(db, {(address,2345): (4,mac)}, *policy)
+            owners = traffic.bindings(db, cfg, *policy)
+            readings = {(4,mac,address,"steam"): (101, 202),
+                        (0,mac,address,"icloud"): (3, 4)}
+            live_meter.record(db, cfg, readings, *policy, owners)
+        user = self.get(self.member, "/dashboard").text
+        self.assertIn("Steam", user)
+        self.assertIn("303 bytes", user)
+        self.assertNotIn("iCloud", user)
+        self.get(self.member, "/admin/traffic.csv", 403)
+        self.get(self.member, "/admin/traffic-status", 403)
+        for path in ("/admin", "/admin/traffic-status"):
+            result = self.get(self.admin, path).text
+            self.assertIn("Steam", result)
+            self.assertIn("iCloud", result)
+            self.assertIn("310 bytes", result)
+            self.assertNotIn(mac, result)
+            self.assertNotIn(address, result)
+        self.assertIn("assigned,steam,101,202", self.get(self.admin, "/admin/traffic.csv").text)
+
+    def test_personal_domains_and_admin_review_are_isolated(self):
+        import time
+        from libertybridge import traffic,live_meter,policy_events
+        uid = self.join(self.member)
+        self.approve(uid)
+        device = self.session(self.member)["device"]
+        link = (4, "02:00:00:00:00:19", "192.168.3.12")
+        with state.database(write=True) as db:
+            db.execute("INSERT INTO policy VALUES(1,'network','192.168.3.0/24','Lab')")
+            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),)*2)
+            cfg,policy = state.config(db),traffic.policy(db)
+            live_meter.record(db,cfg,{(*link,"unknown"):(10,20)},*policy,{})
+            traffic.queue_peer(db,device,(link[-1],2345))
+            traffic.match_peers(db,{(link[-1],2345):link[:2]},*policy)
+            owners=traffic.bindings(db,cfg,*policy)
+            live_meter.record(db,cfg,{(*link,"unknown"):(10,20)},*policy,owners)
+            live_meter.sites(db,cfg,{(link,"example.com"):(10,20)},owners)
+            with patch.object(policy_events.policy_domains,"match",return_value=("adult","example.org")):
+                policy_events.record(db,cfg,[(link,"adult","tls","example.org",65536)],owners)
+        self.assertIn('example.com',self.get(self.member,"/dashboard").text)
+        self.assertNotIn('example.com',self.get(self.admin,"/dashboard").text)
+        self.assertIn('example.org',self.get(self.admin,"/admin/alerts").text)
+        self.get(self.member,"/admin/alerts",403)
+        self.assertIn("earlier-usage",self.get(self.admin,"/admin/people").text)
+        self.assertIn("address-policy",self.get(self.admin,"/admin/network").text)
+        self.post(self.admin,"/admin/earlier-usage",401,device=device,reviewed="yes")
+        self.post(self.admin,"/admin/address-policy",401,hardware_only="0",previous="1")
+        self.post(self.admin,"/admin/address-policy","/admin/network?saved=1",hardware_only="0",previous="1",password=PASSWORD)
+        self.assertFalse(self.row("SELECT hardware_only FROM traffic_settings")[0])
+
     def test_data_guides_are_local_and_keep_both_iphone_checks_visible(self):
         page = self.get(self.member, "/tips").text
         self.assertNotIn("**", page)
@@ -110,6 +240,81 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(self.row("SELECT count(*) FROM accounts")[0], 0)
         for asset in ("guides.css", "guides.js"):
             self.get(self.member, "/static/" + asset)
+
+    def test_correct_logins_free_only_their_own_failure_slot(self):
+        previous = web.throttle()
+        self.post(self.member, "/login", "/dashboard", **self.admin_login)
+        self.assertEqual(list(web.attempts), [previous])
+        self.post(self.member, "/logout", "/")
+        self.get(self.member, "/")
+        self.post(self.member, "/login", 401, username="operator-test", password="invalid")
+        self.assertEqual(len(web.attempts), 2)
+        for _ in range(33):
+            web.throttle()
+        with patch.object(web.identity, "verify_password") as verify:
+            self.post(self.member, "/login", 429, **self.admin_login)
+            verify.assert_not_called()
+
+    def test_enrollment_budget_allows_a_crew_and_preserves_sign_in(self):
+        with patch.object(web.time, "monotonic", return_value=100):
+            for _ in range(180):
+                web.successful_attempt(web.throttle(enrollment=True))
+            with self.assertRaises(web.Problem) as exc:
+                web.throttle(enrollment=True)
+            self.assertEqual(exc.exception.status, 429)
+            self.assertFalse(web.attempts)
+            web.successful_attempt(web.throttle())
+        with patch.object(web.time, "monotonic", return_value=161):
+            web.throttle(enrollment=True)
+            self.assertEqual(len(web.enrollments), 1)
+
+    def test_operator_disabled_while_hashing_cannot_sign_in(self):
+        original = web.identity.verify_password
+
+        def revoke(stored, password):
+            original(stored, password)
+            # There must be no transaction held by the hash worker at this point.
+            with state.database(write=True) as db:
+                db.execute("UPDATE administrators SET enabled=0")
+
+        with patch.object(web.identity, "verify_password", side_effect=revoke):
+            self.post(self.member, "/login", 409, **self.admin_login)
+        self.assertIsNone(self.session(self.member)["operator"])
+
+    def test_password_change_or_signout_during_credential_work(self):
+        self.join(self.member)
+        self.post(self.member, "/logout", "/")
+        self.get(self.member, "/")
+        original = web.identity.verify_password
+
+        def reset(stored, password):
+            original(stored, password)
+            with state.database(write=True) as db:
+                db.execute("UPDATE accounts SET password_hash=NULL")
+
+        with patch.object(web.identity, "verify_password", side_effect=reset):
+            self.post(self.member, "/login", 409, **APPLICATION)
+        self.assertIsNone(self.session(self.member)["account"])
+
+        def expire(stored, password):
+            original(stored, password)
+            with state.database(write=True) as db:
+                db.execute("DELETE FROM sessions")
+
+        with patch.object(web.identity, "verify_password", side_effect=expire):
+            self.post(self.member, "/login", 403, **self.admin_login)
+        self.assertIsNone(self.session(self.member))
+
+    def test_dashboard_can_read_while_a_writer_is_preparing(self):
+        uid = self.join(self.member)
+        self.approve(uid)
+        with state.database(write=True) as db:
+            db.execute("UPDATE accounts SET full_name='Uncommitted'")
+            response = self.get(self.member, "/dashboard")
+            self.assertIn("Morgan Stone", response.text)
+            self.assertNotIn("Uncommitted", response.text)
+            self.get(self.admin, "/admin/people")
+            db.rollback()
 
     def test_public_pages_and_operator_boundary(self):
         health = self.get(self.member, "/health")
@@ -389,7 +594,11 @@ class PortalTests(unittest.TestCase):
         self.assertIn("23.78 GB", dashboard)
         self.assertIn("2.00 GB up · 1.00 GB down", dashboard)
         self.assertIn("2.00 GB this cycle", dashboard)
-        self.assertIn("Wed, Dec 31", dashboard)
+        self.assertIn('id="usage-stats"', dashboard)
+        self.assertIn("Billing cycle usage", dashboard)
+        self.assertEqual(dashboard.count('class="ranking"'), 1)
+        for hidden in ("Daily usage", "More domains", "Daily figures", "Usage by service"):
+            self.assertNotIn(hidden, dashboard)
         self.post(
             self.admin, "/admin/review", REVIEWED, id=uid, action="quota", mode="custom", amount="2"
         )
@@ -438,29 +647,18 @@ class PortalTests(unittest.TestCase):
             )
             self.assertIn(label, self.get(self.member, "/dashboard").text)
 
-    def test_inline_checks_use_the_same_decisions_and_reject_unauthorized_posts(self):
+    def test_removed_web_tools_and_protected_settings(self):
         headers = {"Accept": "application/json", "Origin": ORIGIN}
-        fields = dict(csrf=self.session(self.admin)["csrf"], state="guest", remote="198.51.100.1")
-        path = "/admin/check"
-        result = self.admin.post(path, data=fields, headers=headers)
-        self.assertEqual(result.headers["cache-control"], "no-store")
-        self.assertEqual(result.json()["decision"], "blocked")
-        normal = self.post(self.admin, path, 200, **fields)
-        self.assertIn(result.json()["message"], normal.text)
-        self.post(
-            self.admin,
-            "/admin/settings",
-            "/admin/network?saved=1",
-            action="infrastructure",
-            label="Test",
-            address="02:00:00:00:00:02",
-        )
-        allowed = self.admin.post(path, data=dict(fields, mac="02:00:00:00:00:02"), headers=headers)
-        self.assertEqual(allowed.json()["decision"], "infrastructure")
-        for bad in (dict(mac="broken"), dict(remote="not-an-address"), dict(state="no")):
-            response = self.admin.post(path, data=fields | bad, headers=headers)
-            self.assertEqual(response.status_code, 400)
-            self.assertEqual(set(response.json()), {"message"})
+        fields = dict(csrf=self.session(self.admin)["csrf"], action="network",
+                      address="192.0.2.0/24", label="Example LAN")
+        for url in ("/admin/check", "/admin/test-crew"):
+            self.post(self.admin, url, 404, action="create", current="1")
+        for url in ("/admin", "/admin/network", "/admin/people"):
+            html = self.get(self.admin, url).text
+            for control in ("Test crew", "Check decision", "Test bypass", "Sample data",
+                            "/admin/check", "/admin/test-crew", "crew-preview"):
+                self.assertNotIn(control, html)
+        path = "/admin/settings"
         for changes, origin in ((dict(csrf=""), ORIGIN), ({}, "http://invalid.test")):
             denied = self.admin.post(
                 path, data=fields | changes, headers=dict(headers, Origin=origin)
@@ -472,7 +670,7 @@ class PortalTests(unittest.TestCase):
             path, data=dict(fields, csrf=self.session(self.member)["csrf"]), headers=headers
         )
         self.assertEqual(forbidden.status_code, 403)
-        self.assertNotIn("decision", forbidden.json())
+        self.assertIsNone(self.row("SELECT * FROM policy"))
 
     def test_inline_errors_roll_back_and_session_cookies_rotate(self):
         headers = {"Accept": "application/json"}
@@ -490,7 +688,7 @@ class PortalTests(unittest.TestCase):
         self.assertNotEqual(self.member.cookies["lb"], original)
         self.assertIn("Pending approval", self.get(self.member, "/dashboard").text)
 
-    def test_policy_changes_affect_simulation_without_recording_usage(self):
+    def test_policy_changes_do_not_record_usage(self):
         saved = "/admin/network?saved=1"
         rule = dict(action="network", label="Crew LAN", address="192.168.5.0/24")
         self.post(self.admin, "/admin/settings", 400, **dict(rule, address="0.0.0.0/0"))
@@ -505,9 +703,6 @@ class PortalTests(unittest.TestCase):
             label="Router",
         )
         self.assertIn("02:AB:00:00:00:01", self.get(self.admin, "/admin/network").text)
-        peer = dict(remote="192.168.5.30", state="guest")
-        self.post(self.member, "/admin/check", "/", **peer)
-        self.assertIn("<h1>Local</h1>", self.post(self.admin, "/admin/check", 200, **peer).text)
         rule_id = self.row("SELECT id FROM policy WHERE category='network'")[0]
         self.post(
             self.admin,
@@ -527,9 +722,8 @@ class PortalTests(unittest.TestCase):
             category="network",
             address=rule["address"],
         )
-        for mac, decision in (("", "Blocked"), ("02:ab:00:00:00:01", "Infrastructure")):
-            result = self.post(self.admin, "/admin/check", 200, mac=mac, **peer)
-            self.assertIn(f"<h1>{decision}</h1>", result.text)
+        self.assertIsNone(self.row("SELECT * FROM policy WHERE category='network'"))
+        self.assertIsNotNone(self.row("SELECT * FROM policy WHERE category='infrastructure'"))
         self.assertIsNone(self.row("SELECT * FROM usage"))
 
     def test_new_terms_require_current_signature_and_preserve_prior_receipt(self):
@@ -638,6 +832,9 @@ class PortalTests(unittest.TestCase):
         uid = self.row("SELECT id FROM accounts")[0]
         self.assertIsNone(self.approve(uid, 409))
         self.get(self.member, "/setup")
+        self.post(self.member, "/setup", 403, code="", username="crew")
+        failures = list(web.attempts)
+        self.assertEqual(len(failures), 1)
         self.post(
             self.member,
             "/setup",
@@ -647,6 +844,7 @@ class PortalTests(unittest.TestCase):
             password=PASSWORD,
             confirm=PASSWORD,
         )
+        self.assertEqual(list(web.attempts), failures)
         self.assertIsNone(self.approve(uid, 409))
         self.post(
             self.member,
@@ -914,23 +1112,19 @@ class PortalTests(unittest.TestCase):
         self.get(self.member, f"/record/{uid}/1.pdf")
         self.assertEqual(self.row("SELECT patrol FROM settings")[0], 1)
 
-    def test_sample_overview_is_read_only_and_defaults_to_recorded_when_populated(self):
+    def test_overview_only_shows_recorded_data_even_for_old_sample_links(self):
         self.get(self.member, "/admin?view=sample&crew=1", "/")
         self.approve(self.join(self.member))
         self.get(self.member, "/admin?view=sample&crew=1", 403)
         home = self.get(self.admin, "/admin").text
-        self.assertIn('data-source="sample"', home)
+        self.assertIn('data-source="recorded"', home)
         self.assertIn("Billing cycle usage", home)
         self.assertIn("Appliance health", home)
-        self.assertIn('href="/admin/network#bypass"', home)
-        preview = self.get(self.admin, "/admin?view=sample&crew=1").text
-        self.assertIn('id="crew-preview" open', preview)
-        self.assertIn("Instagram", preview)
-        self.assertIn("16.00 GB", preview)
-        self.assertNotIn("Instagram", self.get(self.member, "/dashboard").text)
-        recorded = self.get(self.admin, "/admin?view=recorded").text
-        self.assertIn("No traffic recorded this cycle", recorded)
-        self.assertNotIn("Instagram", recorded)
+        for query in ("?view=sample&crew=1", "?view=recorded"):
+            recorded = self.get(self.admin, "/admin" + query).text
+            self.assertIn("No traffic recorded this cycle", recorded)
+            self.assertNotIn("Instagram", recorded)
+            self.assertNotIn('id="crew-preview"', recorded)
         for table in ("usage", "service_usage", "infrastructure_usage"):
             self.assertEqual(self.row("SELECT count(*) FROM " + table)[0], 0)
         with state.database(write=True) as db:
@@ -943,30 +1137,19 @@ class PortalTests(unittest.TestCase):
         self.assertIn("6.00 TB", recorded)
         self.assertIn("above pace", recorded)
         self.assertNotIn("Instagram", recorded)
-        self.assertIn('data-source="sample"', self.get(self.admin, "/admin?view=sample").text)
+        self.assertIn('data-source="recorded"', self.get(self.admin, "/admin?view=sample").text)
         self.assertEqual(
             tuple(self.row("SELECT uploaded,downloaded FROM infrastructure_usage")),
             (4 * TB, 2 * TB),
         )
 
-    def test_sample_switch_and_archive_are_isolated(self):
+    def test_existing_console_samples_still_archive_without_web_switch(self):
         real = self.join(self.member)
-        post = "/admin/test-crew"
-        saved = "/admin/people?saved=1"
-        self.post(self.admin, post, saved, current="1", action="create")
-        self.post(self.admin, post, 409, current="1", action="switch", id=real)
+        with state.database(write=True) as db:
+            samples.create(db, state.config(db), "Local console")
         test = self.row("SELECT id FROM accounts WHERE username='test_over'")[0]
-        self.post(self.admin, post, "/dashboard", current="1", action="switch", id=test)
-        self.get(self.admin, "/admin", 403)
-        personal = self.get(self.admin, "/dashboard").text
-        self.assertIn("Allowance exhausted", personal)
-        for item in ("Usage by service", "Instagram", "Unclassified", "Daily usage"):
-            self.assertIn(item, personal)
-        self.assertNotIn("WhatsApp", personal)
-        self.post(self.admin, "/logout", "/")
-        self.get(self.admin, "/")
-        self.post(self.admin, "/login", "/dashboard", **self.admin_login)
-        self.post(self.admin, post, 400, current="1", action="clear")
+        self.post(self.admin, "/admin/test-crew", 404, current="1", action="switch", id=test)
+        self.assertNotIn("Instagram", self.get(self.admin, "/dashboard").text)
         self.post(
             self.admin,
             "/admin/settings",
@@ -980,7 +1163,7 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(self.row("SELECT status FROM accounts WHERE id=?", real)[0], "archived")
         self.assertIsNone(self.row("SELECT * FROM accounts WHERE is_sample=1"))
 
-    def test_common_login_footer_and_unprivileged_request_fields(self):
+    def test_common_login_header_and_unprivileged_request_fields(self):
         public = self.get(self.member, "/").text
         self.assertIn('action="/login"', public)
         self.assertIn('href="/join"', public)
@@ -1002,7 +1185,7 @@ class PortalTests(unittest.TestCase):
         self.assertIsNone(self.session(self.member)["operator"])
         self.get(self.member, "/", "/dashboard")
         self.approve(uid)
-        self.assertIn('href="/admin"', self.get(self.member, "/dashboard").text)
+        self.assertNotIn('href="/admin"', self.get(self.member, "/dashboard").text)
         self.get(self.member, "/admin", 403)
         self.get(self.member, "/admin/administrators", 403)
         self.post(
@@ -1025,6 +1208,32 @@ class PortalTests(unittest.TestCase):
         )
         self.get(self.member, "/admin", 403)
         self.get(self.member, "/dashboard")
+
+    def test_management_header_and_shared_personal_dashboard(self):
+        import time
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),)*2)
+        public = self.get(self.member, "/").text
+        self.assertNotIn("Monitor only", public)
+        self.assertNotIn("policy events", public)
+        self.approve(self.join(self.member))
+        for client in (self.member, self.admin):
+            dashboard = self.get(client, "/dashboard").text
+            header, body = dashboard.split("</header>")
+            self.assertEqual(dashboard.count('href="/tips"'), 1)
+            self.assertNotIn("Monitor only", body)
+            self.assertIn("Usage stats", body)
+            self.assertIn("Billing cycle usage", body)
+            self.assertNotIn("Daily figures", body)
+            self.assertNotIn('href="/admin"', body)
+            for key in ('href="/admin"', 'id="traffic-control"', '>Administration</a>'):
+                self.assertEqual(key in header, client is self.admin)
+        status = self.get(self.admin, "/admin/traffic-status?section=dashboard").text
+        self.assertIn('name="section" value="dashboard"', status)
+        self.assertNotIn('id="traffic-totals"', status)
+        self.post(self.admin, "/admin/traffic-mode", "/dashboard", mode="monitor",
+                  previous="monitor", password=PASSWORD, section="dashboard")
+        self.get(self.admin, "/admin/traffic-status?section=invalid", 404)
 
     def test_single_session_recovers_after_closure_and_rechecks_role(self):
         before = self.get(self.admin, "/dashboard")

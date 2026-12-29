@@ -1,22 +1,48 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>{% block title %}Crew portal{% endblock %} · LibertyBridge</title>
-<link rel="icon" href="/static/mark.svg"><link rel="stylesheet" href="/static/app.css"><script src="/static/app.js" defer></script><script src="/static/forms.js" defer></script>{% block assets %}{% endblock %}</head>
-<body>
+<link rel="icon" href="/static/mark.svg"><link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script><script src="/static/forms.js" defer></script>
+{% set operator = session.operator and not crew_only %}
+{% set monitoring = traffic is defined and traffic.enabled %}
+{% if operator and monitoring %}
+<link rel="stylesheet" href="/static/traffic.css"><script src="/static/traffic.js" defer></script>
+{% endif %}
+{% block assets %}{% endblock %}
+</head>
+<body{% if scope is defined %} class="console"{% endif %}>
 {% macro csrf() %}<input type="hidden" name="csrf" value="{{session.csrf}}">{% endmacro %}
 {% macro action(name) %}{{csrf()}}<input type="hidden" name="action" value="{{name}}">{% endmacro %}
 <header><div class="bar wrap">
-<a href="/" class="brand"><img width="38" height="38" src="/static/mark.svg" alt="">LibertyBridge</a>
-<span class="ship">{{cfg.vessel}}</span>
-<nav>{% if session.operator and scope is defined %}<a href="/dashboard">My usage</a>{% endif %}<a href="/tips">Data tips</a>
-{% if session.operator or user %}<form method="post" action="/logout">{{csrf()}}<button class="link">Sign out</button></form>{% endif %}</nav>
+  <a href="/" class="brand"><img width="36" height="36" src="/static/mark.svg" alt="">LibertyBridge</a>
+  {% if user or operator %}<span class="ship">{{cfg.vessel}}</span>{% endif %}
+  {% if operator %}
+  <div class="admin-controls">
+    {% if monitoring %}
+      {% with scope=scope|default(mode_page|default('dashboard')) %}
+        {% from "traffic_status.html" import control with context %}{{control()}}
+      {% endwith %}
+    {% endif %}
+    {% if scope is defined %}<a class="button secondary" href="/dashboard">My usage</a>
+    {% else %}<a class="button secondary" href="/admin">Administration</a>{% endif %}
+  </div>
+  {% endif %}
+  <nav aria-label="Portal">
+    <a href="/tips">Data tips</a>
+    {% if operator or user %}<form method="post" action="/logout">{{csrf()}}<button class="link">Sign out</button></form>{% endif %}
+  </nav>
 </div></header>
-<main class="wrap">
-{% block body %}{% endblock %}
-</main>
+<main class="wrap">{% block body %}{% endblock %}</main>
 {% from "feedback.html" import feedback %}
 <template id="result-template">{{feedback()}}</template>
 <div id="saved-message" role="status" aria-atomic="true"></div>
-<footer class="wrap"><div><b>Single-port preview</b> · Traffic controls are offline</div><div class="footer-links"><a href="/terms.pdf" target="_blank">Agreement PDF</a> {% if (session.operator or user) and not crew_only %}<a class="button secondary" href="/admin"{% if not session.operator %} data-restricted{% endif %}>Administrator</a>{% endif %}</div></footer>
+<footer class="wrap">
+<span>{{cfg.vessel}}</span>
+{% if current|default(false) and user and user.status=="active" %}
+<a href="/record/{{user.id}}/{{terms.version}}.pdf" target="_blank">Signed agreement · v{{terms.version}}</a>
+{% else %}<a href="/terms.pdf" target="_blank">Agreement PDF</a>{% endif %}
+</footer>
 </body></html>

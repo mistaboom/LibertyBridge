@@ -155,3 +155,12 @@ if (plan) {
         byId('unused').textContent=fmt(capacity-amount*users);
     });
 }
+
+// On small screens the section list can fold away. Without JS all links stay visible.
+const menu = document.querySelector('.menu-toggle');
+if (menu) {
+    menu.hidden = false;
+    menu.addEventListener('click', () => {
+        menu.setAttribute('aria-expanded', String(menu.getAttribute('aria-expanded') !== 'true'));
+    });
+}

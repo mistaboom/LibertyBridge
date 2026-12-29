@@ -1,56 +1,51 @@
 {% set ip = cfg.ipconfig %}
-<section class="panel stack" aria-labelledby="appliance-network">
-  <div class="line">
-    <h2 id="appliance-network">Appliance IP and DNS</h2>
-    {% if cfg.interface %}<span class="tag">{{cfg.interface}}</span>{% endif %}
+<h3>{{'Edit draft' if draft else 'New draft'}}</h3>
+<small>Saving a draft leaves the live network and SSH connection unchanged.</small>
+<form data-saved="Draft saved. Network settings are unchanged." method="post" action="/admin/settings" class="stack" autocomplete="off">
+  {{action("ipconfig")}}
+  <div class="grid">
+    <fieldset class="stack">
+      <legend>Management interface</legend>
+      <label>IPv4 configuration
+        <select name="mode" required>
+          <option value="dhcp" {% if ip.mode == 'dhcp' %}selected{% endif %}>Automatic (DHCP)</option>
+          <option value="static" {% if ip.mode == 'static' %}selected{% endif %}>Static IPv4</option>
+        </select>
+      </label>
+      <div class="pair">
+        <label>IPv4 address<input name="address" value="{{ip.address}}" maxlength="15" spellcheck="false"></label>
+        <label>Prefix length<input type="number" name="prefix" value="{{ip.prefix or ''}}" min="1" max="32"></label>
+      </div>
+      <label>Default gateway (optional)<input name="gateway" value="{{ip.gateway}}" maxlength="15" spellcheck="false"></label>
+      <small>DHCP clears the static address, prefix and gateway.</small>
+    </fieldset>
+    <fieldset class="stack">
+      <legend>Appliance DNS</legend>
+      <label>Preferred DNS server<input name="dns1" value="{{ip.dns1}}" maxlength="45" spellcheck="false"></label>
+      <label>Secondary DNS server (optional)<input name="dns2" value="{{ip.dns2}}" maxlength="45" spellcheck="false"></label>
+      <small>Use IPv4 or IPv6 addresses. Leave both blank for system DNS or DHCP.</small>
+      <small>Crew devices use their own DNS settings.</small>
+    </fieldset>
   </div>
-  <p>Save settings first and review them before applying. Saving leaves the live network and SSH connection unchanged.</p>
-  <form data-saved="Draft saved. Network settings are unchanged." method="post" action="/admin/settings" class="stack" autocomplete="off">
-    {{action("ipconfig")}}
-    <div class="grid">
-      <fieldset class="stack">
-        <legend>Management interface</legend>
-        <label>IPv4 configuration
-          <select name="mode" required>
-            <option value="dhcp" {% if ip.mode == 'dhcp' %}selected{% endif %}>Automatic (DHCP)</option>
-            <option value="static" {% if ip.mode == 'static' %}selected{% endif %}>Static IPv4</option>
-          </select>
-        </label>
-        <div class="pair">
-          <label>IPv4 address<input name="address" value="{{ip.address}}" maxlength="15" spellcheck="false"></label>
-          <label>Prefix length<input type="number" name="prefix" value="{{ip.prefix or ''}}" min="1" max="32"></label>
-        </div>
-        <label>Default gateway (optional)<input name="gateway" value="{{ip.gateway}}" maxlength="15" spellcheck="false"></label>
-        <small>Static mode requires an address and prefix length. Saving DHCP clears the static address, prefix and gateway.</small>
-      </fieldset>
-      <fieldset class="stack">
-        <legend>Appliance DNS</legend>
-        <label>Preferred DNS server<input name="dns1" value="{{ip.dns1}}" maxlength="45" spellcheck="false"></label>
-        <label>Secondary DNS server (optional)<input name="dns2" value="{{ip.dns2}}" maxlength="45" spellcheck="false"></label>
-        <small>These servers resolve names for the appliance. Use IPv4 or IPv6 addresses that resolve onboard names. Leave both blank for system DNS. DHCP requires both fields blank.</small>
-        <small>Each crew device resolves service links through its own DNS settings. For certificate warnings, check the device’s DNS answer and the certificate for the service hostname.</small>
-      </fieldset>
-    </div>
-    <div class="actions"><button>Save network settings</button></div>
-  </form>
-  <details>
-    <summary>Review or copy saved network settings</summary>
-    <div class="stack">
-      {% if cfg.interface %}
-      <label>Debian network interface
-        <textarea readonly rows="5" spellcheck="false">{{ip.ifupdown(cfg.interface)}}</textarea>
-      </label>
-      {% endif %}
-      {% if ip.nameservers %}
-      <label>DNS resolver entries
-        <textarea readonly rows="2" spellcheck="false">{{ip.resolv_conf()}}</textarea>
-      </label>
-      {% else %}
-      <small>DNS is managed by the operating system.</small>
-      {% endif %}
-      <label>Network settings in JSON
-        <textarea readonly rows="3" spellcheck="false">{{ip.to_json()}}</textarea>
-      </label>
-    </div>
-  </details>
-</section>
+  <div class="actions"><button>Save network settings</button></div>
+</form>
+<details>
+  <summary>Review or copy saved network settings</summary>
+  <div class="stack">
+    {% if cfg.interface %}
+    <label>Debian network interface
+      <textarea readonly rows="5" spellcheck="false">{{ip.ifupdown(cfg.interface)}}</textarea>
+    </label>
+    {% endif %}
+    {% if ip.nameservers %}
+    <label>DNS resolver entries
+      <textarea readonly rows="2" spellcheck="false">{{ip.resolv_conf()}}</textarea>
+    </label>
+    {% else %}
+    <small>DNS is managed by the operating system.</small>
+    {% endif %}
+    <label>Network settings in JSON
+      <textarea readonly rows="3" spellcheck="false">{{ip.to_json()}}</textarea>
+    </label>
+  </div>
+</details>

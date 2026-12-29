@@ -1,0 +1,34 @@
+{% from "sections.html" import disclosure %}
+{% if pending %}
+<a class="pending-banner" href="/admin/people?status=pending">
+  <strong>{{pending|length}} account{{'s' if pending|length!=1 else ''}} pending approval</strong>
+  <span>Review requests →</span>
+</a>
+{% endif %}
+{% if allocated > plan.total_bytes - plan.reserve_bytes %}
+<p class="notice warning">Active allowances exceed the planned crew allocation. <a href="/admin/plan">Review data plan</a></p>
+{% endif %}
+{% include "pace.html" %}
+{% if monitoring %}
+  {% from "traffic_status.html" import totals with context %}{{totals()}}
+{% else %}
+  <p class="notice">Traffic monitor offline. Only saved readings appear here.</p>
+{% endif %}
+{% call disclosure("Plan allocation", meta=active ~ " active account" ~ ("" if active==1 else "s")) %}
+  <div class="grid">
+    <div class="line">Planned users <b>{{plan.users}}</b></div>
+    <div class="line">Standard allowance <b>{{plan.allowance_bytes|volume}}</b></div>
+    <div class="line">Reserved <b>{{plan.reserve_bytes|volume}}</b></div>
+    <div class="line">Assigned to capped accounts <b>{{allocated|volume}}</b></div>
+    <div class="line">Unlimited accounts <b>{{unlimited}}</b></div>
+    <a href="/admin/plan">Edit data plan →</a>
+  </div>
+{% endcall %}
+{% include "health.html" %}
+{% call disclosure("Recent activity") %}
+  <div>
+    {% for item in history %}
+    <div class="row"><b>{{item.event}}</b><small>{{item.actor}} · {{item.stamp|date(plan.zone)}}</small></div>
+    {% else %}<p>No activity recorded.</p>{% endfor %}
+  </div>
+{% endcall %}

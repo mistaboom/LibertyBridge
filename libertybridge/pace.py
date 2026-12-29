@@ -1,4 +1,4 @@
-"""Cumulative billing-cycle traffic and a linear guide to the full ISP plan."""
+"""Cumulative billing-cycle traffic for a vessel or a single person."""
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
@@ -6,13 +6,14 @@ from itertools import pairwise
 from zoneinfo import ZoneInfo
 
 from .billing import Plan
+from .state import allowance
 
 
 @dataclass(frozen=True, slots=True)
 class Point:
     stamp: datetime
     used: int
-    target: int
+    target: int | None
     fraction: float
 
 
@@ -21,12 +22,13 @@ class Report:
     start: datetime
     end: datetime
     now: datetime
-    capacity: int
+    capacity: int | None
     used: int
-    target: int
+    target: int | None
     projected: int | None
     crew: int
     infrastructure: int
+    unassigned: int
     fraction: float
     points: tuple[Point, ...]
 
@@ -48,28 +50,44 @@ def _checkpoints(plan: Plan, start: datetime, now: datetime):
     yield now
 
 
-def _recorded(db, start: datetime, end: datetime, now: datetime, checkpoints):
-    """Stream both ledgers in one snapshot. Count all accounts regardless of quota."""
+def _ledger(db, bounds, account):
+    """Scope personal charts by the same persistent identity as the balance."""
+    if account is not None:
+        # Include removed devices and earlier patrols. A NULL person matches nothing.
+        return db.execute(
+            """SELECT stamp, uploaded, downloaded, 0, 0, 0, 0 FROM usage
+               WHERE person=?4 AND stamp >= ?1 AND stamp < ?2 AND stamp <= ?3
+               ORDER BY stamp""",
+            (*bounds, account["person"]),
+        )
+
     # SQLite validates the sums for each direction separately during import.
     # Combine them in Python so a valid pair can exceed a signed 64-bit integer.
-    rows = db.execute(
-        """SELECT stamp, SUM(uploaded), SUM(downloaded), 0, 0 FROM usage
+    return db.execute(
+        """SELECT stamp, SUM(uploaded), SUM(downloaded), 0, 0, 0, 0 FROM usage
            WHERE stamp >= ?1 AND stamp < ?2 AND stamp <= ?3 GROUP BY stamp
            UNION ALL
-           SELECT stamp, 0, 0, uploaded, downloaded FROM infrastructure_usage
+           SELECT stamp, 0, 0, uploaded, downloaded, 0, 0 FROM infrastructure_usage
            WHERE stamp >= ?1 AND stamp < ?2 AND stamp <= ?3
+           UNION ALL
+           SELECT stamp, 0, 0, 0, 0, uploaded, downloaded FROM traffic_hours
+           WHERE category='unassigned' AND stamp >= ?1 AND stamp < ?2 AND stamp <= ?3
            ORDER BY stamp""",
-        (start.isoformat(), end.isoformat(), now.isoformat()),
+        bounds,
     )
+
+
+def _recorded(rows, checkpoints):
     row = next(rows, None)
-    crew = infrastructure = 0
+    crew = infrastructure = unassigned = 0
     for stamp in checkpoints:
         cutoff = stamp.isoformat()
         while row is not None and row[0] <= cutoff:
             crew += row[1] + row[2]
             infrastructure += row[3] + row[4]
+            unassigned += row[5] + row[6]
             row = next(rows, None)
-        yield crew, infrastructure
+        yield crew, infrastructure, unassigned
 
 
 # (Percent of cycle elapsed, cumulative percent of plan used). Interpolation
@@ -112,25 +130,33 @@ def _sample(capacity: int, fraction: float) -> tuple[int, int]:
 
 def report(db, cfg, *, sample: bool, now: datetime) -> Report:
     """Read the configured cycle through now, or model it without touching the DB."""
+    return _report(db, cfg, now, cfg["plan"].total_bytes, sample=sample)
+
+
+def personal_report(db, cfg, account, *, now: datetime) -> Report:
+    """Use this person's allowance as the guide. Unlimited accounts have no target."""
+    return _report(db, cfg, now, allowance(cfg, account), account=account)
+
+
+def _report(db, cfg, now, capacity, *, account=None, sample=False):
     if not isinstance(now, datetime) or now.utcoffset() is None:
         raise ValueError("now must be a timezone-aware datetime")
     start = datetime.fromisoformat(cfg["start"]).astimezone(UTC)
     end = datetime.fromisoformat(cfg["end"]).astimezone(UTC)
     now = min(end, max(start, now.astimezone(UTC)))
-    plan = cfg["plan"]
-    capacity = plan.total_bytes
-    checkpoints = tuple(_checkpoints(plan, start, now))
-    readings = None if sample else _recorded(db, start, end, now, checkpoints)
+    checkpoints = tuple(_checkpoints(cfg["plan"], start, now))
+    bounds = start.isoformat(), end.isoformat(), now.isoformat()
+    readings = None if sample else _recorded(_ledger(db, bounds, account), checkpoints)
 
     tick = timedelta(microseconds=1)
     duration = (end - start) // tick
-    points = [Point(start, 0, 0, 0.0)]
+    points = [Point(start, 0, 0 if capacity is not None else None, 0.0)]
     for stamp in checkpoints:
         elapsed = (stamp - start) // tick
         fraction = elapsed / duration
-        target = capacity * elapsed // duration
-        crew, infrastructure = _sample(capacity, fraction) if readings is None else next(readings)
-        used = crew + infrastructure
+        target = capacity * elapsed // duration if capacity is not None else None
+        crew, infrastructure, unassigned = (*_sample(capacity, fraction), 0) if readings is None else next(readings)
+        used = crew + infrastructure + unassigned
         if stamp > start or used:
             points.append(Point(stamp, used, target, fraction))
 
@@ -144,6 +170,7 @@ def report(db, cfg, *, sample: bool, now: datetime) -> Report:
         projected=used * duration // elapsed if elapsed else None,
         crew=crew,
         infrastructure=infrastructure,
+        unassigned=unassigned,
         fraction=fraction,
         points=tuple(points),
     )

@@ -1,0 +1,28 @@
+<div id="device-address" data-state="{{address_state|default('waiting')}}" aria-live="polite">
+{% if traffic.hardware_only %}
+  {% if address_state|default('waiting') == 'waiting' %}
+    <small>Checking this connection’s Wi-Fi address…</small>
+    <noscript><a href="/dashboard">Refresh address check</a></noscript>
+  {% elif address_state == 'private' %}
+    <section class="panel stack">
+      <h2>Private or locally assigned address detected</h2>
+      {% if traffic.mode == 'quota' %}
+        <p class="warning">Internet access is unavailable on this device. Your account and local services remain available.</p>
+      {% elif traffic.mode == 'monitor' %}
+        <p class="notice">Internet access is open during monitoring. This address will be denied when quota enforcement starts.</p>
+      {% endif %}
+      <p>Use the hardware address for this Wi-Fi network only. Reconnect, then sign in again.</p>
+      <details><summary>iPhone, iPad or Mac</summary>
+        <p>Open Wi-Fi settings. Tap ⓘ or Details next to this network. Choose Private Wi-Fi Address → Off. Both Fixed and Rotating use private addresses.</p>
+      </details>
+      <details><summary>Android</summary>
+        <p>Open Wi-Fi settings. Tap this network’s gear, then Privacy or MAC address type. Select Use device MAC or Phone MAC.</p>
+      </details>
+      <details><summary>Windows</summary>
+        <p>Settings → Network &amp; internet → Wi-Fi → Manage known networks → this network. Set Random hardware addresses to Off.</p>
+      </details>
+      <small>If that option is unavailable or you use a wired adapter, contact an administrator.</small>
+    </section>
+  {% endif %}
+{% endif %}
+</div>

@@ -1,0 +1,1206 @@
+{
+  "01e0fce": {
+    "users": 140,
+    "devices": 280,
+    "hourly_rows": 168000,
+    "db_bytes": 31367168,
+    "peak_portal_kib": 267012,
+    "complete": false,
+    "phases": [
+      {
+        "phase": "cold_landing",
+        "clients": 280,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 2.976,
+        "success_per_sec": 94.1,
+        "p50_ms": 1120,
+        "p95_ms": 2142.9,
+        "p99_ms": 2772.2,
+        "max_ms": 2974.4,
+        "mean_bytes": 2074
+      },
+      {
+        "phase": "overview",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.223,
+        "success_per_sec": 18,
+        "p50_ms": 49.8,
+        "p95_ms": 73.3,
+        "p99_ms": 73.3,
+        "max_ms": 73.3,
+        "mean_bytes": 14485
+      },
+      {
+        "phase": "directory",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.167,
+        "success_per_sec": 24,
+        "p50_ms": 35.7,
+        "p95_ms": 59.5,
+        "p99_ms": 59.5,
+        "max_ms": 59.5,
+        "mean_bytes": 389967
+      },
+      {
+        "phase": "dashboard",
+        "clients": 1,
+        "requests": 8,
+        "status": {
+          "200": 8
+        },
+        "seconds": 0.051,
+        "success_per_sec": 156.9,
+        "p50_ms": 5.2,
+        "p95_ms": 14.3,
+        "p99_ms": 14.3,
+        "max_ms": 14.3,
+        "mean_bytes": 25121
+      },
+      {
+        "phase": "dashboard",
+        "clients": 20,
+        "requests": 40,
+        "status": {
+          "200": 40
+        },
+        "seconds": 2.611,
+        "success_per_sec": 15.3,
+        "p50_ms": 344.3,
+        "p95_ms": 1250.9,
+        "p99_ms": 1359.3,
+        "max_ms": 1359.3,
+        "mean_bytes": 25125
+      },
+      {
+        "phase": "dashboard",
+        "clients": 140,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 8.065,
+        "success_per_sec": 34.7,
+        "p50_ms": 363.6,
+        "p95_ms": 3368.1,
+        "p99_ms": 3970.2,
+        "max_ms": 4072.2,
+        "mean_bytes": 25131
+      },
+      {
+        "phase": "dashboard",
+        "clients": 280,
+        "requests": 560,
+        "status": {
+          "200": 560
+        },
+        "seconds": 8.877,
+        "success_per_sec": 63.1,
+        "p50_ms": 697.8,
+        "p95_ms": 3075.9,
+        "p99_ms": 4186.8,
+        "max_ms": 4589.3,
+        "mean_bytes": 25135
+      },
+      {
+        "phase": "mixed",
+        "clients": 280,
+        "requests": 560,
+        "status": {
+          "200": 560
+        },
+        "seconds": 8.682,
+        "success_per_sec": 64.5,
+        "p50_ms": 682.2,
+        "p95_ms": 2980.5,
+        "p99_ms": 4086.9,
+        "max_ms": 4391.3,
+        "mean_bytes": 28601
+      },
+      {
+        "phase": "login",
+        "clients": 140,
+        "requests": 140,
+        "status": {
+          "200": 35,
+          "429": 105
+        },
+        "seconds": 6.408,
+        "success_per_sec": 5.5,
+        "p50_ms": 2747.2,
+        "p95_ms": 2825.6,
+        "p99_ms": 2848.8,
+        "max_ms": 2848.8,
+        "mean_bytes": 47
+      }
+    ]
+  },
+  "0.11 admission queue": {
+    "users": 140,
+    "devices": 280,
+    "hourly_rows": 168000,
+    "db_bytes": 33042432,
+    "peak_portal_kib": 445572,
+    "complete": true,
+    "phases": [
+      {
+        "phase": "cold_landing",
+        "clients": 280,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 1.647,
+        "success_per_sec": 170,
+        "p50_ms": 933.7,
+        "p95_ms": 1567.8,
+        "p99_ms": 1630.4,
+        "max_ms": 1640.4,
+        "mean_bytes": 2074
+      },
+      {
+        "phase": "overview",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.102,
+        "success_per_sec": 39.1,
+        "p50_ms": 19.1,
+        "p95_ms": 44.9,
+        "p99_ms": 44.9,
+        "max_ms": 44.9,
+        "mean_bytes": 14485
+      },
+      {
+        "phase": "directory",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.233,
+        "success_per_sec": 17.1,
+        "p50_ms": 52,
+        "p95_ms": 77,
+        "p99_ms": 77,
+        "max_ms": 77,
+        "mean_bytes": 223134
+      },
+      {
+        "phase": "dashboard",
+        "clients": 1,
+        "requests": 8,
+        "status": {
+          "200": 8
+        },
+        "seconds": 0.035,
+        "success_per_sec": 231.6,
+        "p50_ms": 3.2,
+        "p95_ms": 12.1,
+        "p99_ms": 12.1,
+        "max_ms": 12.1,
+        "mean_bytes": 25121
+      },
+      {
+        "phase": "dashboard",
+        "clients": 20,
+        "requests": 40,
+        "status": {
+          "200": 40
+        },
+        "seconds": 0.088,
+        "success_per_sec": 452.5,
+        "p50_ms": 23.6,
+        "p95_ms": 43.3,
+        "p99_ms": 44.7,
+        "max_ms": 44.7,
+        "mean_bytes": 25125
+      },
+      {
+        "phase": "dashboard",
+        "clients": 140,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 0.651,
+        "success_per_sec": 430.2,
+        "p50_ms": 174.1,
+        "p95_ms": 310.1,
+        "p99_ms": 326.9,
+        "max_ms": 331,
+        "mean_bytes": 25131
+      },
+      {
+        "phase": "dashboard",
+        "clients": 280,
+        "requests": 560,
+        "status": {
+          "200": 560
+        },
+        "seconds": 1.269,
+        "success_per_sec": 441.4,
+        "p50_ms": 328.5,
+        "p95_ms": 602.8,
+        "p99_ms": 628.3,
+        "max_ms": 634.8,
+        "mean_bytes": 25135
+      },
+      {
+        "phase": "mixed",
+        "clients": 280,
+        "requests": 560,
+        "status": {
+          "200": 560
+        },
+        "seconds": 1.234,
+        "success_per_sec": 453.7,
+        "p50_ms": 336.3,
+        "p95_ms": 586.7,
+        "p99_ms": 609.6,
+        "max_ms": 615.5,
+        "mean_bytes": 28006
+      },
+      {
+        "phase": "login",
+        "clients": 140,
+        "requests": 140,
+        "status": {
+          "200": 140
+        },
+        "seconds": 5.505,
+        "success_per_sec": 25.4,
+        "p50_ms": 2855.5,
+        "p95_ms": 5288.6,
+        "p99_ms": 5486,
+        "max_ms": 5498.2,
+        "mean_bytes": 25
+      },
+      {
+        "phase": "join",
+        "clients": 140,
+        "requests": 140,
+        "status": {
+          "200": 140
+        },
+        "seconds": 5.567,
+        "success_per_sec": 25.1,
+        "p50_ms": 2896.4,
+        "p95_ms": 5336.7,
+        "p99_ms": 5548,
+        "max_ms": 5556.8,
+        "mean_bytes": 25
+      }
+    ]
+  },
+  "1000 users": {
+    "users": 1000,
+    "devices": 2000,
+    "hourly_rows": 1200000,
+    "db_bytes": 239251456,
+    "peak_portal_kib": 539336,
+    "complete": true,
+    "phases": [
+      {
+        "phase": "cold_landing",
+        "clients": 600,
+        "requests": 600,
+        "status": {
+          "200": 600
+        },
+        "seconds": 3.292,
+        "success_per_sec": 182.3,
+        "p50_ms": 1724.4,
+        "p95_ms": 3127.3,
+        "p99_ms": 3248.1,
+        "max_ms": 3278.4,
+        "mean_bytes": 2074
+      },
+      {
+        "phase": "overview",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.598,
+        "success_per_sec": 6.7,
+        "p50_ms": 119.9,
+        "p95_ms": 238.4,
+        "p99_ms": 238.4,
+        "max_ms": 238.4,
+        "mean_bytes": 14661
+      },
+      {
+        "phase": "directory",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 1.699,
+        "success_per_sec": 2.4,
+        "p50_ms": 401.2,
+        "p95_ms": 470.4,
+        "p99_ms": 470.4,
+        "max_ms": 470.4,
+        "mean_bytes": 1550128
+      },
+      {
+        "phase": "dashboard",
+        "clients": 1,
+        "requests": 8,
+        "status": {
+          "200": 8
+        },
+        "seconds": 0.041,
+        "success_per_sec": 193.9,
+        "p50_ms": 3.2,
+        "p95_ms": 18.8,
+        "p99_ms": 18.8,
+        "max_ms": 18.8,
+        "mean_bytes": 25121
+      },
+      {
+        "phase": "dashboard",
+        "clients": 140,
+        "requests": 420,
+        "status": {
+          "200": 420
+        },
+        "seconds": 0.908,
+        "success_per_sec": 462.7,
+        "p50_ms": 159.3,
+        "p95_ms": 296.1,
+        "p99_ms": 313.1,
+        "max_ms": 317.4,
+        "mean_bytes": 25131
+      },
+      {
+        "phase": "dashboard",
+        "clients": 280,
+        "requests": 840,
+        "status": {
+          "200": 840
+        },
+        "seconds": 1.945,
+        "success_per_sec": 431.9,
+        "p50_ms": 341.6,
+        "p95_ms": 615.9,
+        "p99_ms": 649.3,
+        "max_ms": 664.8,
+        "mean_bytes": 25135
+      },
+      {
+        "phase": "dashboard",
+        "clients": 600,
+        "requests": 1800,
+        "status": {
+          "200": 1800
+        },
+        "seconds": 3.989,
+        "success_per_sec": 451.2,
+        "p50_ms": 712.2,
+        "p95_ms": 1280.5,
+        "p99_ms": 1354.2,
+        "max_ms": 1373.8,
+        "mean_bytes": 25137
+      },
+      {
+        "phase": "mixed",
+        "clients": 600,
+        "requests": 7800,
+        "status": {
+          "200": 7800
+        },
+        "seconds": 20.116,
+        "success_per_sec": 387.8,
+        "p50_ms": 935.1,
+        "p95_ms": 1479.5,
+        "p99_ms": 1560.4,
+        "max_ms": 1659,
+        "mean_bytes": 29906
+      },
+      {
+        "phase": "meter",
+        "samples": 21,
+        "added": 26250000000,
+        "ms": {
+          "p50": 121.015,
+          "p95": 441.338,
+          "p99": 548.335,
+          "p100": 548.335
+        },
+        "over_one_second": 0
+      },
+      {
+        "phase": "login",
+        "clients": 280,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 10.955,
+        "success_per_sec": 25.6,
+        "p50_ms": 5569.8,
+        "p95_ms": 10440.9,
+        "p99_ms": 10903.3,
+        "max_ms": 10943.1,
+        "mean_bytes": 25
+      }
+    ]
+  },
+  "110 s combined before enrollment overlap": {
+    "users": 140,
+    "devices": 280,
+    "hourly_rows": 168000,
+    "db_bytes": 33042432,
+    "peak_portal_kib": 438912,
+    "complete": true,
+    "phases": [
+      {
+        "phase": "cold_landing",
+        "clients": 280,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 1.676,
+        "success_per_sec": 167,
+        "p50_ms": 912.8,
+        "p95_ms": 1590.1,
+        "p99_ms": 1659.1,
+        "max_ms": 1669.6,
+        "mean_bytes": 2074
+      },
+      {
+        "phase": "overview",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.172,
+        "success_per_sec": 23.3,
+        "p50_ms": 19.2,
+        "p95_ms": 113.9,
+        "p99_ms": 113.9,
+        "max_ms": 113.9,
+        "mean_bytes": 14485
+      },
+      {
+        "phase": "directory",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.233,
+        "success_per_sec": 17.2,
+        "p50_ms": 51.9,
+        "p95_ms": 77.2,
+        "p99_ms": 77.2,
+        "max_ms": 77.2,
+        "mean_bytes": 223134
+      },
+      {
+        "phase": "dashboard",
+        "clients": 20,
+        "requests": 60,
+        "status": {
+          "200": 60
+        },
+        "seconds": 0.146,
+        "success_per_sec": 411.9,
+        "p50_ms": 28.8,
+        "p95_ms": 50.6,
+        "p99_ms": 55.8,
+        "max_ms": 55.8,
+        "mean_bytes": 25125
+      },
+      {
+        "phase": "dashboard",
+        "clients": 140,
+        "requests": 420,
+        "status": {
+          "200": 420
+        },
+        "seconds": 0.964,
+        "success_per_sec": 435.5,
+        "p50_ms": 170.7,
+        "p95_ms": 307.2,
+        "p99_ms": 320.2,
+        "max_ms": 328.5,
+        "mean_bytes": 25131
+      },
+      {
+        "phase": "dashboard",
+        "clients": 280,
+        "requests": 840,
+        "status": {
+          "200": 840
+        },
+        "seconds": 1.863,
+        "success_per_sec": 450.8,
+        "p50_ms": 331,
+        "p95_ms": 591.5,
+        "p99_ms": 627.9,
+        "max_ms": 635.9,
+        "mean_bytes": 25135
+      },
+      {
+        "phase": "mixed",
+        "clients": 280,
+        "requests": 41440,
+        "status": {
+          "200": 41440
+        },
+        "seconds": 110.15,
+        "success_per_sec": 376.2,
+        "p50_ms": 387.5,
+        "p95_ms": 746.6,
+        "p99_ms": 1179.7,
+        "max_ms": 2274.4,
+        "mean_bytes": 28009
+      },
+      {
+        "phase": "meter",
+        "samples": 111,
+        "added": 138750000000,
+        "ms": {
+          "p50": 39.773,
+          "p95": 148.571,
+          "p99": 250.648,
+          "p100": 256.441
+        },
+        "over_one_second": 0
+      },
+      {
+        "phase": "login",
+        "clients": 140,
+        "requests": 140,
+        "status": {
+          "200": 140
+        },
+        "seconds": 5.479,
+        "success_per_sec": 25.6,
+        "p50_ms": 2811.1,
+        "p95_ms": 5255.7,
+        "p99_ms": 5453.2,
+        "max_ms": 5473.3,
+        "mean_bytes": 25
+      },
+      {
+        "phase": "join",
+        "clients": 140,
+        "requests": 140,
+        "status": {
+          "200": 140
+        },
+        "seconds": 5.563,
+        "success_per_sec": 25.2,
+        "p50_ms": 2882.2,
+        "p95_ms": 5326.1,
+        "p99_ms": 5540.2,
+        "max_ms": 5551.1,
+        "mean_bytes": 25
+      }
+    ]
+  },
+  "overlap before admission queue": {
+    "users": 140,
+    "devices": 280,
+    "hourly_rows": 168000,
+    "db_bytes": 33042432,
+    "peak_portal_kib": 456184,
+    "complete": false,
+    "phases": [
+      {
+        "phase": "cold_landing",
+        "clients": 280,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 1.866,
+        "success_per_sec": 150,
+        "p50_ms": 883.8,
+        "p95_ms": 1770.7,
+        "p99_ms": 1845.6,
+        "max_ms": 1859.5,
+        "mean_bytes": 2074
+      },
+      {
+        "phase": "overview",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.166,
+        "success_per_sec": 24.1,
+        "p50_ms": 19.5,
+        "p95_ms": 107.1,
+        "p99_ms": 107.1,
+        "max_ms": 107.1,
+        "mean_bytes": 14485
+      },
+      {
+        "phase": "directory",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.238,
+        "success_per_sec": 16.8,
+        "p50_ms": 53,
+        "p95_ms": 78.3,
+        "p99_ms": 78.3,
+        "max_ms": 78.3,
+        "mean_bytes": 223134
+      },
+      {
+        "phase": "dashboard",
+        "clients": 140,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 0.689,
+        "success_per_sec": 406.1,
+        "p50_ms": 175.4,
+        "p95_ms": 321.7,
+        "p99_ms": 353.1,
+        "max_ms": 357.8,
+        "mean_bytes": 25131
+      },
+      {
+        "phase": "dashboard",
+        "clients": 280,
+        "requests": 560,
+        "status": {
+          "200": 560
+        },
+        "seconds": 1.946,
+        "success_per_sec": 287.7,
+        "p50_ms": 577.4,
+        "p95_ms": 960.6,
+        "p99_ms": 1040.3,
+        "max_ms": 1054.8,
+        "mean_bytes": 25135
+      },
+      {
+        "phase": "login",
+        "clients": 140,
+        "requests": 140,
+        "status": {
+          "200": 140
+        },
+        "seconds": 6.681,
+        "success_per_sec": 21,
+        "p50_ms": 6522.8,
+        "p95_ms": 6662.6,
+        "p99_ms": 6675.4,
+        "max_ms": 6675.4,
+        "mean_bytes": 25
+      },
+      {
+        "phase": "join",
+        "clients": 140,
+        "requests": 140,
+        "status": {
+          "200": 126,
+          "429": 14
+        },
+        "seconds": 6.671,
+        "success_per_sec": 18.9,
+        "p50_ms": 6607.7,
+        "p95_ms": 6654.2,
+        "p99_ms": 6657.5,
+        "max_ms": 6658.4,
+        "mean_bytes": 28
+      },
+      {
+        "phase": "mixed",
+        "clients": 280,
+        "requests": 14000,
+        "status": {
+          "200": 14000
+        },
+        "seconds": 45.339,
+        "success_per_sec": 308.8,
+        "p50_ms": 383.8,
+        "p95_ms": 2082.7,
+        "p99_ms": 3563.3,
+        "max_ms": 5000.2,
+        "mean_bytes": 29487
+      },
+      {
+        "phase": "meter",
+        "samples": 46,
+        "added": 57500000000,
+        "ms": {
+          "p50": 43.515,
+          "p95": 239.464,
+          "p99": 534.842,
+          "p100": 534.842
+        },
+        "over_one_second": 0
+      }
+    ]
+  },
+  "overlap before lock retry change": {
+    "users": 140,
+    "devices": 280,
+    "hourly_rows": 168000,
+    "db_bytes": 33042432,
+    "peak_portal_kib": 450276,
+    "complete": false,
+    "phases": [
+      {
+        "phase": "cold_landing",
+        "clients": 280,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 1.08,
+        "success_per_sec": 259.2,
+        "p50_ms": 610,
+        "p95_ms": 1027.6,
+        "p99_ms": 1067.2,
+        "max_ms": 1073,
+        "mean_bytes": 2074
+      },
+      {
+        "phase": "overview",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.103,
+        "success_per_sec": 38.8,
+        "p50_ms": 20,
+        "p95_ms": 43.5,
+        "p99_ms": 43.5,
+        "max_ms": 43.5,
+        "mean_bytes": 14485
+      },
+      {
+        "phase": "directory",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.233,
+        "success_per_sec": 17.2,
+        "p50_ms": 51.9,
+        "p95_ms": 77.6,
+        "p99_ms": 77.6,
+        "max_ms": 77.6,
+        "mean_bytes": 223134
+      },
+      {
+        "phase": "dashboard",
+        "clients": 140,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 0.609,
+        "success_per_sec": 459.4,
+        "p50_ms": 166,
+        "p95_ms": 301,
+        "p99_ms": 327,
+        "max_ms": 331.4,
+        "mean_bytes": 25131
+      },
+      {
+        "phase": "dashboard",
+        "clients": 280,
+        "requests": 560,
+        "status": {
+          "200": 560
+        },
+        "seconds": 1.071,
+        "success_per_sec": 523,
+        "p50_ms": 279.6,
+        "p95_ms": 508.8,
+        "p99_ms": 528.8,
+        "max_ms": 532.8,
+        "mean_bytes": 25135
+      },
+      {
+        "phase": "login",
+        "clients": 140,
+        "requests": 140,
+        "status": {
+          "200": 140
+        },
+        "seconds": 6.544,
+        "success_per_sec": 21.4,
+        "p50_ms": 5713.5,
+        "p95_ms": 6520.3,
+        "p99_ms": 6533.3,
+        "max_ms": 6536.1,
+        "mean_bytes": 25
+      },
+      {
+        "phase": "join",
+        "clients": 140,
+        "requests": 140,
+        "status": {
+          "200": 140
+        },
+        "seconds": 6.147,
+        "success_per_sec": 22.8,
+        "p50_ms": 6085.1,
+        "p95_ms": 6131.4,
+        "p99_ms": 6135.4,
+        "max_ms": 6135.9,
+        "mean_bytes": 25
+      },
+      {
+        "phase": "mixed",
+        "clients": 280,
+        "requests": 14000,
+        "status": {
+          "200": 14000
+        },
+        "seconds": 45.576,
+        "success_per_sec": 307.2,
+        "p50_ms": 390.2,
+        "p95_ms": 1843.9,
+        "p99_ms": 3502.1,
+        "max_ms": 4159.3,
+        "mean_bytes": 29536
+      },
+      {
+        "phase": "meter",
+        "samples": 46,
+        "added": 57500000000,
+        "ms": {
+          "p50": 38.649,
+          "p95": 882.319,
+          "p99": 1892.39,
+          "p100": 1892.39
+        },
+        "over_one_second": 2
+      }
+    ]
+  },
+  "overlap after lock retry change": {
+    "users": 140,
+    "devices": 280,
+    "hourly_rows": 168000,
+    "db_bytes": 33042432,
+    "peak_portal_kib": 453932,
+    "complete": true,
+    "phases": [
+      {
+        "phase": "cold_landing",
+        "clients": 280,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 1.467,
+        "success_per_sec": 190.8,
+        "p50_ms": 811.9,
+        "p95_ms": 1400.3,
+        "p99_ms": 1452,
+        "max_ms": 1460.6,
+        "mean_bytes": 2074
+      },
+      {
+        "phase": "overview",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.177,
+        "success_per_sec": 22.6,
+        "p50_ms": 19.3,
+        "p95_ms": 119,
+        "p99_ms": 119,
+        "max_ms": 119,
+        "mean_bytes": 14485
+      },
+      {
+        "phase": "directory",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.233,
+        "success_per_sec": 17.1,
+        "p50_ms": 52,
+        "p95_ms": 77.3,
+        "p99_ms": 77.3,
+        "max_ms": 77.3,
+        "mean_bytes": 223134
+      },
+      {
+        "phase": "dashboard",
+        "clients": 140,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 0.585,
+        "success_per_sec": 478.3,
+        "p50_ms": 164.8,
+        "p95_ms": 279.1,
+        "p99_ms": 300.2,
+        "max_ms": 303.5,
+        "mean_bytes": 25131
+      },
+      {
+        "phase": "dashboard",
+        "clients": 280,
+        "requests": 560,
+        "status": {
+          "200": 560
+        },
+        "seconds": 1.109,
+        "success_per_sec": 504.8,
+        "p50_ms": 301.5,
+        "p95_ms": 527.4,
+        "p99_ms": 555.5,
+        "max_ms": 563.9,
+        "mean_bytes": 25135
+      },
+      {
+        "phase": "login",
+        "clients": 140,
+        "requests": 140,
+        "status": {
+          "200": 140
+        },
+        "seconds": 6.601,
+        "success_per_sec": 21.2,
+        "p50_ms": 5848.3,
+        "p95_ms": 5973.5,
+        "p99_ms": 5984,
+        "max_ms": 6592.9,
+        "mean_bytes": 25
+      },
+      {
+        "phase": "join",
+        "clients": 140,
+        "requests": 140,
+        "status": {
+          "200": 140
+        },
+        "seconds": 6.411,
+        "success_per_sec": 21.8,
+        "p50_ms": 6349.6,
+        "p95_ms": 6397.8,
+        "p99_ms": 6402.8,
+        "max_ms": 6403.6,
+        "mean_bytes": 25
+      },
+      {
+        "phase": "mixed",
+        "clients": 280,
+        "requests": 13720,
+        "status": {
+          "200": 13720
+        },
+        "seconds": 45.402,
+        "success_per_sec": 302.2,
+        "p50_ms": 391,
+        "p95_ms": 2117.6,
+        "p99_ms": 3587.9,
+        "max_ms": 4587.3,
+        "mean_bytes": 29539
+      },
+      {
+        "phase": "meter",
+        "samples": 46,
+        "added": 57500000000,
+        "ms": {
+          "p50": 55.041,
+          "p95": 125.21,
+          "p99": 167.082,
+          "p100": 167.082
+        },
+        "over_one_second": 0
+      }
+    ]
+  },
+  "90 s combined with enrollment overlap": {
+    "users": 140,
+    "devices": 280,
+    "hourly_rows": 168000,
+    "db_bytes": 33042432,
+    "peak_portal_kib": 450684,
+    "complete": true,
+    "phases": [
+      {
+        "phase": "cold_landing",
+        "clients": 280,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 2.162,
+        "success_per_sec": 129.5,
+        "p50_ms": 1208.3,
+        "p95_ms": 2059.1,
+        "p99_ms": 2142.9,
+        "max_ms": 2155.5,
+        "mean_bytes": 2074
+      },
+      {
+        "phase": "overview",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.198,
+        "success_per_sec": 20.2,
+        "p50_ms": 19.1,
+        "p95_ms": 140.3,
+        "p99_ms": 140.3,
+        "max_ms": 140.3,
+        "mean_bytes": 14485
+      },
+      {
+        "phase": "directory",
+        "clients": 1,
+        "requests": 4,
+        "status": {
+          "200": 4
+        },
+        "seconds": 0.235,
+        "success_per_sec": 17,
+        "p50_ms": 52.7,
+        "p95_ms": 77.1,
+        "p99_ms": 77.1,
+        "max_ms": 77.1,
+        "mean_bytes": 223134
+      },
+      {
+        "phase": "dashboard",
+        "clients": 20,
+        "requests": 40,
+        "status": {
+          "200": 40
+        },
+        "seconds": 0.095,
+        "success_per_sec": 419.8,
+        "p50_ms": 28.1,
+        "p95_ms": 45.9,
+        "p99_ms": 49,
+        "max_ms": 49,
+        "mean_bytes": 25125
+      },
+      {
+        "phase": "dashboard",
+        "clients": 140,
+        "requests": 280,
+        "status": {
+          "200": 280
+        },
+        "seconds": 0.671,
+        "success_per_sec": 417.4,
+        "p50_ms": 180.2,
+        "p95_ms": 317.9,
+        "p99_ms": 340.8,
+        "max_ms": 343.4,
+        "mean_bytes": 25131
+      },
+      {
+        "phase": "dashboard",
+        "clients": 280,
+        "requests": 560,
+        "status": {
+          "200": 560
+        },
+        "seconds": 1.255,
+        "success_per_sec": 446.1,
+        "p50_ms": 310.2,
+        "p95_ms": 596.3,
+        "p99_ms": 626.8,
+        "max_ms": 635,
+        "mean_bytes": 25135
+      },
+      {
+        "phase": "login",
+        "clients": 140,
+        "requests": 140,
+        "status": {
+          "200": 140
+        },
+        "seconds": 8.023,
+        "success_per_sec": 17.5,
+        "p50_ms": 7025.9,
+        "p95_ms": 7214.8,
+        "p99_ms": 8010.6,
+        "max_ms": 8014.1,
+        "mean_bytes": 25
+      },
+      {
+        "phase": "join",
+        "clients": 140,
+        "requests": 140,
+        "status": {
+          "200": 140
+        },
+        "seconds": 7.508,
+        "success_per_sec": 18.6,
+        "p50_ms": 7433.3,
+        "p95_ms": 7493.8,
+        "p99_ms": 7498.3,
+        "max_ms": 7499.4,
+        "mean_bytes": 25
+      },
+      {
+        "phase": "mixed",
+        "clients": 280,
+        "requests": 27720,
+        "status": {
+          "200": 27720
+        },
+        "seconds": 90.625,
+        "success_per_sec": 305.9,
+        "p50_ms": 416.3,
+        "p95_ms": 1131.9,
+        "p99_ms": 3406.9,
+        "max_ms": 4573.8,
+        "mean_bytes": 29583
+      },
+      {
+        "phase": "meter",
+        "samples": 91,
+        "added": 113750000000,
+        "ms": {
+          "p50": 55.021,
+          "p95": 151.481,
+          "p99": 340.063,
+          "p100": 340.063
+        },
+        "over_one_second": 0
+      }
+    ]
+  }
+}

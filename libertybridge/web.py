@@ -1,14 +1,14 @@
 """Local recovery and direct HTTPS portal. Neither listener forwards network traffic."""
 
+import asyncio
 import os
 import re
 import secrets
 import threading
 import time
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime
-from ipaddress import ip_address
 from urllib.parse import parse_qsl
 from zoneinfo import ZoneInfo
 
@@ -31,19 +31,22 @@ from . import (
     admins,
     appliance,
     attribution,
+    catalog,
     charts,
     guides,
+    identity,
     pace,
     patrols,
-    samples,
+    policy_events,
+    unassigned,
     settings,
     state,
+    traffic,
 )
 from . import health as appliance_health
 from .accounts import Problem, check
 from .agreements import render_pdf
 from .ipconfig import IPConfig
-from .network import canonical_mac, evaluate
 from .portal import is_lan, portal_address
 from .state import HERE, digest
 
@@ -51,7 +54,16 @@ from .state import HERE, digest
 @asynccontextmanager
 async def lifespan(app):
     state.init()
-    yield
+    # Queue writes before taking a worker thread. Otherwise a burst of requests
+    # can occupy every worker waiting on the same database lock.
+    yield {
+        "readers": asyncio.Semaphore(2),
+        "writers": asyncio.Semaphore(1),
+        "hashers": asyncio.Semaphore(4),
+        # Bound hash work waiting to commit too. A slow writer must not let
+        # completed hashes consume every reservation in the failure budget.
+        "admissions": asyncio.Semaphore(8),
+    }
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -82,16 +94,29 @@ def date(stamp, zone="UTC", short=False):
 
 templates.filters["date"] = date
 attempts = deque()
+enrollments = deque()
 gate = threading.Lock()
 
 
-def throttle():
+def throttle(*, enrollment=False):
     with gate:
         t = time.monotonic()
         while attempts and attempts[0] < t - 60:
             attempts.popleft()
         check(len(attempts) < 35, "Too many attempts. Try again in a minute.", 429)
+        if enrollment:
+            while enrollments and enrollments[0] < t - 60:
+                enrollments.popleft()
+            check(len(enrollments) < 180, "Registration is busy. Try again in a minute.", 429)
+            enrollments.append(t)
         attempts.append(t)
+        return t
+
+
+def successful_attempt(reservation):
+    with gate:
+        if reservation in attempts:
+            attempts.remove(reservation)
 
 
 @app.middleware("http")
@@ -227,59 +252,96 @@ def sign_in(db, req, a):
     device = accounts.bind_browser(db, a["id"], digest(key), name)
     resp = redirect("/dashboard")
     rotate(db, req, resp, uid=a["id"], device=device)
+    if CREW_HOST:
+        traffic.queue_peer(db, device, req.client)
     return remember_browser(resp, key)
 
 
-def login(db, req, cfg, form):
-    """Authenticate the shared form. Registration and test switching never enter this path."""
-    if not CREW_ONLY and admins.registered(db, form):
-        operator = admins.authenticate(db, form)
-        resp = redirect("/dashboard")
-        rotate(db, req, resp, operator=operator)
-        return resp
-    account = admins.crew_login(db, cfg, form) if CREW_ONLY else None
-    return sign_in(db, req, account or accounts.authenticate(db, cfg, form))
+def require_session(db, req, form):
+    current = session(db, req.cookies.get(session_cookie, ""))
+    check(
+        current and secrets.compare_digest(current["csrf"].encode(), form.get("csrf", "").encode()),
+        "Session expired. Start again from the portal.",
+        403,
+    )
+    return current
+
+
+def login_record(db, cfg, form):
+    """Select the same identity on both sides of password verification."""
+    operator = db.execute(
+        "SELECT username,password_hash,enabled FROM administrators WHERE username=?",
+        (identity.login_name(form),),
+    ).fetchone()
+    if operator:
+        return True, operator if operator["enabled"] else None
+    return False, accounts.login_record(db, cfg, form)
+
+
+def prepare_credentials(req, path, form):
+    # Never hold a read or write transaction during expensive Argon2 work.
+    with state.database() as db:
+        require_session(db, req, form)
+        if path == "login":
+            operator, row = login_record(db, state.config(db), form)
+    reservation = throttle(enrollment=path == "join")
+    if path == "join":
+        return reservation, identity.password_hash(form)
+    identity.verify_password(row["password_hash"] if row else None, form.get("password", ""))
+    return reservation, (operator, row)
+
+
+def login(db, req, cfg, form, verified):
+    # Revalidate the session, account identity, patrol and credential under the writer
+    # lock. Revocation or a password reset while hashing invalidates this attempt.
+    operator, row = login_record(db, cfg, form)
+    check(row and (operator, row) == verified, "Account changed. Sign in again.", 409)
+    if not operator:
+        return sign_in(db, req, accounts.require_available(row))
+    username = row["username"]
+    if CREW_ONLY:
+        return sign_in(db, req, admins.crew_account(db, cfg, username))
+    state.audit(db, username, "Signed in with administrator access")
+    resp = redirect("/dashboard")
+    rotate(db, req, resp, operator=username)
+    return resp
 
 
 def review_filter(value):
     return value if value in ("pending", "duplicates") else ""
 
 
+# Links and the mode control's return paths share one allowlist.
+ADMIN_GROUPS = {
+    "Activity": {"overview": "Overview", "alerts": "Policy alerts"},
+    "People": {"people": "Accounts", "administrators": "Administrators", "patrol": "Patrol"},
+    "Settings": {
+        "plan": "Data plan", "network": "Network", "site": "Vessel & services",
+        "agreement": "Agreement",
+    },
+}
+ADMIN_PAGES = {key: label for group in ADMIN_GROUPS.values() for key, label in group.items()}
+MODE_PAGES = {
+    **{key: "/admin" if key == "overview" else f"/admin/{key}" for key in ADMIN_PAGES},
+    "dashboard": "/dashboard",
+    "tips": "/tips",
+}
+
+
 def admin_page(db, req, ctx, path):
     section = path.removeprefix("admin/") if path != "admin" else "overview"
-    check(
-        section
-        in (
-            "overview",
-            "people",
-            "plan",
-            "network",
-            "agreement",
-            "patrol",
-            "administrators",
-            "site",
-        ),
-        "Page not found.",
-        404,
-    )
+    check(section in ADMIN_PAGES, "Page not found.", 404)
     cfg = ctx["cfg"]
     if section == "overview":
-        recorded = pace.report(db, cfg, sample=False, now=cfg["as_of"])
-        view = req.query_params.get("view")
-        sample = view == "sample" or (view is None and recorded.used == 0)
-        cycle = pace.report(db, cfg, sample=True, now=cfg["as_of"]) if sample else recorded
-        if sample:
-            ctx.update(
-                example=samples.service_report(cfg),
-                show_example=req.query_params.get("crew") == "1",
-            )
+        cycle = pace.report(db, cfg, sample=False, now=cfg["as_of"])
         ctx.update(
             health=appliance_health.snapshot(db),
-            sample=sample,
             cycle=cycle,
-            recorded=recorded,
             plot=charts.chart(cycle, cfg["plan"].zone),
         )
+    if section == "alerts":
+        ctx["catalog"] = catalog.status()
+        ctx["alerts"] = policy_events.recent(db, cfg, limit=250)
     if section == "network":
         host = None
         if os.environ.get("LB_ENABLE_NETWORK") == "1":
@@ -301,23 +363,15 @@ def admin_page(db, req, ctx, path):
     ]
     pending = [a for a in members if a["status"] == "pending"]
     if section == "people":
-        versions = {}
-        for uid, version in db.execute(
-            """SELECT account, version FROM acceptance JOIN accounts ON accounts.id=account
-               WHERE patrol=? ORDER BY version DESC""",
-            (cfg["patrol"],),
-        ):
-            versions.setdefault(uid, []).append(version)
-        for a in members:
-            a["balance"] = state.balance(db, cfg, a)
-            a["versions"] = versions.get(a["id"], [])
-            a["signed"] = cfg["terms"]["version"] in a["versions"]
-        matches = accounts.request_matches(members)
-        for a in pending:
-            a["prior"] = accounts.matching_people(db, cfg, a)
+        ctx["earlier_usage"] = unassigned.candidates(db, cfg)
+        matches = accounts.directory_details(db, cfg, members)
         # Review links also work without client-side filtering.
         reviewing = review_filter(req.query_params.get("status"))
-        ctx.update(reviewing=reviewing, matches=matches)
+        ctx.update(
+            reviewing=reviewing,
+            matches=matches,
+            expanded_account=req.query_params.get("account", ""),
+        )
         if reviewing:
             members.reverse()  # Oldest first, then lowest request number.
     if section == "overview":
@@ -335,34 +389,36 @@ def admin_page(db, req, ctx, path):
         members=members,
         pending=pending,
         scope=section,
-        test_count=sum(a["is_sample"] for a in members),
+        groups=ADMIN_GROUPS,
+        paths=MODE_PAGES,
+        heading=ADMIN_PAGES[section],
         active=sum(a["status"] == "active" for a in members),
         unlimited=sum(a["status"] == "active" and a["quota_mode"] == "unlimited" for a in members),
         allocated=sum((state.allowance(cfg, a) or 0) for a in members if a["status"] == "active"),
-        devices=db.execute("SELECT count(*) FROM devices WHERE revoked=0").fetchone()[0],
         policy=db.execute("SELECT * FROM policy ORDER BY category,id").fetchall(),
         saved=req.query_params.get("saved") == "1",
     )
 
 
-def handle(db, req, path, form):
+class NeedsWrite(Exception):
+    """A guest needs an initial session or an operator must register a device."""
+
+
+def handle(db, req, path, form, *, readonly=False, credential=None):
     post = req.method == "POST"
     cfg = state.config(db)
     if CREW_ONLY:
         check(not path.startswith(("admin", "operator")), "Page not found.", 404)
-    s = session(db, req.cookies.get(session_cookie, ""))
+    s = require_session(db, req, form) if post else session(db, req.cookies.get(session_cookie, ""))
     check(not (CREW_ONLY and s and s["operator"]), "Page not found.", 404)
     if post:
-        check(
-            s and secrets.compare_digest(s["csrf"].encode(), form.get("csrf", "").encode()),
-            "Session expired. Start again from the portal.",
-            403,
-        )
         if path == "logout":
             db.execute("DELETE FROM sessions WHERE session_hash=?", (s["session_hash"],))
             resp = redirect("/")
             resp.delete_cookie(session_cookie, secure=bool(CREW_HOST))
             return resp
+    if readonly and (not s or (s["operator"] and path == "dashboard" and s["device"] is None)):
+        raise NeedsWrite
     if not s:
         resp = Response()
         token = rotate(db, req, resp)
@@ -372,6 +428,10 @@ def handle(db, req, path, form):
     a = db.execute("SELECT * FROM accounts WHERE id=?", (s["account"],)).fetchone()
     ctx = dict(cfg=cfg, plan=cfg["plan"], terms=cfg["terms"], user=a, session=s)
     op = s["operator"]
+    overview = path == "admin" or (
+        path == "admin/traffic-status" and req.query_params.get("section", "overview") == "overview"
+    )
+    ctx["traffic"] = traffic.status(db, cfg, totals=bool(op and overview))
     if path == "login" and not post:
         return redirect("/")
     if path == "operator":
@@ -394,7 +454,22 @@ def handle(db, req, path, form):
             )
             s = dict(s, account=a["id"], device=device)
             req.state.browser_key = key
+            if CREW_HOST:
+                traffic.queue_peer(db, device, req.client)
         ctx.update(session=s, user=a)
+    if path == "dashboard" and not post and CREW_HOST and a and s["device"] and ctx["traffic"]["available"]:
+        # A session from before commissioning may never have been observed.
+        if not db.execute("""SELECT 1 FROM traffic_links WHERE device=? AND address=?
+                             UNION ALL SELECT 1 FROM traffic_requests WHERE device=? AND created>?""",
+                          (s["device"], req.client.host, s["device"], time.time()-traffic.PEER_SECONDS)).fetchone():
+            if readonly:
+                raise NeedsWrite
+            traffic.queue_peer(db, s["device"], req.client)
+    if path in ("dashboard", "device-address", "accept") and s and s["device"]:
+        ctx["address_state"] = traffic.device_status(db, s["device"], req.client.host if req.client else "")
+    if path == "device-address" and not post:
+        check(a and s["device"], "Sign in to check this device.", 403)
+        return page("device_address", **ctx)
     if path == "terms.pdf" and not post:
         t = cfg["terms"]
         return pdf(render_pdf(t["vessel"], t["version"], t["body"]), "internet-agreement")
@@ -411,6 +486,13 @@ def handle(db, req, path, form):
             )
             return redirect("/")
         if not post:
+            if path == "admin/traffic-status":
+                section = req.query_params.get("section", "overview")
+                check(section in MODE_PAGES, "Unknown section.", 404)
+                return page("traffic_status", scope=section, **ctx)
+            if path == "admin/traffic.csv":
+                return Response(traffic.export(db, cfg), media_type="text/csv",
+                                headers={"Content-Disposition": 'attachment; filename="libertybridge-traffic.csv"'})
             if match := re.fullmatch(r"admin/archives/([a-f0-9]{64})\.zip", path):
                 source, size, name = patrols.download(db, match[1])
                 return StreamingResponse(
@@ -423,6 +505,28 @@ def handle(db, req, path, form):
                     background=BackgroundTask(source.close),
                 )
             return admin_page(db, req, ctx, path)
+        if path in {"admin/traffic-mode", "admin/earlier-usage", "admin/address-policy"}:
+            reservation = throttle()
+            admins.verify(db, op, form.get("password", ""))
+            successful_attempt(reservation)
+        if path == "admin/earlier-usage":
+            check(form.get("reviewed") == "yes", "Confirm you verified the earlier usage.")
+            unassigned.assign(db, cfg, op, form.get("device"), form.get("confirmation"))
+            return redirect("/admin/people?saved=1")
+        if path == "admin/address-policy":
+            required = form.get("hardware_only")
+            check(required in ("0","1"), "Choose an address policy.")
+            check(form.get("previous") == str(int(ctx["traffic"]["hardware_only"])),
+                  "The address policy changed. Refresh first.", 409)
+            db.execute("UPDATE traffic_settings SET hardware_only=? WHERE id=1", (int(required),))
+            state.audit(db, op, "Quota mode requires hardware addresses" if required == "1"
+                        else "Quota mode accepts private addresses")
+            return redirect("/admin/network?saved=1")
+        if path == "admin/traffic-mode":
+            mode = form.get("mode")
+            traffic.request_mode(db, op, ctx["traffic"], mode, form.get("previous"))
+            section = form.get("section")
+            return redirect(MODE_PAGES.get(section, "/admin"))
         if path == "admin/archives/delete":
             throttle()
             admins.verify(db, op, form.get("current_password", ""))
@@ -430,30 +534,6 @@ def handle(db, req, path, form):
             return redirect("/admin/patrol?saved=1")
         if path == "admin/my-usage":
             return redirect("/dashboard")
-        if path == "admin/test-crew":
-            check(
-                form.get("current") == str(cfg["patrol"]),
-                "The patrol changed. Reload the page.",
-                409,
-            )
-            action = form.get("action")
-            if action == "switch":
-                account = db.execute(
-                    """SELECT * FROM accounts WHERE id=? AND patrol=? AND is_sample=1 AND administrator IS NULL AND status IN ('pending','active')""",
-                    (form.get("id"), cfg["patrol"]),
-                ).fetchone()
-                check(account, "Choose an active or pending test account.", 409)
-                state.audit(db, op, f"Switched to test account {account['username']}")
-                return sign_in(db, req, account)
-            if action == "create":
-                samples.create(db, cfg, op)
-            else:
-                check(
-                    action == "clear" and form.get("confirm") == "yes",
-                    "Confirm removal of test accounts.",
-                )
-                samples.clear(db, cfg, op)
-            return redirect("/admin/people?saved=1")
         if path == "admin/apply-network":
             throttle()
             check(os.environ.get("LB_ENABLE_NETWORK") == "1", "Network changes unavailable.", 403)
@@ -497,23 +577,19 @@ def handle(db, req, path, form):
             return redirect("/admin/people?saved=1" + (f"&status={queue}" if queue else ""))
         if path == "admin/settings":
             return redirect("/admin/" + settings.save(db, cfg, op, form) + "?saved=1")
-        if path == "admin/check":
-            return simulate(db, cfg, ctx, form, as_json=inline(req))
         raise Problem("Unknown operation.", 404)
     if path == "setup":
         if not post:
             return page("setup", **ctx)
-        throttle()
+        req.state.setup_reservation = throttle()
         account = accounts.complete_setup(db, cfg, form)
         return sign_in(db, req, account)
     if path == "login" and post:
-        throttle()
-        return login(db, req, cfg, form)
+        return login(db, req, cfg, form, credential)
     if path in ("join", "accept") and post:
         try:
             if path == "join":
-                throttle()
-                return sign_in(db, req, accounts.register(db, cfg, form))
+                return sign_in(db, req, accounts.register_hashed(db, cfg, form, credential))
             check(a, "Page not found.", 404)
             accounts.accept(db, a, cfg["terms"], form)
             return redirect("/dashboard")
@@ -533,7 +609,7 @@ def handle(db, req, path, form):
                 return page("join", **ctx, profile=accounts.registration(form))
             return dashboard(db, ctx)
     if path == "tips" and not post:
-        return page("tips", guides=guides.GUIDES, scopes=guides.SCOPES, **ctx)
+        return page("tips", guides=guides.GUIDES, scopes=guides.SCOPES, mode_page="tips", **ctx)
     if path in ("", "join") and not post:
         if a:
             return redirect("/dashboard")
@@ -576,76 +652,35 @@ def dashboard(db, ctx):
     rows = db.execute(
         "SELECT * FROM devices WHERE account=? AND revoked=0 ORDER BY last_login DESC", (a["id"],)
     ).fetchall()
-    usage = state.breakdown(db, cfg, a["person"])
+    if a["status"] == "active":
+        balance = state.balance(db, cfg, a)
+        cycle = pace.personal_report(db, cfg, a, now=cfg["as_of"])
+        ctx.update(
+            balance=balance,
+            cycle=cycle,
+            plot=charts.chart(cycle, cfg["plan"].zone),
+            usage_month=attribution.usage_month(db, cfg, a["person"], balance=balance),
+            device_totals=state.device_totals(db, cfg, a["person"]),
+        )
     return page(
         "dashboard",
         **ctx,
+        mode_page="dashboard",
         devices=rows,
-        usage=usage,
-        estimates=attribution.breakdown(db, cfg, a["person"], daily=usage["days"]),
-        balance=state.balance(db, cfg, a),
         current=current,
         approvers=admins.approvers(db) if current and a["status"] == "pending" else [],
     )
 
 
-DECISIONS = {
-    "local": "Local traffic passes without metering. Service permissions still apply.",
-    "infrastructure": "Crew login and quotas are bypassed. Usage counts as infrastructure.",
-    "blocked": "Internet traffic is blocked. External IPv6 is blocked for all devices in this preview.",
-    "paused": "Internet access is paused for this device.",
-    "exhausted": "The shared allowance is used up. Internet access is blocked on all linked devices.",
-    "fault": "External traffic is blocked. Check the address and accounting status.",
-    "allowed": "Internet is allowed. Uploads and downloads count toward the shared allowance.",
-    "unlimited": "Internet is allowed. Uploads and downloads are metered without a quota.",
-}
+def read_page(req, path):
+    with state.database() as db:
+        db.execute("PRAGMA query_only=ON")
+        return handle(db, req, path, {}, readonly=True)
 
 
-def simulate(db, cfg, ctx, f, *, as_json=False):
-    policy = db.execute("SELECT * FROM policy").fetchall()
-    remote = f.get("remote", "").strip()
-    try:
-        if "%" in remote:
-            raise ValueError
-        remote = str(ip_address(remote))
-    except ValueError as exc:
-        raise Problem("Enter a valid remote IPv4 or IPv6 address.") from exc
-    mac = ""
-    if f.get("mac"):
-        try:
-            mac = canonical_mac(f["mac"])
-        except ValueError as exc:
-            raise Problem("Use a valid device MAC address.") from exc
-    state_name = f.get("state")
-    check(
-        state_name in ("guest", "active", "exhausted", "paused", "fault", "unlimited"),
-        "Choose a device state.",
-    )
-    decision = evaluate(
-        remote,
-        networks=[x["address"] for x in policy if x["category"] == "network"],
-        infrastructure=any(
-            x["category"] == "infrastructure" and x["address"] == mac for x in policy
-        ),
-        approved=state_name != "guest",
-        paused=state_name == "paused",
-        healthy=state_name != "fault",
-        bytes_left=None
-        if state_name == "unlimited"
-        else 0
-        if state_name == "exhausted"
-        else cfg["plan"].allowance_bytes,
-    )
-    description = "unlimited" if decision == "allowed" and state_name == "unlimited" else decision
-    result = dict(decision=decision, remote=remote, message=DECISIONS[description])
-    if as_json:
-        return JSONResponse(result)
-    return page("decision", **ctx, **result)
-
-
-def run(req, path, form):
+def run(req, path, form, credential=None):
     with state.database(write=True) as db:
-        resp = handle(db, req, path, form)
+        resp = handle(db, req, path, form, credential=credential)
         if hasattr(req.state, "browser_key"):
             remember_browser(resp, req.state.browser_key)
         if hasattr(req.state, "initial_cookie"):
@@ -656,8 +691,13 @@ def run(req, path, form):
 @app.get("/health")
 def health():
     with state.database() as db:
-        db.execute("SELECT id FROM settings").fetchone()
-    return {"status": "ok", "mode": "preview", "enforcement": False}
+        info = traffic.status(db, state.config(db))
+    if not info["enabled"]:
+        return {"status": "ok", "mode": "preview", "enforcement": False}
+    mode = info["mode"]
+    return {"status": "ok" if info["available"] and not info["error"] else "degraded",
+            "mode": mode, "enforcement": mode in ("quota", "block"),
+            "monitoring": info["available"]}
 
 
 @app.api_route("/{path:path}", methods=["GET", "POST"])
@@ -685,7 +725,34 @@ async def dispatch(request: Request, path: str):
                 form = dict(parse_qsl(body.decode(), max_num_fields=30, keep_blank_values=True))
             except ValueError as exc:
                 raise Problem("Invalid form.") from exc
-        response = await run_in_threadpool(run, request, path, form)
+        # Some in-process clients do not run ASGI lifespan.
+        slots = request.scope.get("state", {})
+        read = (
+            request.method == "GET"
+            and session_cookie in request.cookies
+            and not path.startswith("record/")
+        )
+        if read:
+            try:
+                async with slots.get("readers", nullcontext()):
+                    return await run_in_threadpool(read_page, request, path)
+            except NeedsWrite:
+                pass
+        authenticating = request.method == "POST" and path in ("login", "join")
+        admission = slots.get("admissions", nullcontext()) if authenticating else nullcontext()
+        async with admission:
+            reservation = credential = None
+            if authenticating:
+                async with slots.get("hashers", nullcontext()):
+                    reservation, credential = await run_in_threadpool(
+                        prepare_credentials, request, path, form
+                    )
+            async with slots.get("writers", nullcontext()):
+                response = await run_in_threadpool(run, request, path, form, credential)
+            if path == "setup":
+                reservation = getattr(request.state, "setup_reservation", None)
+            if reservation is not None and response.status_code == 303:
+                successful_attempt(reservation)
         if inline(request) and response.status_code == 303:
             return next_page(response)
         return response

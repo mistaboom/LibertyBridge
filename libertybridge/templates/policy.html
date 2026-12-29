@@ -1,4 +1,5 @@
 {% from "table.html" import search, column, expand, details %}
+{% from "sections.html" import disclosure %}
 
 {% macro rule_key(rule) %}
   <input type="hidden" name="id" value="{{rule.id}}">
@@ -48,23 +49,9 @@
           <th scope="row" id="rule-name-{{rule.id}}">{{rule.label}}</th>
           <td><code>{{rule.address}}</code></td>
           <td class="record-controls">
-            <div class="actions">
-              {% if bypass %}
-              <form method="post" action="/admin/check" data-decision data-result-target="test-{{rule.id}}">
-                {{csrf()}}
-                <input type="hidden" name="mac" value="{{rule.address}}">
-                <input type="hidden" name="state" value="guest">
-                <input type="hidden" name="remote" value="198.51.100.1">
-                <button class="secondary" aria-label="Test bypass for {{rule.label}}">Test bypass</button>
-              </form>
-              {% endif %}
-              {{expand("Edit", "edit-" ~ rule.id, "rule-name-" ~ rule.id)}}
-            </div>
+            {{expand("Edit", "edit-" ~ rule.id, "rule-name-" ~ rule.id)}}
           </td>
         </tr>
-        {% if bypass %}
-        <tr class="record-result"><td colspan="3" id="test-{{rule.id}}"></td></tr>
-        {% endif %}
         {% call details("edit-" ~ rule.id, 3) %}
           {{editor(rule.category, rule)}}
           <form method="post" action="/admin/settings">
@@ -83,55 +70,22 @@
 {% macro rule_list(category, anchor, title) %}
   {% set bypass = category == 'infrastructure' %}
   {% set rules = policy|selectattr('category', 'equalto', category)|sort(attribute='label') %}
-  <section class="panel policy" data-refresh="{{anchor}}{{' bypass-macs' if bypass else ''}}" id="{{anchor}}" aria-labelledby="{{anchor}}-heading">
-    <h2 id="{{anchor}}-heading">{{title}}</h2>
-    {{caller()}}
+  {% call disclosure(title, id=anchor, meta=rules|length ~ ' saved', opened=bypass, refresh=anchor) %}
+    {% if bypass %}
+      <p>Servers on this list skip sign-in and quotas. Their traffic counts toward the plan. Block all internet still applies.</p>
+      <details>
+        <summary>Which MAC addresses should I add?</summary>
+        <p>Add each trusted MAC visible to the bridge. A host and all containers sharing its MAC share one bypass. Avoid gateways and proxies that could bypass crew quotas.</p>
+      </details>
+    {% else %}
+      <p>Only add onboard networks. Traffic to or from these ranges bypasses sign-in, metering and quota restrictions.</p>
+    {% endif %}
     {{editor(category)}}
     {% if rules %}{{rule_table(rules, bypass, title)}}
     {% else %}<p>No {{'bypasses' if bypass else 'networks'}} saved.</p>{% endif %}
-    {% if bypass and rules %}
-      <small>Test bypass simulates a signed-out device reaching 198.51.100.1. Use the <a href="#simulator">simulator</a> for other destinations.</small>
-    {% endif %}
-  </section>
+  {% endcall %}
 {% endmacro %}
 
-<div class="line notice">
-  <b>Policy preview only · Live traffic is unchanged</b>
-  <a href="#appliance-network">Appliance IP and DNS ↓</a>
-</div>
-
-{% call rule_list('infrastructure', 'bypass', 'Infrastructure bypass list') %}
-  <p>In the simulator, listed servers and containers skip crew login and quotas. Their uploads and downloads count separately as infrastructure traffic toward the provider plan.</p>
-  <details>
-    <summary>Which MAC addresses should I add?</summary>
-    <p>Use the address visible to the bridge. If containers share the host’s MAC, one entry covers the host and all of those containers. Add each distinct MAC separately. Avoid shared gateways or proxies that could give crew a way around their quota.</p>
-    <p>Local services only need an <a href="#local-networks">unmetered network</a> for crew to reach them on the LAN.</p>
-  </details>
-{% endcall %}
-
-{% call rule_list('network', 'local-networks', 'Unmetered networks') %}
-  <p>Local destinations and sources pass without sign-in or metering, even for paused or exhausted accounts. Enter only onboard network ranges in CIDR notation.</p>
-{% endcall %}
-
-<section class="panel policy" id="simulator">
-  <h2>Policy simulator</h2>
-  <p>Test a traffic decision without sending packets. External IPv6 stays blocked until metering supports it.</p>
-  <form class="actions" method="post" action="/admin/check" data-decision>
-    {{csrf()}}
-    <label>Remote IP<input name="remote" required placeholder="198.51.100.1"></label>
-    <label>Device MAC (optional)<input name="mac" list="bypass-macs" spellcheck="false"></label>
-    <datalist id="bypass-macs">
-      {% for rule in policy if rule.category == 'infrastructure' %}
-        <option value="{{rule.address}}">{{rule.label}}</option>
-      {% endfor %}
-    </datalist>
-    <label>Device state
-      <select name="state">
-        {% for s in ('guest','active','paused','exhausted','unlimited','fault') %}
-          <option value="{{s}}">{{s|capitalize}}</option>
-        {% endfor %}
-      </select>
-    </label>
-    <button>Check decision</button>
-  </form>
-</section>
+{% if monitoring %}<small>Changes to bypasses and unmetered networks affect live accounting.</small>{% endif %}
+{{rule_list('infrastructure', 'bypass', 'Infrastructure bypass list')}}
+{{rule_list('network', 'local-networks', 'Unmetered networks')}}

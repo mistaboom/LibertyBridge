@@ -1,0 +1,135 @@
+"""Packet tests for traffic_rules. Requires a fresh namespace from test-traffic-rules.sh."""
+
+import sys
+import time
+from ipaddress import ip_address, ip_network
+
+from libertybridge import traffic_rules as gate
+from tools.bridge_lab import Lab, run
+from libertybridge.observe import Observer
+
+
+MAC = "02:00:00:00:10:01"
+TAGS = (0, 2, 77)
+
+
+def addr(tag, version, number):
+    if version == 4:
+        return f"192.0.{tag}.{number}"
+    return f"2001:db8:{tag}::{number}"
+
+
+def configure(lab):
+    lab.nodes["meter"] = ()
+    lab.bridge("meter", "br-test")
+    for name, number in (("lan", 1), ("router", 2)):
+        lab.node(name)
+        lab.connect("meter", name, name, "edge")
+        lab.attach("meter", name, "br-test")
+        lab.ip(name, "link", "set", "edge", "address", f"02:00:00:00:10:0{number}", "up")
+        for tag in TAGS:
+            port = "edge"
+            if tag:
+                port = f"tag{tag}"
+                lab.ip(
+                    name, "link", "add", "link", "edge", "name", port, "type", "vlan", "id", str(tag)
+                )
+                lab.ip(name, "link", "set", port, "up")
+            for ident in ([1] if name == "lan" else [2, 3]):
+                lab.ip(name, "addr", "add", addr(tag, 4, ident) + "/24", "dev", port)
+                lab.ip(name, "addr", "add", addr(tag, 6, ident) + "/64", "dev", port, "nodad")
+
+
+def check(lab, permitted):
+    for version in (4, 6):
+        for tag in TAGS:
+            for ident in (2, 3):
+                remote = addr(tag, version, ident)
+                expected = ident == 2 or (tag, version) in permitted
+                result = run(
+                    *lab.nodes["lan"], "ping", "-q", "-n", "-c1", "-W0.15", remote, check=False
+                )
+                if result.returncode != int(not expected):
+                    raise RuntimeError(
+                        f"tag {tag}, {remote}, expected {expected}, ping returned {result.returncode}"
+                    )
+
+
+def test(lab):
+    configure(lab)
+    all_pairs = {(tag, version) for tag in TAGS for version in (4, 6)}
+    networks = [ip_network(addr(t, v, 2)) for t, v in all_pairs]
+    run("nft", "add", "table", "bridge", "other")
+    gate.LEASE_SECONDS = 3
+
+    def install(mode, pairs=(), bypass=()):
+        grants = [(tag, MAC, addr(tag, ver, 1)) for tag, ver in pairs]
+        gate.apply(mode, "lan", "router", networks, grants, bypass)
+        if gate.current() != mode:
+            raise RuntimeError("Mode mismatch")
+        run("nft", "list", "table", "bridge", "other")
+
+    def measured(permitted):
+        observer = Observer("lan", router="router", buffered=True)
+        try:
+            check(lab, permitted)
+            totals = observer.poll(tuple(networks), 0.1)
+            expected = {}
+            for tag, version in permitted:
+                size = 84 if version == 4 else 104
+                expected[tag, MAC, str(ip_address(addr(tag, version, 1))), "unknown"] = (size, size)
+            if totals != expected or observer.drops:
+                raise RuntimeError(f"Incorrect forwarded bytes: expected {expected}, received {totals}")
+        finally:
+            observer.close()
+
+    install("monitor")
+    measured(all_pairs)
+    print("PASS  Native and tagged IPv4/IPv6 IP lengths match exactly in both directions", flush=True)
+    print("PASS  Initial passthrough and isolation", flush=True)
+    # Stop reading during a burst larger than the default socket receive queue.
+    # Both ports have to preserve the complete backlog while the ledger commits.
+    observer = Observer("lan", router="router", buffered=True)
+    try:
+        run(*lab.nodes["lan"], "ping", "-q", "-n", "-i0.001", "-s1400", "-c600", "-W1", addr(2,4,3))
+        amounts = observer.poll(tuple(networks), 0.25)
+        if amounts != {(2, MAC, addr(2,4,1), "unknown"): (1428*600, 1428*600)} or observer.drops:
+            raise RuntimeError(f"Buffered burst mismatch {amounts} lost={observer.drops}")
+        print("PASS  1,200 tagged packets buffered without a reader, no missing bytes", flush=True)
+    finally:
+        observer.close()
+    install("block", all_pairs, [MAC])
+    measured(set())
+    print("PASS  Block internet keeps local IPv4 and IPv6 on native and tagged networks", flush=True)
+    subset = {(2, 4), (77, 6), (0, 4)}
+    install("quota", subset)
+    measured(subset)
+    print("PASS  Quota checks IPv4 and IPv6 attachment grants", flush=True)
+    # Every observed address appears in the grant set, but never together
+    # with its corresponding VLAN and MAC. No partial matches may get through.
+    wrong = [
+        (77 if t == 2 else 2, MAC, addr(t, v, 1)) for t, v in all_pairs
+    ] + [
+        (t, "02:00:00:00:10:09", addr(t, v, 1)) for t, v in all_pairs
+    ] + [
+        (t, MAC, addr(t, v, 7)) for t, v in all_pairs
+    ]
+    gate.apply("quota", "lan", "router", networks, wrong, ())
+    check(lab, set())
+    print("PASS  A wrong VLAN, MAC or IP cannot borrow a grant", flush=True)
+    install("quota", (), [MAC])
+    check(lab, all_pairs)
+    time.sleep(gate.LEASE_SECONDS + 0.2)
+    check(lab, set())
+    print("PASS  Infrastructure grant, lease expiry and local service continuity", flush=True)
+    install("monitor")
+    check(lab, all_pairs)
+    print("PASS  Monitor removes only the test gate", flush=True)
+
+
+if __name__ == "__main__":
+    lab = Lab(sys.argv[1:])
+    try:
+        test(lab)
+    finally:
+        lab.close()

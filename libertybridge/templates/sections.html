@@ -1,0 +1,6 @@
+{% macro disclosure(title, id='', meta='', opened=false, refresh='') %}
+<details class="panel disclosure"{% if id %} id="{{id}}"{% endif %}{% if refresh %} data-refresh="{{refresh}}"{% endif %}{% if opened %} open{% endif %}>
+  <summary><h2>{{title}}</h2>{% if meta %}<small>{{meta}}</small>{% endif %}</summary>
+  <div class="stack">{{caller()}}</div>
+</details>
+{% endmacro %}

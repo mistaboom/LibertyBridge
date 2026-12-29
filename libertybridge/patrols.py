@@ -114,6 +114,14 @@ def close(db, cfg, operator, form):
         db.execute("DELETE FROM password_setup")
         db.execute("DELETE FROM sessions WHERE account IS NOT NULL")
         db.execute("UPDATE sessions SET device=NULL WHERE operator IS NOT NULL")
+        from . import policy_events, unassigned
+
+        unassigned.clear(db)
+        policy_events.clear(db)
+        db.execute("DELETE FROM personal_sites")
+        db.execute("DELETE FROM traffic_requests")
+        db.execute("DELETE FROM traffic_links")
+        db.execute("DELETE FROM traffic_anchors")
         db.execute("UPDATE devices SET revoked=1 WHERE revoked=0")
         db.execute(
             "UPDATE accounts SET status='archived',password_hash=NULL WHERE patrol=?", (patrol,)

@@ -8,10 +8,9 @@ unclassified and never change an allowance or the authoritative ledger.
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from zoneinfo import ZoneInfo
 
 from . import state
-from .classify import LABELS
+from .classify import LABELS, domain_service
 
 
 def initialize(db):
@@ -100,32 +99,90 @@ class Entry:
         return self.up + self.down
 
 
-def _entries(totals):
+def entries(totals):
     entries = [
         Entry(key, LABELS[key], up, down) for key, (up, down) in totals.items() if up or down
     ]
     return sorted(entries, key=lambda entry: (-entry.total, entry.key))
 
 
+def _site_estimates(db, cfg, person):
+    """Group related main domains under one familiar app name where possible."""
+    from .live_meter import site_report
+
+    groups = defaultdict(lambda: [0, 0])
+    for site in site_report(db, cfg, person):
+        service = domain_service(site.label.encode("ascii"))
+        pair = groups[site.label if service == "unknown" else service]
+        pair[0] += site.up
+        pair[1] += site.down
+    return [Entry(key, LABELS.get(key, key), up, down) for key, (up, down) in groups.items()]
+
+
+def usage_month(db, cfg, person, *, balance=None) -> list[Entry]:
+    """Rank one person's usage for this billing cycle, including removed devices.
+
+    Service counters and site counters measure overlapping traffic with no join
+    key. Choose the breakdown identifying more bytes by app or site. Prefer
+    metered service estimates on a tie. Network owners aren't app identities.
+    Reconcile both directions against the ledger, never against a second set
+    of estimates. A supplied balance must come from the same read transaction.
+    """
+    if person is None:
+        return []
+    if balance is None:
+        balance = state.totals(db, cfg, person)
+    if not (balance["up"] or balance["down"]):
+        return []
+
+    services = [
+        Entry(key, LABELS[key], up, down)
+        for key, up, down in db.execute(
+            """SELECT service,sum(uploaded),sum(downloaded) FROM service_usage
+               WHERE person=? AND stamp>=? AND stamp<? AND service!='unknown'
+               GROUP BY service""",
+            (person, cfg["start"], cfg["end"]),
+        )
+        if key in LABELS
+    ]
+    sites = _site_estimates(db, cfg, person)
+    named = sum(row.total for row in services if not row.key.startswith("net_"))
+    # Site summaries can outlive a billing adjustment. Never show a negative
+    # remainder or move an excess in one direction into the other.
+    if (sum(row.total for row in sites) > named
+            and sum(row.up for row in sites) <= balance["up"]
+            and sum(row.down for row in sites) <= balance["down"]):
+        rows = sites
+    else:
+        rows = services
+    up = balance["up"] - sum(row.up for row in rows)
+    down = balance["down"] - sum(row.down for row in rows)
+    if up or down:
+        rows.append(Entry("unknown", LABELS["unknown"], up, down))
+    return sorted(rows, key=lambda row: (-row.total, row.key))
+
+
 def breakdown(db, cfg, person: int, *, daily=None) -> dict[date | None, list[Entry]]:
     """Group by provider calendar day and service. None represents the full cycle.
 
     Reuse state.breakdown(...)["days"] for this person in the same transaction
-    when rendering the dashboard. Older and untagged data need no backfill.
+    when available. Older and untagged data need no backfill.
     """
     if daily is None:
         daily = state.breakdown(db, cfg, person)["days"]
-    zone = ZoneInfo(cfg["plan"].zone)
     days = {day: {"unknown": [row["up"], row["down"]]} for day, row in daily.items()}
-    records = db.execute(
-        """SELECT stamp,service,uploaded,downloaded FROM service_usage
-           WHERE person=? AND stamp>=? AND stamp<? AND service!='unknown'""",
-        (person, cfg["start"], cfg["end"]),
+    records = state.daily_query(
+        db,
+        cfg,
+        """SELECT day,service,sum(uploaded),sum(downloaded) FROM days CROSS JOIN service_usage
+           WHERE person=? AND stamp>=lo AND stamp<hi AND service!='unknown'
+           GROUP BY day,service""",
+        person,
     )
     for stamp, service, up, down in records:
         if service not in LABELS:  # Retired services remain unclassified.
             continue
-        day = datetime.fromisoformat(stamp).astimezone(zone).date()
+        day = date.fromisoformat(stamp)
         totals = days[day]
         pair = totals.setdefault(service, [0, 0])
         pair[0] += up
@@ -143,4 +200,4 @@ def summarize(days):
         for service, (up, down) in totals.items():
             cycle[service][0] += up
             cycle[service][1] += down
-    return {None: _entries(cycle), **{day: _entries(totals) for day, totals in days.items()}}
+    return {None: entries(cycle), **{day: entries(totals) for day, totals in days.items()}}

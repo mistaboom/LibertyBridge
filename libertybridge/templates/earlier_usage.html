@@ -1,0 +1,19 @@
+{% from 'sections.html' import disclosure %}
+{% set count = earlier_usage|length %}
+{% call disclosure('Review earlier unassigned usage', id='earlier-usage', meta=count ~ (' matching device' if count == 1 else ' matching devices')) %}
+  <p>These transfers already count toward the vessel total. Verify who used the device for the full period. Leave shared or uncertain usage unassigned.</p>
+  {% for item in earlier_usage %}
+  <article class="stack">
+    <div class="line"><b>{{item.full_name}} · {{item.username}} · {{item.name}}</b><strong>{{item.total|volume}}</strong></div>
+    <small>{{item.first|date(plan.zone)}} – {{item.last|date(plan.zone)}} · {{item.up|volume}} up · {{item.down|volume}} down</small>
+    <details><summary>Review assignment</summary>
+      <form class="stack" method="post" action="/admin/earlier-usage" data-saved="Earlier usage assigned">
+        {{csrf()}}<input type="hidden" name="device" value="{{item.device}}"><input type="hidden" name="confirmation" value="{{item.confirmation}}">
+        <label class="check"><input type="checkbox" name="reviewed" value="yes" required>I verified ownership for this period. This permanent transfer counts against the person’s allowance.</label>
+        <label>Current administrator password<input type="password" name="password" required autocomplete="current-password"></label>
+        <button>Assign {{item.total|volume}} to {{item.username}}</button>
+      </form>
+    </details>
+  </article>
+  {% endfor %}
+{% endcall %}

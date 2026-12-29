@@ -1,6 +1,6 @@
 # Direct LAN HTTPS
 
-The appliance serves the [crew portal](https://172.16.4.2/) and [admin console](https://172.16.4.2/admin) on the current Dell. Another installation uses the IPv4 address of its chosen LAN interface. No public name, external proxy, DNS rewrite or internet connection is needed.
+The appliance serves the [crew portal](https://172.16.0.4/) and [admin console](https://172.16.0.4/admin) on the current Dell. Another installation uses the IPv4 address of its chosen LAN interface. No public name, external proxy, DNS rewrite or internet connection is needed.
 
 ## Setup
 
@@ -12,7 +12,7 @@ ss -lnt
 sudo /usr/local/sbin/libertybridge-lan enp1s0 --admin
 ```
 
-The command selects a single active private IPv4 address on that interface, provisions TLS and prints the issuer fingerprint. Omit `--admin` to expose only the crew portal over the LAN. The SSH recovery path remains available in both modes. The LAN services bind to this address and accept RFC 1918 sources only. Limit reachability to authorized networks at the router. Do not expose the appliance through port forwarding.
+For a two-port installation select the bridge device, `br-lb`. The command selects a single active private IPv4 address on that interface, provisions TLS and prints the issuer fingerprint. Omit `--admin` to expose only the crew portal over the LAN. The SSH recovery path remains available in both modes. The LAN services bind to this address and accept RFC 1918 sources only. Limit reachability to authorized networks at the router. Do not expose the appliance through port forwarding.
 
 HTTP only redirects GET and HEAD requests to the HTTPS home page or admin entry point. It rejects form submissions and drops URL parameters. Bookmark the full HTTPS address. An attacker can tamper with the first plain HTTP request. The redirect alone provides no authentication. Only the TLS service serves login pages and sets secure session cookies. Forwarded headers are disabled. The loopback recovery service uses a different session namespace.
 

@@ -14,6 +14,22 @@ class MaintenanceTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=tmp))
         state.init()
 
+    def test_waiting_writer_retries_only_begin_and_restores_timeout(self):
+        with state.database(write=True) as other:
+            # Simulate the first writer finishing between reservation attempts.
+            with patch.object(state.time, "sleep", side_effect=lambda _: other.commit()) as retry:
+                with state.database(write=True) as db:
+                    self.assertTrue(db.in_transaction)
+                    self.assertEqual(db.execute("PRAGMA busy_timeout").fetchone()[0], 8000)
+                retry.assert_called_once()
+
+    def test_busy_writer_stops_at_deadline_without_replaying_a_transaction(self):
+        with state.database(write=True), patch.object(state, "LOCK_SECONDS", 0):
+            with self.assertRaises(sqlite3.OperationalError) as error:
+                with state.database(write=True):
+                    self.fail("Entered a transaction with no write lock")
+            self.assertEqual(error.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+
     def test_snapshot_strips_sessions_and_setup_codes_only_in_copy(self):
         with state.database(write=True) as db:
             db.execute("INSERT INTO sessions VALUES('hash','csrf',NULL,NULL,'admin',3000000000)")

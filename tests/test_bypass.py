@@ -1,4 +1,4 @@
-"""The simulator and bridge snapshots share one administrator-managed bypass list."""
+"""Policy decisions use the administrator-managed bypass list."""
 
 import os
 import unittest
@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from libertybridge import grants, settings, state
 from libertybridge.identity import Problem
-from libertybridge.web import simulate
+from libertybridge.network import evaluate
 
 SERVER = "02:00:00:00:AB:CD"
 CONTAINER = "02:00:00:00:AB:EF"
@@ -86,15 +86,15 @@ class BypassTests(unittest.TestCase):
         self.save("edit", **key, previous_address=cidr, address="2001:0db8::/64", label="IPv6 lab")
         self.assertEqual(grants.freeze(self.db, {}), grants.Policy(("2001:db8::/64",), (), ()))
 
-    def test_simulator_stops_bypass_on_fault_but_allows_local_access(self):
+    def test_policy_stops_bypass_on_fault_but_allows_local_access(self):
         self.save("infrastructure", address=SERVER, label="Storage")
         self.save("network", address="192.0.2.0/24", label="Lab")
-        ctx = dict(cfg=self.cfg, session={"csrf": "", "operator": "operator"}, user=None)
+        policy = grants.freeze(self.db, {})
         for remote, status, result in (
             ("198.51.100.1", "guest", "Infrastructure"),
             ("198.51.100.1", "fault", "Fault"),
             ("192.0.2.1", "fault", "Local"),
         ):
-            form = dict(remote=remote, mac=SERVER.lower(), state=status)
-            page = simulate(self.db, self.cfg, ctx, form)
-            self.assertIn(f"<h1>{result}</h1>", page.body.decode())
+            decision = evaluate(remote, networks=policy.networks, healthy=status != "fault",
+                                infrastructure=SERVER in policy.infrastructure)
+            self.assertEqual(decision, result.lower())

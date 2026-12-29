@@ -1,0 +1,43 @@
+[Unit]
+Description=LibertyBridge Passive internet traffic meter
+Wants=network-online.target libertybridge.service
+After=network-online.target libertybridge.service libertybridge-crew.service
+ConditionPathExists=/etc/libertybridge-ports/lan-enabled
+ConditionPathExists=/etc/libertybridge-crew/current/portal.env
+
+[Service]
+Type=exec
+User=libertybridge
+Group=libertybridge
+WorkingDirectory=/opt/libertybridge/current
+Environment=LIBERTYBRIDGE_DATA=/var/lib/libertybridge
+EnvironmentFile=/etc/libertybridge-crew/lan.env
+EnvironmentFile=/etc/libertybridge-crew/current/portal.env
+LoadCredential=lan:/etc/libertybridge-ports/lan
+LoadCredential=router:/etc/libertybridge-ports/router
+ExecStart=/usr/bin/python3 -B -s -E -m libertybridge.traffic_runtime monitor
+UMask=0077
+Restart=always
+RestartSec=5
+LimitCORE=0
+MemoryMax=192M
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_PACKET
+AmbientCapabilities=CAP_NET_RAW
+CapabilityBoundingSet=CAP_NET_RAW
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/libertybridge
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

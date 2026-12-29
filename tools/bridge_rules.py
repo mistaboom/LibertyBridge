@@ -9,7 +9,7 @@ from libertybridge.network import canonical_mac, canonical_network
 
 TABLE = "lb_test"
 FAMILY = f"bridge {TABLE}"
-DIAGNOSTICS = ("blocked", "quota_drop", "v6_drop", "held", "local")
+DIAGNOSTICS = ("blocked", "quota_drop", "v6_drop", "igmp_drop", "held", "local")
 DIRECTIONS = ("up", "down")
 BATCH = 32
 
@@ -64,6 +64,9 @@ def compile_policy(
         'iifname != @lease counter name "held" drop',
         'iifname "lan" oifname "wan" ether saddr . ip saddr vmap @members',
         'iifname "wan" oifname "lan" ether daddr . ip daddr vmap @members',
+        # Linux may send unsolicited multicast membership reports as virtual
+        # links come up. Keep rejecting unmatched IGMP, with its own diagnostic.
+        'ip protocol igmp ip daddr 224.0.0.0/4 counter name "igmp_drop" drop',
         'counter name "blocked" drop',
         "}",
         "}",

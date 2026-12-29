@@ -1,3 +1,4 @@
+{% from 'sections.html' import disclosure %}
 {% macro service_action(item=none, index=none) %}
   {{ action("service") }}
   {% if item %}
@@ -9,7 +10,7 @@
 {% endmacro %}
 
 {% macro service_form(item=none, index=none) %}
-<form class="stack service-editor" method="post" action="/admin/settings">
+<form class="stack service-editor" method="post" action="/admin/settings"{% if not item %} data-refresh="onboard-services" data-reset-on-save{% endif %}>
   {{ service_action(item, index) }}
   <input type="hidden" name="operation" value="{{'edit' if item else 'add'}}">
   <div class="grid">
@@ -35,25 +36,9 @@
 </form>
 {% endmacro %}
 
-<section class="panel">
-  <h2>Vessel name</h2>
-  <form method="post" action="/admin/settings" class="stack">
-    {{ action("publish") }}
-    <input type="hidden" name="origin" value="site">
-    <input type="hidden" name="version" value="{{terms.version}}">
-    <label>Name on the portal and agreement
-      <input name="vessel" maxlength="50" value="{{cfg.vessel}}" required>
-    </label>
-    <small>Renaming the vessel publishes a new agreement version with the current text. Earlier signed copies keep their original vessel name.</small>
-    <label class="check"><input type="checkbox" name="publish" value="yes" required>I want all users to sign the new version.</label>
-    <div><button>Change vessel name</button></div>
-  </form>
-</section>
-
 <section class="panel" id="onboard-services" data-refresh="onboard-services">
   <h2>Onboard services</h2>
-  <p>Everyone can see these links before signing in. Use the HTTPS name on the service’s certificate. Leave out passwords, access tokens and private links.</p>
-  <p>Adding a link changes the portal only. Verify onboard DNS and the unmetered networks under <a href="/admin/network">Network</a>.</p>
+  <p>Everyone can see these links before signing in. Use the HTTPS name on each certificate. Keep passwords, tokens and private links out of the directory.</p>
   {% for item in cfg.services %}
   {% set index = loop.index0 %}
   <div class="row service-row">
@@ -73,11 +58,23 @@
       <button name="operation" value="remove" class="link warning" aria-label="Remove {{item.title}}">Remove</button>
     </form>
   </div>
-  {% else %}
-  <p>No onboard links are visible. Add a service below to show it on the crew portal.</p>
   {% endfor %}
-  <div class="row service-row">
-    <h3>Add a service</h3>
-    {{ service_form() }}
-  </div>
 </section>
+
+{% call disclosure('Add a service', id='add-service') %}
+  {{ service_form() }}
+{% endcall %}
+
+{% call disclosure('Vessel name', id='vessel-name', meta=cfg.vessel) %}
+  <form method="post" action="/admin/settings" class="stack">
+    {{ action("publish") }}
+    <input type="hidden" name="origin" value="site">
+    <input type="hidden" name="version" value="{{terms.version}}">
+    <label>Name on the portal and agreement
+      <input name="vessel" maxlength="50" value="{{cfg.vessel}}" required>
+    </label>
+    <small>Renaming publishes a new agreement with the current text. Earlier signed copies keep their original vessel name.</small>
+    <label class="check"><input type="checkbox" name="publish" value="yes" required>I want all users to sign the new version.</label>
+    <div><button>Change vessel name</button></div>
+  </form>
+{% endcall %}

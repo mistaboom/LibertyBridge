@@ -1,30 +1,26 @@
-<div class="grid">
+{% from 'sections.html' import disclosure %}
 <section class="panel stack">
-  <div class="eyebrow">Current patrol</div>
-  <h2>{{members|length}} crew account{{'' if members|length==1 else 's'}}</h2>
-  <small>Started {{cfg.patrol_started|date(plan.zone)}}</small>
-  <div class="line">Waiting for approval <b>{{pending|length}}</b></div>
-  <div class="line">Signed agreements <b>{{receipts|length}}</b></div>
-  {% if test_count %}<small>Includes {{test_count}} test accounts. <a href="/admin/people">Manage test crew</a></small>{% endif %}
+  <div class="line"><h2>Current patrol</h2><small>Started {{cfg.patrol_started|date(plan.zone)}}</small></div>
+  <div class="line">
+    <a href="/admin/people">{{members|length}} crew account{{'' if members|length==1 else 's'}}</a>
+    {% if pending %}<a href="/admin/people?status=pending">{{pending|length}} pending approval →</a>{% endif %}
+  </div>
 </section>
-<section class="panel stack">
-  <h2>End patrol</h2>
-  {% if members %}
-  <p>Save the patrol database and signed PDFs together in a verified ZIP. The database includes any available service estimates and infrastructure totals. Crew will sign out and register again. Administrator logins and the billing cycle continue.</p>
-  <details><summary>Review and close patrol</summary>
-    <form class="stack" method="post" action="/admin/settings">{{action("retire")}}
-      <input type="hidden" name="current" value="{{cfg.patrol}}">
-      <label>Archive name (optional)<input name="label" maxlength="80" placeholder="Use the closing date and time"></label>
-      <small>After closing, agreements are available only in the complete ZIP. This cannot be undone from the console.</small>
-      <label>Type END PATROL to confirm<input name="confirm" autocomplete="off" required></label>
-      <button class="danger">End patrol and save ZIP</button>
-    </form>
-  </details>
-  {% else %}<p>There are no crew accounts to archive. The next registration belongs to the current patrol.</p>{% endif %}
-</section>
-</div>
-<section class="panel" id="archives" data-refresh="archives">
-  <h2>Patrol archives</h2>
+
+{% call disclosure('Current signed agreements', id='receipts', meta=receipts|length ~ (' PDF' if receipts|length == 1 else ' PDFs')) %}
+  {% if receipts %}<input id="search" type="search" aria-label="Filter signed agreements" placeholder="Find a crew member">{% endif %}
+  <div>
+  {% for item in receipts %}
+  <div class="row" data-search="{{item.full_name}} {{item.username}}">
+    <div><b>{{item.full_name}}</b> {% if item.is_sample %}<span class="tag">Simulated</span>{% endif %}<small>{{item.username}} · Signed {{item.accepted_at|date(plan.zone)}}</small></div>
+    <a href="/record/{{item.id}}/{{item.version}}.pdf" download>Download PDF · v{{item.version}}</a>
+  </div>
+  {% else %}<p>Signed agreements will appear here until you close the patrol.</p>{% endfor %}
+  </div>
+{% endcall %}
+
+{% call disclosure('Patrol archives', id='archives', refresh='archives', meta=archives|length ~ ' saved') %}
+  <div>
   {% if archives %}<p>Each ZIP contains personal information. Store downloaded copies securely.</p>{% endif %}
   {% for item in archives %}
   <article class="row">
@@ -44,13 +40,19 @@
     </details>
   </article>
   {% else %}<p>Completed patrols will appear here as downloadable ZIP files.</p>{% endfor %}
-</section>
-<section class="panel">
-  <div class="line"><h2>Current signed agreements</h2>{% if receipts %}<input id="search" type="search" aria-label="Filter signed agreements" placeholder="Find a crew member">{% endif %}</div>
-  {% for item in receipts %}
-  <div class="row" data-search="{{item.full_name}} {{item.username}}">
-    <div><b>{{item.full_name}}</b> {% if item.is_sample %}<span class="tag">Test</span>{% endif %}<small>{{item.username}} · Signed {{item.accepted_at|date(plan.zone)}}</small></div>
-    <a href="/record/{{item.id}}/{{item.version}}.pdf" download>Download PDF · v{{item.version}}</a>
   </div>
-  {% else %}<p>Signed agreements will appear here until you close the patrol.</p>{% endfor %}
-</section>
+{% endcall %}
+
+{% if members %}
+  {% call disclosure('Review and close patrol', id='close-patrol') %}
+    <p>Closing signs out crew and requires them to register again. Administrator logins and the billing cycle continue.</p>
+    <p>The ZIP contains the patrol database, usage records and signed agreements. Keep it secure.</p>
+    <form class="stack" method="post" action="/admin/settings">{{action("retire")}}
+      <input type="hidden" name="current" value="{{cfg.patrol}}">
+      <label>Archive name (optional)<input name="label" maxlength="80" placeholder="Use the closing date and time"></label>
+      <small>After closing, agreements are available only in the complete ZIP. This cannot be undone from the console.</small>
+      <label>Type END PATROL to confirm<input name="confirm" autocomplete="off" required></label>
+      <button class="danger">End patrol and save ZIP</button>
+    </form>
+  {% endcall %}
+{% endif %}

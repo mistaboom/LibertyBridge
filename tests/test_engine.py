@@ -7,7 +7,7 @@ from datetime import datetime
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 
-from libertybridge import collector, state
+from libertybridge import collector, samples, state
 from libertybridge.engine import Engine, Reading
 from libertybridge.grants import Device, Policy
 from tools import bridge_rules as rules
@@ -138,6 +138,25 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.current(), token)
         self.backend.install.assert_called_once()
 
+    def test_v5_timeline_upgrade_retains_usage_and_replaces_legacy_index(self):
+        with state.database(write=True) as db:
+            db.execute("CREATE INDEX time_index ON usage(stamp)")
+            db.execute("DROP INDEX usage_timeline")
+            db.execute("PRAGMA user_version=5")
+            samples.create(db, state.config(db), "tester")
+            before = db.execute("SELECT * FROM usage ORDER BY rowid").fetchall()
+            self.assertTrue(before)
+        state.init()
+        state.init()
+        with state.database() as db:
+            self.assertEqual(before, db.execute("SELECT * FROM usage ORDER BY rowid").fetchall())
+            self.assertFalse(db.execute("PRAGMA index_info(time_index)").fetchall())
+            self.assertEqual(
+                [row[2] for row in db.execute("PRAGMA index_info(usage_timeline)")],
+                ["stamp", "uploaded", "downloaded"],
+            )
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 8)
+
     def test_migrate_v3_without_changing_portal_settings(self):
         with state.database(write=True) as db:
             before = state.config(db)
@@ -157,6 +176,6 @@ class EngineTests(unittest.TestCase):
                 (before["vessel"], before["patrol"], before["plan"]),
                 (cfg["vessel"], cfg["patrol"], cfg["plan"]),
             )
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 5)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 8)
             self.assertIsNone(collector.current_generation(db))
             self.assertEqual(collector.infrastructure_totals(db, cfg), dict(up=0, down=0))

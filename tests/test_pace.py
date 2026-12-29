@@ -1,16 +1,17 @@
 """Billing pace against isolated crew and infrastructure ledgers."""
 
+import itertools
 import sqlite3
 import unittest
 from datetime import UTC, datetime, timedelta, timezone
 
-from libertybridge import collector, pace, state
+from libertybridge import charts, collector, pace, state
 from libertybridge.billing import GB, Plan, cycle_bounds
 
 
 def cycle(plan, when):
     start, end = cycle_bounds(plan, when)
-    return dict(plan=plan, start=start.isoformat(), end=end.isoformat())
+    return {"plan": plan, "start": start.isoformat(), "end": end.isoformat()}
 
 
 class PaceTests(unittest.TestCase):
@@ -61,6 +62,28 @@ class PaceTests(unittest.TestCase):
         self.assertEqual(result.projected, 500 * GB)
         self.assertEqual(result.capacity, 300 * GB)
 
+    def test_personal_graph_scopes_usage_and_pace_by_person(self):
+        now = self.start + timedelta(days=3)
+        self.db.executemany(
+            "INSERT INTO usage VALUES (?,?,?,?,?)",
+            [(1, 1, self.cfg["start"], GB, GB), (1, 2, now.isoformat(), GB, 0),
+             (2, 3, now.isoformat(), GB, GB)],
+        )
+        self.db.execute("INSERT INTO infrastructure_usage VALUES (?,0,?)", (now.isoformat(), GB))
+        account = {"person": 1, "quota_mode": "custom", "custom_bytes": 20 * GB}
+        result = pace.personal_report(self.db, self.cfg, account, now=now)
+        self.assertEqual([p.used for p in result.points], [0, 2 * GB, 2 * GB, 3 * GB])
+        self.assertEqual(result.target, 2 * GB)
+        self.assertEqual(charts.chart(result, "UTC")["markers"][-1]["delta"], "1.00 GB above pace")
+        account["quota_mode"] = "unlimited"
+        for person, expected in ((None, 0), (1, 3 * GB)):
+            account["person"] = person
+            result = pace.personal_report(self.db, self.cfg, account, now=now)
+            self.assertEqual(result.used, expected)
+            self.assertIsNone(result.capacity)
+            self.assertTrue(all(p.target is None for p in result.points))
+            self.assertIsNone(charts.chart(result, "UTC")["guide"])
+
     def test_half_open_cycle_and_no_future_data(self):
         tick = timedelta(microseconds=1)
         end = datetime.fromisoformat(self.cfg["end"])
@@ -105,7 +128,7 @@ class PaceTests(unittest.TestCase):
                 result = self.reading(now)
                 marks = [p.stamp for p in result.points]
                 self.assertEqual(len(set(marks)), 18)
-                self.assertIn(timedelta(hours=hours), [b - a for a, b in zip(marks, marks[1:])])
+                self.assertIn(timedelta(hours=hours), [b - a for a, b in itertools.pairwise(marks)])
                 self.assertEqual(marks[-1], now)
                 self.assertEqual(marks[-2].minute, 30)
                 for point in result.points:

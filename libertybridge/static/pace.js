@@ -1,32 +1,32 @@
-// Read the same figures as the accessible table. All calculations stay server-side.
+// The server supplies the same cumulative readings to both chart layouts.
 function setupPace(card) {
   const plot = card.querySelector(".pace-plot");
   const tip = plot.querySelector(".pace-tip");
-  const rows = Array.from(card.querySelectorAll("tr[data-x]"));
+  const rows = JSON.parse(plot.dataset.markers);
   const last = rows.length - 1;
   const cursor = plot.querySelector(".pace-cursor");
   const actual = plot.querySelector(".pace-used");
   const expected = plot.querySelector(".pace-expected");
-  const series = card.dataset.source === "sample" ? "Sample" : "Actual";
   let position = last;
 
   function show(index, hidden = false) {
     position = Math.max(0, Math.min(last, index));
-    const row = rows[position];
-    const {x, used, guide} = row.dataset;
-    const [stamp, amount, target, delta] = Array.from(row.cells, cell => cell.textContent);
+    const {x, y, guide, label, used, target, delta} = rows[position];
     cursor.setAttribute("x1", x + "%");
     cursor.setAttribute("x2", x + "%");
     actual.setAttribute("cx", x + "%");
-    actual.setAttribute("cy", used + "%");
-    expected.setAttribute("cx", x + "%");
-    expected.setAttribute("cy", guide + "%");
-    const lines = [stamp, series + " · " + amount, "Even pace · " + target, delta];
+    actual.setAttribute("cy", y + "%");
+    const lines = [label, "Used · " + used];
+    if (expected) {
+      expected.setAttribute("cx", x + "%");
+      expected.setAttribute("cy", guide + "%");
+      lines.push("Even pace · " + target, delta);
+    }
     plot.setAttribute("aria-valuenow", position);
     plot.setAttribute("aria-valuetext", lines.join(", "));
     tip.hidden = hidden;
     tip.classList.toggle("on-right", Number(x) < 50);
-    tip.classList.toggle("at-bottom", Number(used) < 50);
+    tip.classList.toggle("at-bottom", Number(y) < 50);
     lines.forEach((text, i) => { tip.children[i].textContent = text; });
   }
 
@@ -40,7 +40,7 @@ function setupPace(card) {
   function select(event) {
     const box = plot.getBoundingClientRect();
     const pct = (event.clientX - box.left) * 100 / box.width;
-    const distance = i => Math.abs(Number(rows[i].dataset.x) - pct);
+    const distance = i => Math.abs(Number(rows[i].x) - pct);
     show(rows.reduce((best, _, i) => distance(i) <= distance(best) ? i : best, 0));
   }
   plot.addEventListener("pointermove", select);
@@ -59,13 +59,13 @@ function setupPace(card) {
     show(keys[e.key], e.key === "Escape");
   });
 }
-setupPace(document.querySelector(".pace"));
+document.querySelectorAll(".pace").forEach(setupPace);
 document.addEventListener("lb:updated", event => {
   const card = event.detail.current.querySelector(".pace");
   if (card) setupPace(card);
 });
 document.addEventListener("pointerdown", event => {
   if (!event.target.closest(".pace-plot")) {
-    document.querySelector(".pace-plot")?.dispatchEvent(new Event("lb:dismiss"));
+    document.querySelectorAll(".pace-plot").forEach(plot => plot.dispatchEvent(new Event("lb:dismiss")));
   }
 });

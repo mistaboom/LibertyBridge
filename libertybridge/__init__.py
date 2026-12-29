@@ -1,3 +1,3 @@
-"""LibertyBridge single-interface preview."""
+"""LibertyBridge portal and optional transparent bridge workers."""
 
-__version__ = "0.10.0"
+__version__ = "0.13.0"

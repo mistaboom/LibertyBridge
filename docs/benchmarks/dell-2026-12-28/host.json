@@ -1,0 +1,8 @@
+{
+  "one_second_samples": 97,
+  "host_cpu_excluding_idle_iowait_mean_percent": 24.6,
+  "host_cpu_peak_percent": 73.8,
+  "peak_package_temperature_c": 82,
+  "minimum_available_memory_mib": 14131,
+  "maximum_swap_mib": 0
+}

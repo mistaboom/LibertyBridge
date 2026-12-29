@@ -27,7 +27,7 @@ class Policy:
     devices: tuple[Device, ...]
 
 
-def _exceptions(db):
+def exceptions(db):
     networks, infrastructure = set(), set()
     for category, address in db.execute("SELECT category,address FROM policy"):
         if category == "network":
@@ -98,7 +98,7 @@ def freeze(db: sqlite3.Connection, bindings: dict[str, int], *, cfg=None) -> Pol
     stamp = datetime.fromisoformat(state.now())
     if not datetime.fromisoformat(cfg["start"]) <= stamp < datetime.fromisoformat(cfg["end"]):
         raise ValueError("Billing cycle changed during snapshot")
-    networks, infrastructure = _exceptions(db)
+    networks, infrastructure = exceptions(db)
     observations = _observations(bindings, infrastructure)
     devices, pools = [], {}
     for device, mac in sorted(observations.items()):

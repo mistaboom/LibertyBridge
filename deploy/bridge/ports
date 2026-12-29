@@ -1,0 +1,109 @@
+#!/bin/bash
+# Opt-in ifupdown pre-up hook. Never move an addressed port.
+set -eu
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+br=br-lb
+mode=${1:-boot}
+if [[ "$mode" == boot && ${IFACE:-} != "$br" ]]; then exit 0; fi
+[[ $EUID == 0 ]] || { echo 'Run as root.' >&2; exit 1; }
+cd /etc/libertybridge-ports
+exec 9>.lock
+flock -w 10 9
+fail() { echo "$*" >&2; exit 1; }
+read -r router router_mac <router
+read -r lan lan_mac <lan
+for dev in "$router" "$lan"; do
+    [[ $dev =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,14}$ && $dev != "$br" && $dev != lo ]] || fail 'Invalid port name'
+done
+for mac in "$router_mac" "$lan_mac"; do
+    [[ $mac =~ ^([0-9a-f]{2}:){5}[0-9a-f]{2}$ ]] || fail 'Invalid hardware address'
+done
+[[ $router != "$lan" && $router_mac != "$lan_mac" ]] || fail 'Need two distinct ports'
+
+check_port() {
+    local port=$1 mac=$2
+    [[ $(cat "/sys/class/net/$port/address") == "$mac" ]] || fail "Unexpected or missing $port"
+    [[ ! -e /sys/class/net/$port/master || -e /sys/class/net/$br/brif/$port ]] || fail "Port $port already in use"
+    [[ -z $(ip -o address show dev "$port" scope global) ]] || fail "Port $port still has an IP address"
+}
+check_bridge() {
+    [[ -d /sys/class/net/$br/bridge && $(cat "/sys/class/net/$br/address") == "$router_mac" ]] || fail 'Unexpected bridge'
+    [[ $(cat "/sys/class/net/$br/ifalias") == LibertyBridge ]] || fail 'Unmanaged bridge'
+    for port in /sys/class/net/$br/brif/*; do
+        [[ ! -e "$port" || ${port##*/} == "$router" || ${port##*/} == "$lan" ]] || fail 'Unexpected bridge member'
+    done
+}
+attach_port() {
+    local port=$1 role=$2
+    ip link set dev "$port" alias "LibertyBridge $role"
+    ip link set dev "$port" addrgenmode none
+    ip link set dev "$port" mtu 1500
+    ip link set dev "$port" master "$br"
+    ip link set dev "$port" up
+}
+wait_for_port() {
+    for ((i=0; i<75; i++)); do
+        [[ -e /sys/class/net/$1 ]] && return 0
+        sleep 0.2
+    done
+    return 1
+}
+case "$mode" in
+    boot|upstream)
+        wait_for_port "$router" || fail 'Router interface missing'
+        check_port "$router" "$router_mac"
+        if [[ ! -e /sys/class/net/$br ]]; then
+            ip link add name "$br" address "$router_mac" type bridge \
+                stp_state 0 vlan_filtering 0 mcast_snooping 0
+            ip link set dev "$br" alias LibertyBridge
+        fi
+        check_bridge
+        # The router and switch own VLAN membership. Preserve tags end to end.
+        ip link set dev "$br" type bridge vlan_filtering 0
+        attach_port "$router" router
+        ip link set dev "$br" up
+        if [[ "$mode" == boot && -f lan-enabled ]]; then
+            # Restore only the pair explicitly armed at commissioning.
+            if cmp -s lan-enabled <(cat router lan) && wait_for_port "$lan"; then
+                set +e
+                ( set -e; check_port "$lan" "$lan_mac"; attach_port "$lan" LAN )
+                rc=$?
+                set -e
+                if (( rc != 0 )); then echo 'LAN unavailable. Retaining management.' >&2; fi
+            else
+                echo 'LAN unavailable or profile changed. Retaining management.' >&2
+            fi
+        fi
+        ;;
+    arm-lan)
+        check_bridge
+        check_port "$router" "$router_mac"
+        check_port "$lan" "$lan_mac"
+        [[ -d /sys/class/net/$br/brif/$router && ! -e /sys/class/net/$lan/master ]] || fail 'Unexpected port membership'
+        [[ $(cat "/sys/class/net/$router/carrier") == 1 ]] || fail 'Router side is disconnected'
+        # Require a tested, administratively up port and a physically disconnected cable.
+        [[ $(cat "/sys/class/net/$lan/carrier") == 0 && $(cat "/sys/class/net/$lan/carrier_up_count") -gt 0 ]] || fail 'Unplug the tested LAN cable first'
+        attach_port "$lan" LAN
+        cat router lan >.arm
+        mv -T .arm lan-enabled
+        ;;
+    disarm-lan)
+        check_bridge
+        rm -f lan-enabled
+        if [[ -e /sys/class/net/$br/brif/$lan ]]; then
+            check_port "$lan" "$lan_mac"
+            ip link set dev "$lan" nomaster
+            ip link set dev "$lan" down
+        fi
+        ;;
+    status)
+        printf 'Router %s (%s)\nLAN    %s (%s)\n' "$router" "$router_mac" "$lan" "$lan_mac"
+        if [[ -f lan-enabled ]]; then echo 'LAN passthrough armed'; else echo 'LAN passthrough disabled'; fi
+        ip -br address
+        bridge link
+        printf 'VLAN filtering on bridge (0 passes tags unchanged): '
+        cat "/sys/class/net/$br/bridge/vlan_filtering"
+        ;;
+    *) fail 'Choose status, upstream, arm-lan or disarm-lan' ;;
+esac

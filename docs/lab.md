@@ -26,6 +26,12 @@ phone   laptop   second member   guest   infrastructure
 
 Both TCP targets are on the far side of the bridge for testing routed local services. The illustration represents two addresses on one test server. Same-segment traffic that never reaches the bridge needs no forwarding decision.
 
+## Performance tests
+
+Use the same isolation checks for the optional [performance runs](performance.md). The launcher accepts one mode at a time. `--sustain` targets 10 Gb/s simultaneously in each direction for 30 seconds. `--packets` limits virtual TCP segmentation and repeats the test with a small maximum segment size. `--throughput` includes free local transfers, paced and unpaced transfers, a larger roster and the segment-size trials. The 280 and 1,120 entries are policies for the entire roster. Four devices actively transfer data. The software bridge reports TCP payload rate separately from metered IP bytes.
+
+The portal test creates a new loopback HTTPS server with a temporary certificate, users and sessions. `--meter` adds independent synthetic counter updates to that same test database. `--overlap` starts the authentication bursts during the mixed phase. The portal and ledger tools accept no network target. Run them as a regular user in a private, disk-backed temporary directory when measuring storage.
+
 ## Acceptance checks
 
 - Install a full-sized test policy for 140 people and 280 devices before creating ports. Verify the kernel's shared quota count and directional counters. This measures policy capacity. The packet tests use five virtual clients.
@@ -54,7 +60,24 @@ The offline [classifier](../libertybridge/classify.py) accepts an initial HTTP/1
 
 The [captive portal API](https://www.rfc-editor.org/rfc/rfc8908.html) is exercised in process against verified test bindings. A capped, admitted attachment receives its remaining shared bytes. An unknown or blocked attachment sees a captive state. The LAN listener has no active API endpoint. [Discovery](https://www.rfc-editor.org/rfc/rfc8910.html) still requires network configuration, a trusted HTTPS endpoint, verified identity and a current forwarding state.
 
-The separate scale fixture runs 168 hourly readings for each of 280 devices in a temporary database. It measures data storage and page rendering. At sustained 15-second sampling, 280 continuously active devices could produce 48,384,000 usage rows in 30 days before service estimates. Design and test bounded aggregation, recovery and retention before enabling continuous collection.
+The separate scale fixture runs 168 hourly readings for each of 280 devices in a temporary database. It measures data storage and page rendering.
+
+## Sustained accounting and storage
+
+Run these comparisons as an ordinary user. Set `TMPDIR` to a private location on the filesystem you want to measure if the system normally keeps temporary files in RAM. The harness creates a new temporary database for each run and removes it on exit.
+
+```sh
+python3 -B -m tools.ledger_stress --history-hours 672
+python3 -B -m tools.ledger_stress --history-hours 672 --aggregate
+```
+
+Each run starts with 28 days of hourly history for 140 people with two devices each. The harness then feeds the accounting engine 120 sets of synthetic cumulative counters as quickly as possible. Each set advances the test clock by five seconds at 10 Gb/s combined, or 6.25 GB. Half of those bytes go to one shared allowance and 1% to infrastructure. The remaining users are unlimited. Two concurrent readers check that account totals and the collector position agree. The run checks both directions for every device, stale and simultaneous retries, shared exhaustion, a held billing boundary and the following cycle. No packets are sent. The configured rate describes byte counts and cannot establish network throughput.
+
+The JSON gives checkpoint latency through commit, concurrent read latency, the number of writes taking at least five seconds, new device usage rows and main database file growth. Timing excludes initial data generation and final verification. The sample sets represent ten minutes and 750 GB at default settings. Increase `--users`, `--devices` (per person), `--checkpoints`, `--readers` or `--gbps` to vary the workload. The tool bounds each run to two million device samples including history.
+
+Exact storage remains the default. At five-second checkpoints, 280 continuously busy devices would add 145,152,000 device rows in 30 days. The opt-in `Engine(backend, aggregate=True)` mode keeps exact cumulative counters and combines unclassified deltas for the same device into hourly rows in the same transaction. A stable uninterrupted run can approach 201,600 device rows in 30 days. A change of controller, generation, policy, local calendar day or provider reporting window can start additional rows. Infrastructure stays exact. Retention for closed generations and old usage still needs an operational policy.
+
+Use aggregation only when this collector is the sole source of usage for the devices. Bucket timestamps represent the first delta, so a historical query partway through a bucket may include later bytes in that bucket. Keep exact mode for timestamp-level audits, independent meter imports and service attribution. No mode purges existing records. The portal preview has no continuous collector.
 
 ## Earlier standalone smoke test
 

@@ -90,7 +90,7 @@ def export_zip(db, target) -> int:
 # Create a fresh analysis database. Copying the live file and deleting rows
 # would risk disclosing credentials, free pages and unrelated patrol archives.
 # Each destination table doubles as an explicit allowlist of source columns.
-_FORMAT = 2
+_FORMAT = 3
 _CURRENT = "EXISTS (SELECT 1 FROM settings WHERE patrol=:patrol)"
 _MEMBERS = "SELECT id FROM accounts WHERE patrol=:patrol"
 _TABLES = {
@@ -128,6 +128,11 @@ _TABLES = {
            uploaded INTEGER, downloaded INTEGER, PRIMARY KEY(person, device, stamp, service),
            FOREIGN KEY(person,device,stamp) REFERENCES usage(person,device,stamp)""",
         f"device IN (SELECT id FROM devices WHERE account IN ({_MEMBERS}))",
+    ),
+    "traffic_hours": (
+        """patrol INTEGER, window TEXT, stamp TEXT, category TEXT, service TEXT,
+           uploaded INTEGER, downloaded INTEGER, PRIMARY KEY(patrol,window,category,service)""",
+        "patrol=:patrol",
     ),
     "infrastructure_usage": (
         "stamp TEXT PRIMARY KEY, uploaded INTEGER, downloaded INTEGER",

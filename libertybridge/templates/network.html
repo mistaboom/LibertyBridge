@@ -1,19 +1,59 @@
-{% if applied %}<p role="status" class="notice">Network files verified. Static DNS changes apply immediately. IP and route changes take effect at the next boot.</p>{% endif %}
+{% from 'sections.html' import disclosure %}
+{% if applied %}
+  <p role="status" class="notice">Network files verified. Static DNS changes apply immediately. IP and route changes take effect at the next boot.</p>
+{% endif %}
 {% include "policy.html" %}
-<div id="network-draft" data-refresh="network-draft">
-{% include "ipconfig.html" %}
-{% if host %}<section class="panel stack"><h2>Appliance configuration</h2>
-<div class="line">Address at boot <b>{{(host.config.address ~ '/' ~ host.config.prefix) if host.config.mode=='static' else 'DHCP'}}</b></div>
-<div class="line">Gateway <b>{{host.config.gateway or 'Automatic or unset'}}</b></div>
-<div class="line">Configured DNS <b>{{host.config.nameservers|join(', ') or 'System managed'}}</b></div>
-{% if draft %}
-<form method="post" data-navigate action="/admin/apply-network" class="stack">{{csrf()}}
-<input type="hidden" name="revision" value="{{host.revision}}">
-<input type="hidden" name="draft" value="{{draft.to_json()}}">
-<p class="warning">Review the saved draft above before applying it. Specified DNS servers change immediately. An address or gateway change takes effect at the next boot and can affect SSH and the portal. Changing the IP requires trusting a new portal certificate. Have local console access available.</p>
-<label class="check"><input type="checkbox" name="confirm" value="yes" required>I reviewed the saved settings and want to update this appliance.</label>
-<label>Current administrator password<input type="password" name="current_password" required autocomplete="current-password" maxlength="128"></label>
-<button>Apply saved network settings</button></form>
-{% endif %}</section>
-{% else %}<p class="notice">This installation supports saved drafts only. Automatic application requires the supported single-interface Debian configuration.</p>{% endif %}
-</div>
+
+{% if monitoring %}
+  {% set address_rule = 'Hardware address required' if traffic.hardware_only else 'Private addresses allowed' %}
+  {% call disclosure('Device addresses', id='address-policy', meta=address_rule, refresh='address-policy') %}
+    <p>In quota mode, requiring a hardware address blocks fixed and rotating private MACs. This check can flag virtual adapters and cannot verify a factory address. Infrastructure bypasses still apply.</p>
+    <form method="post" class="stack" action="/admin/address-policy" data-saved="Address policy updated">
+      {{csrf()}}<input type="hidden" name="previous" value="{{traffic.hardware_only|int}}">
+      <label>In quota mode
+        <select name="hardware_only">
+          <option value="1" {% if traffic.hardware_only %}selected{% endif %}>Require hardware address</option>
+          <option value="0" {% if not traffic.hardware_only %}selected{% endif %}>Allow private addresses</option>
+        </select>
+      </label>
+      <label>Current administrator password<input type="password" name="password" autocomplete="current-password" required></label>
+      <button>Save address policy</button>
+    </form>
+  {% endcall %}
+{% endif %}
+
+{% macro settings_summary(title, config) %}
+  <div class="stack">
+    <h3>{{title}}</h3>
+    <div class="line">Address at boot <b>{{(config.address ~ '/' ~ config.prefix) if config.mode=='static' else 'DHCP'}}</b></div>
+    <div class="line">Gateway <b>{{config.gateway or 'Automatic or unset'}}</b></div>
+    <div class="line">DNS <b>{{config.nameservers|join(', ') or 'System managed'}}</b></div>
+  </div>
+{% endmacro %}
+
+{% set network_status = 'Saved draft' if draft else cfg.interface or 'Drafts only' %}
+{% call disclosure('Appliance IP and DNS', id='network-draft', meta=network_status, opened=draft, refresh='network-draft') %}
+  <div id="appliance-network" class="stack">
+    {% if not host %}
+      <p>This installation supports drafts only. Copy the saved settings to configure the network manually.</p>
+    {% elif not draft %}
+      {{settings_summary('Installed settings · ' ~ cfg.interface, host.config)}}
+    {% endif %}
+    {% include "ipconfig.html" %}
+  </div>
+  {% if host and draft %}
+    <div class="grid">
+      {{settings_summary('Installed settings · ' ~ cfg.interface, host.config)}}
+      {{settings_summary('Saved draft', draft)}}
+    </div>
+    <form method="post" data-navigate action="/admin/apply-network" class="stack">{{csrf()}}
+      <input type="hidden" name="revision" value="{{host.revision}}">
+      <input type="hidden" name="draft" value="{{draft.to_json()}}">
+      <h3>Apply saved draft</h3>
+      <p class="warning">Static DNS changes apply immediately. IP and gateway changes take effect at the next boot and can interrupt SSH and portal access. A new IP requires trusting a new portal certificate. Keep local console access available.</p>
+      <label class="check"><input type="checkbox" name="confirm" value="yes" required>I reviewed the saved settings and want to update this appliance.</label>
+      <label>Current administrator password<input type="password" name="current_password" required autocomplete="current-password" maxlength="128"></label>
+      <button>Apply saved network settings</button>
+    </form>
+  {% endif %}
+{% endcall %}

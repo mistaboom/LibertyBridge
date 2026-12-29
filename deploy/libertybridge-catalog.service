@@ -1,0 +1,37 @@
+[Unit]
+Description=LibertyBridge weekly policy catalog refresh
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/libertybridge-ports/lan-enabled
+
+[Service]
+Type=oneshot
+User=libertybridge-catalog
+Group=libertybridge
+WorkingDirectory=/opt/libertybridge/current
+StateDirectory=libertybridge-catalog
+StateDirectoryMode=0750
+UMask=0027
+ExecStart=/usr/bin/python3 -B -s -E -m libertybridge.catalog_update
+TimeoutStartSec=30min
+Nice=15
+CPUQuota=40%
+MemoryMax=320M
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/var/lib/libertybridge -/etc/libertybridge-crew -/etc/libertybridge-ports
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK

@@ -1,6 +1,6 @@
 # Morale network access agreement
 
-The editable wording in [terms.py](../libertybridge/terms.py) is a draft for the cutter to review. The administrator can edit and publish versions under **Agreement**. Under **Cutter settings**, renaming the vessel also publishes a new version. Existing receipts keep their original version and vessel. Unchanged bundled text from version 0.1 upgrades to a new version, and existing customized wording stays in place.
+The editable wording in [terms.py](../libertybridge/terms.py) is a draft for the cutter to review. The administrator can edit and publish versions under **Agreement**. Under **Vessel & services**, renaming the vessel also publishes a new version. Existing receipts keep their original version and vessel. Unchanged bundled text from version 0.1 upgrades to a new version, and existing customized wording stays in place.
 
 The reference was the Coast Guard's publicly posted [CG-5500A, Automated Information Systems User Acknowledgement, November 2013](https://www.atlanticarea.uscg.mil/Portals/7/Seventh_District/sectJacksonville/Reserves/Forms/AIS_User_Acknowledgement_Form.pdf?ver=2017-12-29-105127-097). The form addresses access authorization, safeguarding credentials, protecting information, misuse and personal accountability. The [Petaluma wireless internet instruction](https://www.forcecom.uscg.mil/Portals/3/Documents/TCP/command/Wireless%20Internet%20Local%20Usage%20Policy%20TRACENPETINST%205500.13.pdf) provides an example of a separate local wireless use policy.
 

@@ -53,7 +53,8 @@ for _ in {1..30}; do
     if /usr/bin/python3 -IB -c 'import http.client as h,json
 c=h.HTTPConnection("127.0.0.1",8787,timeout=2)
 c.request("GET","/health")
-assert json.load(c.getresponse())==dict(status="ok",mode="preview",enforcement=False)' 2>/dev/null && systemctl is-active --quiet libertybridge; then
+body=json.load(c.getresponse())
+assert body["status"] in ("ok","degraded") and body["mode"] in ("preview","monitor","quota","block","unknown")' 2>/dev/null && systemctl is-active --quiet libertybridge; then
         if ! "$app_only"; then systemctl start libertybridge-backup.timer; fi
         /usr/local/sbin/libertybridge status
         exit 0

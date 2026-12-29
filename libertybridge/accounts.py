@@ -4,6 +4,7 @@ import re
 import secrets
 import sqlite3
 import time
+from dataclasses import dataclass
 from decimal import Decimal
 
 from .agreements import render_pdf, validate_signature
@@ -17,7 +18,7 @@ from .identity import (
     verify_password,
 )
 from .identity import text as text
-from .state import audit, digest, now
+from .state import allowance, audit, digest, now
 
 
 def capacity(value, unit):
@@ -131,7 +132,13 @@ def insert_pending(db, cfg, f, credential, *, administrator=None):
 
 
 def register(db, cfg, f, *, sample=False):
-    account = insert_pending(db, cfg, f, password_hash(f))
+    return register_hashed(db, cfg, f, password_hash(f), sample=sample)
+
+
+def register_hashed(db, cfg, f, credential, *, sample=False):
+    """Complete a registration with the hash produced by identity.password_hash."""
+    check(credential, "A password is required.")
+    account = insert_pending(db, cfg, f, credential)
     if sample:
         db.execute("UPDATE accounts SET is_sample=1 WHERE id=?", (account["id"],))
     accept(db, account, cfg["terms"], f)
@@ -139,12 +146,20 @@ def register(db, cfg, f, *, sample=False):
     return account
 
 
-def authenticate(db, cfg, form):
-    user = db.execute(
+def login_record(db, cfg, form):
+    return db.execute(
         "SELECT * FROM accounts WHERE username=? AND patrol=? AND administrator IS NULL",
         (login_name(form), cfg["patrol"]),
     ).fetchone()
+
+
+def authenticate(db, cfg, form):
+    user = login_record(db, cfg, form)
     verify_password(user["password_hash"] if user else None, form.get("password", ""))
+    return require_available(user)
+
+
+def require_available(user):
     check(
         user["status"] in ("active", "pending"),
         "Account unavailable. Contact the administrator.",
@@ -173,46 +188,107 @@ def create_person(db, uid):
     ).lastrowid
 
 
-def matching_people(db, cfg, applicant):
-    """The same identity options must be used for the review form and its submission."""
+def _identity_options(db, cfg, applicant=None):
+    """Share review options between the whole queue and a single approval."""
+    patrol = cfg["patrol"]
+    if applicant is None:
+        condition = """(p.name_key, p.is_sample) IN
+            (SELECT name_key, is_sample FROM accounts WHERE patrol=? AND status='pending')"""
+        params = (patrol, patrol)
+    else:
+        condition = "p.name_key=? AND p.is_sample=?"
+        params = (patrol, applicant["name_key"], applicant["is_sample"])
     return db.execute(
-        """SELECT p.id,p.full_name,a.username,a.status
-           FROM people p LEFT JOIN accounts a ON a.person=p.id AND a.patrol=?
-           WHERE p.name_key=? AND p.is_sample=?
-             AND p.id NOT IN (SELECT person FROM admin_people)
-           ORDER BY p.id""",
-        (cfg["patrol"], applicant["name_key"], applicant["is_sample"]),
-    ).fetchall()
+        f"""SELECT p.id,p.full_name,a.username,a.status,p.name_key,p.is_sample
+            FROM people p LEFT JOIN accounts a ON a.person=p.id AND a.patrol=?
+            WHERE {condition} AND p.id NOT IN (SELECT person FROM admin_people)
+            ORDER BY p.id""",
+        params,
+    )
+
+
+def matching_people(db, cfg, applicant):
+    return _identity_options(db, cfg, applicant).fetchall()
+
+
+def directory_details(db, cfg, members):
+    """Populate the current patrol directory with a bounded number of queries."""
+    versions = {}
+    for uid, version in db.execute(
+        """SELECT account,version FROM acceptance JOIN accounts ON accounts.id=account
+           WHERE patrol=? ORDER BY version DESC""",
+        (cfg["patrol"],),
+    ):
+        versions.setdefault(uid, []).append(version)
+    # Aggregate over the person, preserving earlier patrol traffic in this cycle.
+    # The two signed 64-bit direction sums can jointly exceed SQLite's
+    # integer range. Add them in Python, as on the individual dashboard.
+    totals = db.execute(
+        """SELECT a.id, sum(u.uploaded), sum(u.downloaded)
+           FROM accounts a CROSS JOIN usage u
+           WHERE a.patrol=? AND u.person=a.person AND u.stamp>=? AND u.stamp<?
+           GROUP BY a.id""",
+        (cfg["patrol"], cfg["start"], cfg["end"]),
+    )
+    used = {uid: up + down for uid, up, down in totals}
+    prior = {}
+    if any(a["status"] == "pending" for a in members):
+        for option in _identity_options(db, cfg):
+            prior.setdefault((option["name_key"], option["is_sample"]), []).append(option)
+    for a in members:
+        a["balance"] = dict(used=used.get(a["id"]) or 0, limit=allowance(cfg, a))
+        a["versions"] = versions.get(a["id"], [])
+        a["signed"] = cfg["terms"]["version"] in a["versions"]
+        if a["status"] == "pending":
+            a["prior"] = prior.get((a["name_key"], a["is_sample"]), [])
+    return request_matches(members)
+
+
+@dataclass(frozen=True)
+class _Matches:
+    """Share the candidate lists. A summary needs only the first match and count."""
+
+    applicant: dict
+    group: tuple[list, list]
+    exact: tuple[list, list]
+
+    def __len__(self):
+        return len(self.group[0]) + len(self.group[1]) - 1
+
+    def __iter__(self):
+        # Existing identities precede other requests. Within each group give
+        # exact matches priority and never compare a request against itself.
+        name = self.applicant["full_name"].casefold()
+        for group, exact in zip(self.group, self.exact, strict=True):
+            for other in exact:
+                if other["id"] != self.applicant["id"]:
+                    yield dict(other, exact=True)
+            for other in group:
+                if other["full_name"].casefold() != name:
+                    yield dict(other, exact=False)
+
+    def __getitem__(self, index):
+        return next(iter(self)) if index == 0 else list(self)[index]
 
 
 def request_matches(members):
-    """Flag open requests against other current accounts, keeping synthetic data separate.
-
-    This is an advisory comparison. Only matching_people supplies identities to link.
-    A match from an earlier patrol alone may indicate a returning member.
-    """
-    groups = {}
-    for account in members:
-        if account["status"] in ("active", "suspended", "pending"):
-            key = account["is_sample"], account["name_key"]
-            groups.setdefault(key, []).append(account)
+    """Keep advisory flags separate from the identities used by matching_people."""
+    groups, names = {}, {}
+    for account in sorted(members, key=lambda item: item["id"]):
+        if account["status"] not in ("active", "suspended", "pending"):
+            continue
+        group = account["is_sample"], account["name_key"]
+        exact = group, account["full_name"].casefold()
+        pending = account["status"] == "pending"
+        row = {key: account[key] for key in ("id", "full_name", "username", "status")}
+        groups.setdefault(group, ([], []))[pending].append(row)
+        names.setdefault(exact, ([], []))[pending].append(row)
     result = {}
-    for group in groups.values():
-        for applicant in group:
-            if applicant["status"] != "pending":
-                continue
-            matches = []
-            for other in group:
-                if other["id"] == applicant["id"]:
-                    continue
-                match = {key: other[key] for key in ("id", "full_name", "username", "status")}
-                match["exact"] = other["full_name"].casefold() == applicant["full_name"].casefold()
-                matches.append(match)
-            if matches:
-                # Lead with an existing account before other applications.
-                result[applicant["id"]] = sorted(
-                    matches, key=lambda m: (m["status"] == "pending", not m["exact"], m["id"])
-                )
+    for group, candidates in groups.items():
+        for applicant in candidates[1]:
+            if len(candidates[0]) + len(candidates[1]) > 1:
+                exact = group, applicant["full_name"].casefold()
+                result[applicant["id"]] = _Matches(applicant, candidates, names[exact])
     return result
 
 

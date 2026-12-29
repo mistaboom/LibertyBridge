@@ -1,64 +1,31 @@
-{% extends "base.html" %}{% block title %}Admin console{% endblock %}
+{% extends "base.html" %}
+{% block title %}{{heading}} · Administration{% endblock %}
 {% block assets %}
 {% if scope=='overview' %}<link rel="stylesheet" href="/static/pace.css"><script src="/static/pace.js" defer></script>{% endif %}
 {% if scope in ('people','network') %}<script src="/static/table.js" defer></script>{% endif %}
 {% endblock %}
 {% block body %}
-{% set tabs={'overview':'Overview','people':'Accounts','plan':'Data plan','network':'Network','agreement':'Agreement','patrol':'Patrol','site':'Cutter settings','administrators':'Administrators'} %}
-<div class="eyebrow">Administrator &nbsp; / &nbsp; {{session.operator}} &nbsp; / &nbsp; Current patrol</div>
-<h1>{{tabs[scope]}}</h1>
-<nav id="admin-tabs" class="tabs" aria-label="Admin pages">{% for tab,label in tabs.items() %}
-<a href="/admin{{'' if tab=='overview' else '/'~tab}}" {% if tab==scope %}aria-current="page"{% endif %}>{{label}}{% if tab=='people' and pending %} <span class="pending-count" aria-label="{{pending|length}} pending">{{pending|length}}</span>{% endif %}</a>{% endfor %}</nav>
-{% if saved %}<p data-saved-banner role="status" class="notice">Changes saved.</p>{% endif %}
-{% if test_count and scope=='overview' %}<p class="notice">Recorded totals include {{test_count}} test account{{'s' if test_count!=1 else ''}} with simulated usage. <a href="/admin/people">Manage test crew</a></p>{% endif %}
-{% if scope=='overview' %}
-<div id="billing-graph" data-refresh="billing-graph">
-{% include "pace.html" %}
-{% if sample %}
-<details class="panel" id="crew-preview"{% if show_example %} open{% endif %}>
-  <summary>Preview a crew member’s service breakdown</summary>
-  <p class="notice">Example only · These figures belong to a fictional crew member.</p>
-  {% with estimates=example %}{% include "estimates.html" %}{% endwith %}
-</details>
-{% endif %}
+<div class="admin-layout">
+  <aside>
+    <button class="secondary menu-toggle" type="button" hidden aria-controls="admin-tabs" aria-expanded="false">Administration</button>
+    <nav id="admin-tabs" class="admin-nav" aria-label="Administration">
+      {% for group, pages in groups.items() %}
+      <div>
+        <div class="eyebrow">{{group}}</div>
+        {% for key, label in pages.items() %}
+        <a href="{{paths[key]}}"{% if key==scope %} aria-current="page"{% endif %}>
+          {{label}}
+          {% if key=='people' and pending %}<span class="pending-count" aria-label="{{pending|length}} pending">{{pending|length}}</span>{% endif %}
+        </a>
+        {% endfor %}
+      </div>
+      {% endfor %}
+    </nav>
+  </aside>
+  <div class="admin-page">
+    <h1>{{heading}}</h1>
+    {% if saved %}<p data-saved-banner role="status" class="notice">Changes saved.</p>{% endif %}
+    {% include scope ~ ".html" %}
+  </div>
 </div>
-<div class="grid stats">
-<div class="panel"><div class="eyebrow">Pending review</div><div class="number">{{pending|length}}</div><a href="/admin/people?status=pending">Review requests →</a></div>
-<div class="panel"><div class="eyebrow">Active accounts</div><div class="number">{{active}}</div><small>{{devices}} registered browser{{'s' if devices!=1 else ''}}</small></div>
-<div class="panel"><div class="eyebrow">Standard allowance</div><div class="number">{{plan.allowance_bytes|gb}} GB</div><a href="/admin/plan">Configure plan →</a></div>
-</div>
-<div class="grid"><section class="panel stack">
-<h2>Plan allocation</h2>
-<div class="line">Capacity <b>{{plan.total_bytes|gb}} GB</b></div>
-<div class="line">Planned users <b>{{plan.users}}</b></div>
-<div class="line">Reserved <b>{{plan.reserve_bytes|gb}} GB</b></div>
-<div class="line">Active capped accounts <b>{{allocated|gb}} GB allotted</b></div>
-{% if unlimited %}<div class="line">Unlimited accounts <b>{{unlimited}}</b></div>{% endif %}
-{% if allocated > plan.total_bytes - plan.reserve_bytes %}<small class="warning">Active allowances exceed the planned crew allocation.</small>{% endif %}
-<small class="panel-foot">Resets {{cfg.end|date(plan.zone)}}</small></section>
-<section class="panel stack">
-<div class="line"><h2>Recorded traffic</h2><span class="tag">Meter offline</span></div>
-<div class="line">Crew traffic <b>{{recorded.crew|volume}}</b></div>
-<div class="line">Infrastructure traffic <b>{{recorded.infrastructure|volume}}</b></div>
-<div class="line">Combined traffic <b>{{recorded.used|volume}}</b></div>
-<small>Single-port preview · Only simulated traffic can be recorded. Network rules apply in the lab.</small>
-<div class="actions panel-foot"><a class="button secondary" href="/admin/network#bypass">Server bypass list</a>
-<a href="/admin/network#simulator">Test a policy decision</a></div></section></div>
-{% include "health.html" %}
-<section class="panel"><h2>Recent activity</h2>{% for item in history %}<div class="row"><b>{{item.event}}</b><small>{{item.actor}} · {{item.stamp|date(plan.zone)}}</small></div>{% endfor %}</section>
-{% elif scope=='administrators' %}{% include "administrators.html" %}
-{% elif scope=='site' %}{% include "site.html" %}
-{% elif scope=='people' %}{% include "people.html" %}
-{% elif scope=='plan' %}{% include "plan.html" %}
-{% elif scope=='network' %}{% include "network.html" %}
-{% elif scope=='agreement' %}
-<section class="panel"><div class="line"><h2>Access agreement · v{{terms.version}}</h2><a href="/terms.pdf" target="_blank">View current PDF</a></div>
-<form method="post" action="/admin/settings" class="stack">{{action("publish")}}
-<input type="hidden" name="version" value="{{terms.version}}">
-<input type="hidden" name="vessel" value="{{cfg.vessel}}"><small>{{cfg.vessel}} · <a href="/admin/site">Change cutter name</a></small>
-<label>Agreement text<textarea name="body" maxlength="12000" rows="16" required>{{terms.body}}</textarea></label>
-<small>The bundled wording is a draft. Review it before use. Before enabling service estimates for real traffic, describe what will be recorded, who can access the records and how long they will be kept. Publishing preserves existing PDFs and requires all crew to sign again. Signed records stay on this Dell.</small>
-<label class="check"><input type="checkbox" name="publish" value="yes" required>I want to require a new signature from every user.</label>
-<button>Publish version {{terms.version+1}}</button></form></section>
-{% elif scope=='patrol' %}{% include "patrol.html" %}
-{% endif %}{% endblock %}
+{% endblock %}

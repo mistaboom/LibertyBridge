@@ -1,0 +1,236 @@
+"""Short-lived, device-specific hints from observed DNS questions and replies.
+
+No active DNS lookup or packet recording. Matched domain hints expire within five minutes.
+An inferred service is for display only, never an input to access or byte counts.
+"""
+
+import re
+import struct
+from collections import OrderedDict
+from hashlib import blake2s
+from ipaddress import ip_address
+
+from . import classify, domain_names
+
+_QUERY_SECONDS = 10
+_MAX_TTL = 300
+_MAX_PENDING = 4096
+_MAX_ADDRESSES = 32768
+_ADDRESS_SIZE = {1: 4, 28: 16}
+_CNAME = 5
+_HEADER = struct.Struct("!6H")
+_QUESTION = struct.Struct("!HH")
+_RECORD = struct.Struct("!HHIH")
+# Include service labels such as _sip._tcp. Never pass binary DNS labels,
+# terminal escapes or embedded separators to a question consumer.
+_QUERY_LABEL = re.compile(rb"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?")
+
+
+def _name(data, offset, starts):
+    """Accept pointers to previously parsed label boundaries only."""
+    labels = []
+    end = None
+    size = 1
+    jumps = 0
+    while offset < len(data):
+        count = data[offset]
+        if count >= 192:
+            target = (count & 63) << 8 | data[offset + 1]
+            jumps += 1
+            if jumps > 16 or target >= offset or target not in starts:
+                raise ValueError
+            starts.add(offset)
+            if end is None:
+                end = offset + 2
+            offset = target
+            continue
+        starts.add(offset)
+        offset += 1
+        if count == 0:
+            return b".".join(labels).lower(), end or offset
+        size += count + 1
+        if count > 63 or size > 255 or offset + count > len(data):
+            raise ValueError
+        label = data[offset:offset + count]
+        if b"." in label:  # A literal dot in a single wire label is not a separator.
+            raise ValueError
+        labels.append(label)
+        offset += count
+    raise ValueError
+
+
+def _parse(data, reply):
+    if not isinstance(data, (bytes, bytearray, memoryview)) or not 12 <= len(data) <= 4096:
+        raise ValueError
+    data = bytes(data)
+    tx, flags, questions, answers, authority, extra = _HEADER.unpack_from(data)
+    if (
+        bool(flags & 0x8000) != reply
+        or flags & 0x7A40  # Nonstandard opcode, truncation or reserved bit.
+        or questions != 1
+        or answers + authority + extra > 64
+        or (not reply and (answers or authority or flags & 15))
+    ):
+        raise ValueError
+    starts = set()
+    question, offset = _name(data, _HEADER.size, starts)
+    qtype, qclass = _QUESTION.unpack_from(data, offset)
+    if (
+        qclass != 1
+        or qtype in (0, 41, 65535)
+        or (reply and qtype not in _ADDRESS_SIZE)
+        or not all(_QUERY_LABEL.fullmatch(part) for part in question.split(b"."))
+    ):
+        raise ValueError
+    offset += _QUESTION.size
+    aliases = {}
+    addresses = {}
+    for index in range(answers + authority + extra):
+        owner, offset = _name(data, offset, starts)
+        kind, group, ttl, size = _RECORD.unpack_from(data, offset)
+        offset += _RECORD.size
+        end = offset + size
+        if end > len(data) or (kind == 41 and ttl >> 24):
+            raise ValueError
+        # Never seed the cache from unrelated glue or authority records.
+        if index < answers and group == 1:
+            if ttl >= 2**31:
+                ttl = 0
+            if kind == _CNAME:
+                target, next_offset = _name(data, offset, starts)
+                if not target or next_offset != end or owner in aliases:
+                    raise ValueError
+                aliases[owner] = target, ttl
+            elif kind == qtype:
+                if size != _ADDRESS_SIZE[kind]:
+                    raise ValueError
+                peer = ip_address(data[offset:end])
+                addresses.setdefault(owner, []).append((peer, ttl))
+        offset = end
+    if offset != len(data):
+        raise ValueError
+    if not reply or flags & 15:
+        return tx, qtype, question, (), "unknown"
+
+    name = question
+    limit = _MAX_TTL
+    services = set()
+    for _ in range(16):
+        services.add(classify.domain_service(name))
+        if name not in aliases:
+            break
+        if name in addresses:
+            raise ValueError
+        name, ttl = aliases[name]
+        limit = min(limit, ttl)
+    else:
+        raise ValueError
+    services.discard("unknown")
+    label = services.pop() if len(services) == 1 else "unknown"
+    results = [(peer, min(ttl, limit)) for peer, ttl in addresses.get(name, ()) if ttl and limit]
+    return tx, qtype, question, results, label
+
+
+class DnsHints:
+    """Pair DNS messages by client, resolver, port, transaction and question.
+
+    Queries and responses count parsed A/AAAA messages. Matches count paired
+    responses supplying at least one usable address, once per response.
+    The optional synchronous on_query(device, name) callback runs once per
+    valid Internet-class request, even without an answer. It receives at most
+    253 lowercase ASCII bytes. It must return promptly and avoid retaining names.
+    """
+
+    def __init__(self, on_query=None, *, track_sites=False):
+        self.track_sites = track_sites
+        self._on_query = on_query
+        self.queries = self.responses = self.matches = 0
+        self._pending = OrderedDict()
+        self._addresses = OrderedDict()
+
+    def clear(self):
+        self._pending.clear()
+        self._addresses.clear()
+
+    def expire(self, now):
+        """Trim inactive keys in insertion order. Lookups also check exact TTLs."""
+        for cache in (self._pending, self._addresses):
+            while cache and next(iter(cache.values()))[0] <= now:
+                cache.popitem(last=False)
+
+    def observe(self, device, resolver, port, payload, reply, now):
+        """Observe one DNS body. Ignore malformed, truncated or unmatched answers."""
+        if type(port) is not int or not 0 < port <= 65535:
+            return
+        try:
+            tx, qtype, name, results, label = _parse(payload, reply)
+        except (ValueError, IndexError, struct.error):
+            return
+        self.expire(now)
+        if not reply and self._on_query is not None:
+            self._on_query(device, name)
+        if qtype not in _ADDRESS_SIZE:
+            return
+        # The digest and question type suffice to match the echoed question.
+        question = qtype, blake2s(name, digest_size=16).digest()
+        key = device, resolver, port, tx
+        previous = self._pending.get(key)
+        if not reply:
+            self.queries += 1
+            if previous and previous[1] != question:
+                question = None  # Ambiguous transaction until its deadline.
+            self._pending[key] = (now + _QUERY_SECONDS, question)
+            self._pending.move_to_end(key)
+            if len(self._pending) > _MAX_PENDING:
+                self._pending.popitem(last=False)
+            return
+
+        self.responses += 1
+        if previous is None or previous[1] != question:
+            return
+        del self._pending[key]
+        site = domain_names.registrable(name) if self.track_sites and results else ""
+        useful = False
+        for peer, ttl in results:
+            key = device, peer
+            # A response for an unrecognized service can still disqualify a
+            # shared address. Expire each service and main domain independently.
+            _, labels = self._addresses.get(key, (0, {}))
+            token = (label, site)
+            if len(labels) >= 8 and token not in labels:
+                # Bound even adversarially shared destinations.
+                token = ("unknown", "")
+            labels[token] = max(now + ttl, labels.get(token, 0))
+            self._addresses[key] = (now + _MAX_TTL, labels)
+            self._addresses.move_to_end(key)
+            if len(self._addresses) > _MAX_ADDRESSES:
+                self._addresses.popitem(last=False)
+            useful |= self.lookup(device, peer, now) != "unknown"
+        if useful:
+            self.matches += 1
+
+    def lookup(self, device, peer, now):
+        """Return the sole current service, or unknown on conflict or expiry."""
+        key = device, peer
+        entry = self._addresses.get(key)
+        if not entry:
+            return "unknown"
+        candidate = None
+        for (label, _), expiry in entry[1].items():
+            if now < expiry:
+                if candidate is not None and candidate != label:
+                    return "unknown"
+                candidate = label
+        if candidate is None:
+            del self._addresses[key]
+            return "unknown"
+        return candidate
+
+    def site(self, device, peer, now):
+        """A shared endpoint with multiple live names is too ambiguous."""
+        entry = self._addresses.get((device, peer))
+        if entry:
+            sites = {name for (_, name), expiry in entry[1].items() if now < expiry}
+            if len(sites) == 1:
+                return next(iter(sites))
+        return ""
