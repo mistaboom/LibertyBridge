@@ -16,12 +16,10 @@ function setupPace(card) {
     cursor.setAttribute("x2", x + "%");
     actual.setAttribute("cx", x + "%");
     actual.setAttribute("cy", y + "%");
-    const lines = [label, "Used · " + used];
-    if (expected) {
-      expected.setAttribute("cx", x + "%");
-      expected.setAttribute("cy", guide + "%");
-      lines.push("Even pace · " + target, delta);
-    }
+    expected.setAttribute("cx", x + "%");
+    expected.setAttribute("cy", guide + "%");
+    const lines = [label, "Used · " + used, plot.dataset.paceLabel + " · " + target];
+    if (delta) lines.push(delta);
     plot.setAttribute("aria-valuenow", position);
     plot.setAttribute("aria-valuetext", lines.join(", "));
     tip.hidden = hidden;

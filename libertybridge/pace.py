@@ -13,7 +13,7 @@ from .state import allowance
 class Point:
     stamp: datetime
     used: int
-    target: int | None
+    target: int
     fraction: float
 
 
@@ -23,8 +23,9 @@ class Report:
     end: datetime
     now: datetime
     capacity: int | None
+    pace_bytes: int
     used: int
-    target: int | None
+    target: int
     projected: int | None
     crew: int
     infrastructure: int
@@ -134,7 +135,7 @@ def report(db, cfg, *, sample: bool, now: datetime) -> Report:
 
 
 def personal_report(db, cfg, account, *, now: datetime) -> Report:
-    """Use this person's allowance as the guide. Unlimited accounts have no target."""
+    """Compare unlimited users with the standard allowance without assigning a cap."""
     return _report(db, cfg, now, allowance(cfg, account), account=account)
 
 
@@ -150,11 +151,12 @@ def _report(db, cfg, now, capacity, *, account=None, sample=False):
 
     tick = timedelta(microseconds=1)
     duration = (end - start) // tick
-    points = [Point(start, 0, 0 if capacity is not None else None, 0.0)]
+    pace_bytes = cfg["plan"].allowance_bytes if capacity is None else capacity
+    points = [Point(start, 0, 0, 0.0)]
     for stamp in checkpoints:
         elapsed = (stamp - start) // tick
         fraction = elapsed / duration
-        target = capacity * elapsed // duration if capacity is not None else None
+        target = pace_bytes * elapsed // duration
         crew, infrastructure, unassigned = (*_sample(capacity, fraction), 0) if readings is None else next(readings)
         used = crew + infrastructure + unassigned
         if stamp > start or used:
@@ -165,6 +167,7 @@ def _report(db, cfg, now, capacity, *, account=None, sample=False):
         end=end,
         now=now,
         capacity=capacity,
+        pace_bytes=pace_bytes,
         used=used,
         target=target,
         projected=used * duration // elapsed if elapsed else None,

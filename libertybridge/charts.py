@@ -24,12 +24,10 @@ def _delta(value):
 
 def chart(report: Report, zone: str):
     tz = ZoneInfo(zone)
-    # Unlimited accounts have no reference line. Keep a nonzero scale at reset.
-    ceiling = max(report.capacity or 0, report.used) or GB
+    # Keep the full guide visible even at reset and after an overage.
+    ceiling = max(report.pace_bytes, report.used) or GB
 
     def height(value):
-        if value is None:
-            return None
         return f"{100 * (ceiling - value) / ceiling:.5f}"
 
     # Keep formatting and arithmetic on the server for both the accessible
@@ -41,8 +39,8 @@ def chart(report: Report, zone: str):
             "guide": height(p.target),
             "label": p.stamp.astimezone(tz).strftime("%b %-d · %-I:%M %p %Z"),
             "used": volume(p.used),
-            "target": volume(p.target) if p.target is not None else None,
-            "delta": _delta(p.used - p.target) if p.target is not None else None,
+            "target": volume(p.target),
+            "delta": _delta(p.used - p.target) if report.capacity is not None else None,
         }
         for p in report.points
     ]
@@ -58,6 +56,6 @@ def chart(report: Report, zone: str):
         "dates": dates,
         "ticks": [f"{n} {suffix}" for n in ticks] + ["0"],
         "markers": markers,
-        "guide": height(report.capacity),
+        "guide": height(report.pace_bytes),
         "line": " ".join(f"{p['x']},{p['y']}" for p in markers),
     }

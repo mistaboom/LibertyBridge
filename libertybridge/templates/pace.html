@@ -1,44 +1,45 @@
 {% set personal = personal|default(false) %}
 {% set capped = cycle.capacity is not none %}
+{% set pace_label = 'Even pace' if capped else 'Standard pace' %}
 {% set last = plot.markers[-1] %}
 <section class="pace {{'pace-personal' if personal else 'panel'}}" aria-labelledby="cycle-title" data-source="recorded">
-{% if personal %}
-  <h3 id="cycle-title">Billing cycle usage</h3>
-{% else %}
-  {% set remaining = cycle.capacity - cycle.used %}
   <div class="line">
-    <h2 id="cycle-title">Billing cycle usage</h2>
+    {% if personal %}<h3 id="cycle-title">Billing cycle usage</h3>
+    {% else %}<h2 id="cycle-title">Billing cycle usage</h2>{% endif %}
     <small>{{cfg.start|date(plan.zone,true)}} – {{cfg.end|date(plan.zone,true)}}</small>
   </div>
+{% if not personal %}
+  {% set remaining = cycle.capacity - cycle.used %}
   <div class="stats pace-metrics">
     <div>Data used<strong>{{cycle.used|compact}}</strong><small>of {{cycle.capacity|compact}}</small></div>
     <div>{{'Remaining' if remaining>=0 else 'Over plan'}}<strong{% if remaining<0 %} class="warning"{% endif %}>{{remaining|abs|compact}}</strong><small>{{'%.0f'|format(100*cycle.fraction)}}% of cycle elapsed</small></div>
     <div>Projected total<strong{% if cycle.projected and cycle.projected>cycle.capacity %} class="warning"{% endif %}>{{cycle.projected|compact if cycle.projected is not none else '—'}}</strong><small>At this rate</small></div>
   </div>
 {% endif %}
-{% if capped %}
   <div class="line pace-key">
-    <div><span>Actual usage</span><span>Even pace</span></div>
-    <b{% if cycle.used>cycle.target %} class="ahead"{% endif %}>{{last.delta}}</b>
+    <div>
+      <span>Actual usage</span>
+      <span>{{'Even pace' if capped else 'Standard allowance'}}{% if personal %} · {{cycle.pace_bytes|volume}}{% endif %}</span>
+    </div>
+    {% if capped %}<b{% if cycle.used>cycle.target %} class="ahead"{% endif %}>{{last.delta}}</b>{% endif %}
   </div>
-{% endif %}
 <div class="pace-graph">
   <div class="pace-grid" aria-hidden="true">{% for tick in plot.ticks %}<div><span>{{tick}}</span></div>{% endfor %}</div>
   <div class="pace-dates" aria-hidden="true">{% for date in plot.dates %}<span>{{date}}</span>{% endfor %}</div>
-  <div class="pace-plot" role="img" data-markers='{{plot.markers|tojson}}'
+  <div class="pace-plot" role="img" data-markers='{{plot.markers|tojson}}' data-pace-label="{{pace_label}}"
        aria-label="Cumulative usage through {{last.label}}. {{last.used}} used{% if capped %}, {{last.delta}}{% endif %}.">
     <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       <defs><linearGradient id="water" x2="0%" y2="100%"><stop stop-opacity=".24"/><stop offset="1" stop-opacity=".02"/></linearGradient></defs>
       <polygon fill="url(#water)" points="0,100 {{plot.line}} {{last.x}},100"/>
-      {% if capped %}<line x1="0" y1="100" x2="100" y2="{{plot.guide}}" class="pace-plan"/>{% endif %}
+      <line x1="0" y1="100" x2="100" y2="{{plot.guide}}" class="pace-plan"/>
       <polyline points="{{plot.line}}" class="pace-trend"/>
     </svg>
     <svg aria-hidden="true">
       <line class="pace-cursor" x1="{{last.x}}%" x2="{{last.x}}%" y1="0" y2="100%"/>
-      {% if capped %}<circle class="pace-expected" r="4.5" cx="{{last.x}}%" cy="{{last.guide}}%"/>{% endif %}
+      <circle class="pace-expected" r="4.5" cx="{{last.x}}%" cy="{{last.guide}}%"/>
       <circle class="pace-used" r="6" cx="{{last.x}}%" cy="{{last.y}}%"/>
     </svg>
-    <div class="pace-tip" hidden aria-hidden="true"><b></b><span></span>{% if capped %}<span></span><strong></strong>{% endif %}</div>
+    <div class="pace-tip" hidden aria-hidden="true"><b></b><span></span><span></span>{% if capped %}<strong></strong>{% endif %}</div>
   </div>
 </div>
 {% if not personal %}

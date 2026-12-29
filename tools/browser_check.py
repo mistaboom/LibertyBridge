@@ -45,14 +45,36 @@ def check_cards(page, *, stacked=False):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
 
+def check_feedback(alert):
+    """Feedback should fit its content and stay inside the surrounding panel."""
+    alert.wait_for()
+    assert alert.evaluate("""box => {
+        const style = getComputedStyle(box);
+        const content = Math.max(...Array.from(box.children, child => child.offsetHeight));
+        const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+        return Math.abs(box.clientHeight - content - padding) < 2 &&
+            box.getBoundingClientRect().bottom <= box.closest('.panel').getBoundingClientRect().bottom;
+    }""")
+
+
+def check_personal_chart(page, legend):
+    assert page.locator(".pace-plot").is_visible()
+    assert page.locator(".pace-dates span").first.is_visible()
+    assert page.locator(".pace-dates span").last.is_visible()
+    assert legend in page.locator(".pace-key").inner_text()
+    line = page.locator(".pace-plan")
+    assert [float(line.get_attribute(attr)) for attr in ("x1", "y1", "x2", "y2")] == [0, 100, 100, 0]
+    assert not page.locator(".pace-foot").count()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
 def open_administration(page):
     page.wait_for_url("**/dashboard")
     page.get_by_text("Total usage", exact=False).wait_for()
     page.get_by_text("Unlimited", exact=True).wait_for()
     assert not page.locator("#usage-stats[open]").count()
     page.locator("#usage-stats > summary").click()
-    assert page.locator(".pace-plot").is_visible() and not page.locator(".pace-plan").count()
-    assert not page.locator(".pace-foot").count()
+    check_personal_chart(page, "Standard allowance")
     page.locator("header").get_by_text("Administration", exact=True).click()
     page.wait_for_url("**/admin")
     page.get_by_role("heading", name="Overview").wait_for()
@@ -221,7 +243,7 @@ def exercise_network(page):
     add.locator("[name=label]").fill("Test server")
     add.locator("[name=address]").fill("invalid")
     add.locator("button").click()
-    page.locator("#bypass [role=alert]").wait_for()
+    check_feedback(page.locator("#bypass [role=alert]"))
     assert add.locator("[name=label]").input_value() == "Test server"
     address = "02:10:20:30:40:50"
     add.locator("[name=address]").fill(address)
@@ -538,9 +560,19 @@ def exercise(browser, url):
         assert result.status == 200
         assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")
         if section == "plan":
+            zone = admin.locator("[name=zone]")
+            original = zone.input_value()
+            zone.fill("Invalid/Zone")
+            admin.get_by_text("Save data plan").click()
+            alert = admin.locator("#calculator [role=alert]")
+            check_feedback(alert)
             check_cards(admin)
             admin.set_viewport_size({"width": 390, "height": 844})
+            check_feedback(alert)
             check_cards(admin, stacked=True)
+            assert zone.input_value() == "Invalid/Zone"
+            zone.fill(original)
+            alert.wait_for(state="hidden")
             admin.set_viewport_size({"width": 1340, "height": 880})
         if section == "network":
             exercise_network(admin)
@@ -565,7 +597,7 @@ def exercise(browser, url):
             admin.evaluate("window.samePlanPage=true")
             admin.fill("[name=reserve]", "140")
             admin.get_by_text("Save data plan").click()
-            admin.locator("#calculator [role=alert]").wait_for()
+            check_feedback(admin.locator("#calculator [role=alert]"))
             assert admin.input_value("[name=reserve]") == "140"
             admin.fill("[name=reserve]", "20")
             assert "28.57" in admin.locator("#per-user").inner_text()
@@ -586,8 +618,7 @@ def exercise(browser, url):
     assert not mobile.locator("#devices[open], #usage-stats[open]").count()
     assert mobile.locator('header a[href="/tips"]').is_visible()
     mobile.locator("#usage-stats > summary").tap()
-    assert mobile.locator(".pace-plot").is_visible() and mobile.locator(".pace-plan").count()
-    assert not mobile.locator(".pace-foot").count()
+    check_personal_chart(mobile, "Even pace")
     mobile.locator("#usage-stats > summary").tap()
     mobile.locator("#devices > summary").tap()
     mobile.get_by_text("Pause internet", exact=True).click()

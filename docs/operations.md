@@ -4,7 +4,7 @@ Use [HTTPS administration](https://172.16.0.4/admin) on the LAN after [verifying
 
 ## Finding your way around
 
-The portal follows your browser’s light or dark appearance. On **My usage**, check your remaining data and reset time. Unlimited accounts show the amount used. Expand **Usage stats** to see your own cumulative billing graph and the largest data users first. A capped account has an even-pace line for its own allowance. The chart includes usage from removed devices. **Your devices** lists current registrations and lets you rename, pause, resume or remove one. The onboard directory opens by default when configured. Use **Data tips** in the top bar for device guides.
+The portal follows your browser’s light or dark appearance. On **My usage**, check your remaining data and reset time. Unlimited accounts show the amount used. Expand **Usage stats** to see your own cumulative billing graph and the largest data users first. The dashed line runs from zero at the start of the cycle to your allowance at the next reset. Unlimited accounts use the standard allowance for comparison only. The solid line shows your usage through the latest reading, including usage from removed devices. **Your devices** lists current registrations and lets you rename, pause, resume or remove one. The onboard directory opens by default when configured. Use **Data tips** in the top bar for device guides.
 
 Administrators can open **Administration** from the top bar and return with **My usage**. On a phone, tap **Administration** above the page heading to show the menu. Without JavaScript all the links are visible.
 

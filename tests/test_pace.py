@@ -81,8 +81,36 @@ class PaceTests(unittest.TestCase):
             result = pace.personal_report(self.db, self.cfg, account, now=now)
             self.assertEqual(result.used, expected)
             self.assertIsNone(result.capacity)
-            self.assertTrue(all(p.target is None for p in result.points))
-            self.assertIsNone(charts.chart(result, "UTC")["guide"])
+            self.assertEqual(result.pace_bytes, self.plan.allowance_bytes)
+            self.assertEqual(result.target, self.plan.allowance_bytes // 10)
+            self.assertIsNone(charts.chart(result, "UTC")["markers"][-1]["delta"])
+
+    def test_personal_guide_spans_the_cycle_and_actual_stops_at_now(self):
+        now = self.start + timedelta(days=3)
+        for mode, reference in (("standard", self.plan.allowance_bytes), ("custom", 8 * GB),
+                                ("unlimited", self.plan.allowance_bytes)):
+            with self.subTest(mode=mode):
+                account = {"person": 1, "quota_mode": mode, "custom_bytes": 8 * GB}
+                report = pace.personal_report(self.db, self.cfg, account, now=now)
+                plot = charts.chart(report, self.plan.zone)
+                self.assertEqual((plot["dates"][0], plot["dates"][-1]), ("Apr 1", "May 1"))
+                self.assertEqual(report.pace_bytes, reference)
+                self.assertEqual(plot["ticks"][0], f"{reference / GB:g} GB")
+                self.assertEqual(float(plot["guide"]), 0)
+                self.assertEqual(float(plot["markers"][0]["guide"]), 100)
+                self.assertEqual(float(plot["markers"][-1]["x"]), 10)
+                self.assertEqual(float(plot["markers"][-1]["guide"]), 90)
+
+    def test_personal_guide_preserves_custom_allowance_after_overage(self):
+        now = self.start + timedelta(days=15)
+        self.db.execute("INSERT INTO usage VALUES (1,1,?,?,0)", (now.isoformat(), 4 * GB))
+        for amount, height in ((GB, 75), (0, 100)):
+            account = {"person": 1, "quota_mode": "custom", "custom_bytes": amount}
+            report = pace.personal_report(self.db, self.cfg, account, now=now)
+            plot = charts.chart(report, self.plan.zone)
+            self.assertEqual(report.target, amount // 2)
+            self.assertEqual(float(plot["guide"]), height)
+            self.assertEqual(float(plot["markers"][-1]["y"]), 0)
 
     def test_half_open_cycle_and_no_future_data(self):
         tick = timedelta(microseconds=1)

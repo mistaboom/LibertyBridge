@@ -7,13 +7,12 @@
 .pace-key{font-size:13px}
 .pace-personal .pace-key{margin-top:12px}
 .pace-key>div,.pace-key span{display:flex;align-items:center;gap:8px}
-.pace-key>div{gap:20px;font-weight:600}
-.pace-key span:before{content:"";width:24px;border-top:3px solid var(--sea)}
+.pace-key>div{flex-wrap:wrap;gap:6px 20px;font-weight:600}
+.pace-key span:before{content:"";flex-shrink:0;width:24px;border-top:3px solid var(--sea)}
 .pace-key span+span:before{border-top:2px dashed var(--muted)}
 .pace-key b{color:var(--sea)}
 .pace-key b.ahead{color:var(--rust)}
 .pace-graph{position:relative;margin:24px 24px 42px 72px;height:clamp(180px,26vh,260px);font-size:12px;color:var(--muted)}
-.pace-personal .pace-graph{height:clamp(150px,20vh,192px);margin-bottom:30px}
 .pace-grid,.pace-dates{display:flex;justify-content:space-between}
 .pace-grid,.pace-plot,.pace-plot svg{position:absolute;inset:0;width:100%;height:100%}
 .pace-grid{flex-direction:column}
@@ -43,7 +42,7 @@
 .pace-foot th:first-child{text-align:left}
 @container pace (max-width:570px){
  .pace-key{gap:8px;font-size:12px}
- .pace-key>div{gap:15px}
+ .pace-key>div{column-gap:15px}
  .pace-key span:before{width:16px}
  .pace-graph{height:174px;margin:20px 18px 38px 56px;font-size:11px}
  .pace-grid span{right:calc(100% + 7px)}
