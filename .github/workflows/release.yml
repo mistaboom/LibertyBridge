@@ -36,8 +36,15 @@ jobs:
         run: |
           docker run --rm --network=none -v "$PWD:/src:ro" libertybridge-test \
             python3 -B -m unittest discover -s tests
-          # Bubblewrap creates its own unprivileged user, PID and network namespaces.
-          docker run --rm --network=none --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+          # Grant user namespaces to this test container on Ubuntu's AppArmor kernel.
+          # Bubblewrap then isolates each test's root, users, PIDs and network.
+          sudo apparmor_parser -r <<'PROFILE'
+          abi <abi/4.0>,
+          profile libertybridge-lab flags=(unconfined) {
+            userns,
+          }
+          PROFILE
+          docker run --rm --network=none --security-opt seccomp=unconfined --security-opt apparmor=libertybridge-lab \
             -v "$PWD:/src:ro" libertybridge-test \
             bash -ec 'bash tools/test-release-install.sh && bash tools/test-monitor-update.sh'
 
