@@ -136,13 +136,16 @@ def sites(db, cfg, counts, owners):
     if not counts or not owners:
         return
     current = traffic.bindings(db, cfg, *traffic.policy(db))
+    # Entering a MAC cannot prove ownership. Keep its bytes and broad service
+    # estimates, but never disclose individual domains based on that claim.
+    manual = {row[0] for row in db.execute("SELECT device FROM manual_devices")}
     values = defaultdict(lambda: [0, 0])
     for (attachment, domain), (up, down) in counts.items():
         if attachment not in owners or attachment not in current:
             continue
         prior_device, prior = owners[attachment]
         device, owner = current[attachment]
-        if (prior_device,prior["account"]) != (device,owner["account"]):
+        if device in manual or (prior_device, prior["account"]) != (device, owner["account"]):
             continue
         row = values[owner["person"], domain]
         row[0] += up

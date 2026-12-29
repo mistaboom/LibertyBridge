@@ -91,6 +91,19 @@ CREATE TABLE IF NOT EXISTS traffic_links (
     vlan INTEGER NOT NULL, mac TEXT NOT NULL, address TEXT NOT NULL,
     UNIQUE(vlan,mac), UNIQUE(vlan,address)
 );
+-- An owner requests a MAC. Only the meter can establish its traffic link.
+CREATE TABLE IF NOT EXISTS manual_devices (
+    device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
+    vlan INTEGER NOT NULL CHECK(vlan BETWEEN 0 AND 4094),
+    mac TEXT NOT NULL UNIQUE
+);
+-- All revocation paths release the address, including password and patrol resets.
+CREATE TRIGGER IF NOT EXISTS release_manual_device
+AFTER UPDATE OF revoked ON devices WHEN NEW.revoked=1
+BEGIN
+    DELETE FROM manual_devices WHERE device=NEW.id;
+    DELETE FROM traffic_links WHERE device=NEW.id;
+END;
 CREATE TABLE IF NOT EXISTS traffic_hours (
     patrol INTEGER NOT NULL, window TEXT NOT NULL, stamp TEXT NOT NULL,
     category TEXT NOT NULL CHECK(category IN ('unassigned','infrastructure','assigned')),

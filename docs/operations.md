@@ -14,11 +14,26 @@ Administrators can open **Administration** from the top bar and return with **My
 | People | Accounts, Administrators, Patrol |
 | Settings | Data plan, Network, Vessel & services, Agreement |
 
+## Devices without a browser
+
+Crew and administrators use the same **My usage → Your devices → Add a device by MAC address** form. Sign the current agreement first. Crew also need approval.
+
+1. On a phone or computer, sign in to the HTTPS portal from the same downstream network as the TV, game console or other personal device. Give the bridge a few seconds to match the browser.
+2. On the device you’re adding, choose **Use device MAC** or **Hardware MAC** for this Wi-Fi network. Turn off private addresses, including **Fixed**, **Rotating** and **Randomized**. Reconnect and find the built-in Wi-Fi address in network settings. For a cable, use the Ethernet adapter’s hardware MAC.
+3. Enter a name and that hardware MAC. Colons, hyphens and twelve plain hexadecimal digits are accepted. Select **Add device**.
+4. While the entry says **Waiting for connection**, open an online app on that device. Wait a few seconds and select **Check again**. After **Linked** appears, retry the app if needed. Subsequent internet usage draws from the same allowance as your other devices. Earlier usage stays where it was recorded.
+
+Use **Pause internet**, **Resume internet**, **Rename device** and **Remove** as usual. To correct a MAC, remove the entry and add it again. Removing a device keeps its previous usage. A direct portal sign-in on the device takes priority over a manual entry.
+
+If a device stays pending, check the active adapter, the network and the [metering requirements](monitoring.md#matching-and-limitations). A reserved or registered address cannot be claimed. Contact an administrator for a conflict or a hardware MAC flagged as private. Avoid adding personal devices to the infrastructure bypass list.
+
 ## Live traffic
 
 Use the **Internet mode** menu in the top bar on a management-enabled portal, including your personal dashboard. It appears once the traffic workers have reported in. **Monitor only** measures without cutting off traffic. **Enforce quotas** applies account and device permissions. **Block all internet** includes administrators and server bypasses. Every change requires the current operator's password. Review the [metering guide](monitoring.md) before changing modes. The [emergency cable bypass](inline.md#emergency-bypass-with-one-cable) works without the portal.
 
 Review **Network → Device addresses** before enforcement. The default warns users about private addresses in monitoring and denies those personal connections in quota mode. See [address checks](monitoring.md#matching-and-limitations) for exceptions. Use [Policy alerts](monitoring.md#policy-alerts) to review substantial downloads associated with listed domains. The [domain catalog](domain-sources.md) refreshes automatically.
+
+The HTTPS page is reached directly. Quota enforcement blocks unauthorized internet traffic without opening a sign-in window. Leave UniFi Hotspot off for this configuration. Allow crew to reach the portal and keep all internet paths through the bridge. The [lab captive API](lab.md) is separate from the installed portal.
 
 ## Crew data guides
 
@@ -61,6 +76,8 @@ Under **Network → Appliance IP and DNS**, review the stored Debian address and
 This helper supports a single ifupdown management stanza with ordinary resolver files, including the [bridge profile](inline.md) with its port hook. Other layouts fall back to draft and export only. The socket-activated helper validates the fields and revision independently of the web service. It keeps root-only original files under `/var/lib/libertybridge-network` before changes. It cannot detect all addressing mistakes or fix a broken network remotely. Keep local console access for address changes. After an address change, update the SSH target and verify the new [IP-specific trust anchor](tls.md). When a different interface is selected, run the LAN setup command again.
 
 ## Portal updates and the test lab
+
+Schema 10 adds manual device registrations without changing existing browser links, allowances or signatures. Use the **portal and monitor update** below to install this change on a commissioned appliance.
 
 For a portal-only update on the prepared laptop, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 

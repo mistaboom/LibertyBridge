@@ -167,6 +167,9 @@ def init():
                 if name not in columns:
                     db.execute(f"ALTER TABLE personal_sites ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
             db.execute("PRAGMA user_version=9")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 10:
+            # schema.sql adds manual registrations. Existing browser links stay intact.
+            db.execute("PRAGMA user_version=10")
         if legacy:
             from .patrols import migrate_archives
 

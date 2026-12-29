@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from threading import Event
 
-from . import live_meter, state, traffic, traffic_rules
+from . import live_meter, manual_devices, state, traffic, traffic_rules
 from .network import canonical_mac
 from .observe import Observer
 from .portal import portal_address
@@ -61,6 +61,7 @@ def observe(ports, stop):
         networks, bypass = traffic.policy(db)
         ports.validate(networks)
         owners = traffic.bindings(db, cfg, networks, bypass)
+        watched = manual_devices.watch(db)
     index = catalog.Index()
     next_check = time.monotonic() + 60
     source = Observer(ports.lan, ports.address, router=ports.router, local_macs=ports.macs, buffered=True,
@@ -74,6 +75,7 @@ def observe(ports, stop):
                 next_check = time.monotonic() + 60
             # Request the last flush at the boundary, not after a full new interval.
             delay = max(0.01, min(2, (datetime.fromisoformat(cfg["end"]) - cfg["as_of"]).total_seconds()))
+            source.watch_macs = watched.keys()
             readings = source.poll(networks, delay)
             with state.database(write=True) as db:
                 fresh = state.config(db)
@@ -97,6 +99,7 @@ def observe(ports, stop):
                 networks, bypass = traffic.policy(db)
                 ports.validate(networks)
                 traffic.match_peers(db, source.peers(), networks, bypass)
+                watched = manual_devices.match(db, watched, source.attachments, networks, bypass)
                 owners = traffic.bindings(db, fresh, networks, bypass)
                 db.execute("""UPDATE traffic_state SET capture=?,drops=drops+?,
                               unsupported=unsupported+? WHERE id=1""",

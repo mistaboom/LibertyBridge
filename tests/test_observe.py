@@ -106,6 +106,19 @@ class ObserverTests(unittest.TestCase):
         self.assertFalse(self.observe.events)
         self.assertFalse(self.observe.sites)
 
+    def test_manual_attachments_only_watch_ipv4_lan_ingress_for_one_interval(self):
+        self.start(router="wan")
+        self.observe.watch_macs = {MAC}
+        self.assertFalse(self.read(
+            packet(aux=7), packet(mac=OTHER), packet(remote="2001:db8::8", client="2001:db8:1::3")
+        ))
+        self.assertEqual(self.observe.attachments, {(7, MAC, CLIENT)})
+        self.read(packet(reply=True), packet(side=("wan", 0, socket.PACKET_OUTGOING)))
+        self.assertFalse(self.observe.attachments)
+        self.read(packet())
+        self.observe.clear_hints()
+        self.assertFalse(self.observe.attachments)
+
     def test_tunnel_and_media_estimates_conserve_internet_bytes(self):
         def stream(remote, reply, media=False):
             for index in range(4):

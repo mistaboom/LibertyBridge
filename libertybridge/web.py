@@ -35,13 +35,14 @@ from . import (
     charts,
     guides,
     identity,
+    manual_devices,
     pace,
     patrols,
     policy_events,
-    unassigned,
     settings,
     state,
     traffic,
+    unassigned,
 )
 from . import health as appliance_health
 from .accounts import Problem, check
@@ -465,7 +466,7 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             if readonly:
                 raise NeedsWrite
             traffic.queue_peer(db, s["device"], req.client)
-    if path in ("dashboard", "device-address", "accept") and s and s["device"]:
+    if path in ("dashboard", "device-address", "accept", "device") and s and s["device"]:
         ctx["address_state"] = traffic.device_status(db, s["device"], req.client.host if req.client else "")
     if path == "device-address" and not post:
         check(a and s["device"], "Sign in to check this device.", 403)
@@ -619,17 +620,28 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             return redirect("/")
         raise Problem("Page not found.", 404)
     if path == "device" and post:
-        device = db.execute(
-            "SELECT * FROM devices WHERE id=? AND account=? AND revoked=0",
-            (form.get("id"), a["id"]),
-        ).fetchone()
-        check(a["status"] == "active" and device, "Unknown device.", 404)
+        check(a["status"] == "active" and a["patrol"] == cfg["patrol"], "Unknown device.", 404)
         check(
             accounts.signed(db, a["id"], cfg["terms"]["version"]),
             "Accept the current agreement before changing devices.",
             409,
         )
         action = form.get("action")
+        if action == "add":
+            try:
+                manual_devices.register(db, a, s["device"], req.client.host if req.client else "", form)
+            except Problem as exc:
+                if inline(req) or exc.status != 400:
+                    raise
+                ctx.update(status_code=exc.status, device_error=exc.message,
+                           device_name=form.get("name", "")[:45], device_mac=form.get("mac", "")[:32])
+                return dashboard(db, ctx)
+            return redirect("/dashboard?devices=1#devices")
+        device = db.execute(
+            "SELECT * FROM devices WHERE id=? AND account=? AND revoked=0",
+            (form.get("id"), a["id"]),
+        ).fetchone()
+        check(device, "Unknown device.", 404)
         if action == "forget":
             db.execute("UPDATE devices SET revoked=1 WHERE id=?", (device["id"],))
             db.execute("DELETE FROM sessions WHERE device=?", (device["id"],))
@@ -643,6 +655,7 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             db.execute("UPDATE devices SET paused=? WHERE id=?", (action == "pause", device["id"]))
         return redirect("/dashboard")
     check(path == "dashboard" and not post, "Page not found.", 404)
+    ctx["show_devices"] = req.query_params.get("devices") == "1"
     return dashboard(db, ctx)
 
 
@@ -650,7 +663,10 @@ def dashboard(db, ctx):
     a, cfg = ctx["user"], ctx["cfg"]
     current = accounts.signed(db, a["id"], cfg["terms"]["version"])
     rows = db.execute(
-        "SELECT * FROM devices WHERE account=? AND revoked=0 ORDER BY last_login DESC", (a["id"],)
+        """SELECT d.id,d.name,d.last_login,d.paused,m.mac,l.device IS NOT NULL AS linked
+           FROM devices d LEFT JOIN manual_devices m ON m.device=d.id
+           LEFT JOIN traffic_links l ON l.device=d.id
+           WHERE d.account=? AND d.revoked=0 ORDER BY d.last_login DESC,d.id DESC""", (a["id"],)
     ).fetchall()
     if a["status"] == "active":
         balance = state.balance(db, cfg, a)
@@ -669,6 +685,7 @@ def dashboard(db, ctx):
         **ctx,
         mode_page="dashboard",
         devices=rows,
+        local_address=traffic.local_address,
         current=current,
         approvers=admins.approvers(db) if current and a["status"] == "pending" else [],
     )

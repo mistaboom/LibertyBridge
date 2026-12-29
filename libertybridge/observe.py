@@ -255,7 +255,7 @@ class Observer:
     """Read packet copies without changing promiscuity, firewall or link state.
 
     In two-port mode read only egress for accounting on each side. LAN ingress
-    is used only for HTTPS peer hints. In single-port mode LAN ingress upload
+    supplies HTTPS peer hints and watched attachments. In single-port mode LAN ingress upload
     totals will include any traffic blocked farther upstream.
     """
 
@@ -274,6 +274,8 @@ class Observer:
         self.dns = DnsHints(track_sites=True)
         self._hints = _Hints(self)
         self._peers = OrderedDict()
+        self.watch_macs = frozenset()
+        self.attachments = set()
         self._sockets = []
         self._rings = {}
         if router == interface:
@@ -312,6 +314,7 @@ class Observer:
         self._starts.clear()
         self._hints.clear()
         self._peers.clear()
+        self.attachments.clear()
 
     def download(self, name, evidence):
         if self._policy_match:
@@ -414,6 +417,15 @@ class Observer:
         device, peer, length, protocol, start, end = packet
         if device[1] in self.local_macs or device[2] == str(self.portal):
             return
+        # A client without a browser must be visible even if the forwarding
+        # gate drops its first attempt. Never account ingress as forwarded bytes.
+        if not outgoing and device[1] in self.watch_macs and peer.version == 4:
+            if len(self.attachments) < _MAX_FLOWS:
+                self.attachments.add(device)
+            else:
+                # Discard an incomplete batch rather than infer uniqueness.
+                self.attachments.clear()
+                self.watch_macs = frozenset()
         if peer == self.portal:
             if not outgoing and protocol == 6:
                 self._remember(device, frame, start, end, now)
@@ -467,6 +479,7 @@ class Observer:
         if not math.isfinite(timeout) or timeout < 0:
             raise ValueError("Expected a finite nonnegative timeout")
         totals = {}
+        self.attachments.clear()
         self._starts.clear()
         self.events.clear()
         self.sites.clear()

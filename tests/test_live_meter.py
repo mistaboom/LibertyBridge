@@ -6,7 +6,7 @@ import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from libertybridge import attribution, live_meter, pace, state, traffic
+from libertybridge import attribution, live_meter, manual_devices, pace, state, traffic
 from libertybridge import traffic_runtime as runtime
 
 CLIENT = "10.0.0.9"
@@ -120,6 +120,91 @@ class AccountingTests(unittest.TestCase):
             self.assertEqual(len(list(traffic.allowed(db,cfg,*self.policy))),1)
             self.assertEqual(traffic.device_status(db,3,"10.0.0.43"),"waiting")
 
+    def add_manual(self, db, mac):
+        account = db.execute("SELECT * FROM accounts WHERE id=4").fetchone()
+        return manual_devices.register(db, account, 3, CLIENT, {"name": "Console", "mac": mac})
+
+    def test_manual_device_requires_observation_and_shares_one_quota(self):
+        console = (7, "00:00:00:00:00:4a", "10.0.0.71")
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            device = self.add_manual(db, console[1])
+            watched = manual_devices.match(db, {}, {console}, *self.policy)
+            self.assertEqual(list(traffic.allowed(db, cfg, *self.policy)), [DEVICE])
+            for wrong in ((0, *console[1:]), (7, console[1], "10.0.1.1"),
+                          (7, console[1], CLIENT), (7, console[1], "2001:db8::1")):
+                manual_devices.match(db, watched, {wrong}, *self.policy)
+                self.assertEqual(list(traffic.allowed(db, cfg, *self.policy)), [DEVICE])
+            manual_devices.match(db, watched, {console}, *self.policy)
+            self.assertCountEqual(traffic.allowed(db, cfg, *self.policy), [DEVICE, console])
+            readings = {(*console, "unknown"): (5, 35)}
+            live_meter.record(db, cfg, readings, *self.policy, self.owners)
+            self.assertEqual(traffic.status(db, cfg, totals=True)["unassigned"], 40)
+            self.assertEqual(state.totals(db, cfg, 1), {"up": 0, "down": 0})
+            owners = traffic.bindings(db, cfg, *self.policy)
+            readings[(*DEVICE, "unknown")] = (10, 50)
+            live_meter.record(db, cfg, readings, *self.policy, owners)
+            self.assertEqual(state.device_totals(db, cfg, 1), {3: 60, device: 40})
+            self.assertFalse(list(traffic.allowed(db, cfg, *self.policy)))
+            live_meter.sites(db, cfg, {(console, "example.org"): (5, 35),
+                                       (DEVICE, "example.com"): (10, 50)}, owners)
+            self.assertEqual([row[0] for row in db.execute("SELECT domain FROM personal_sites")],
+                             ["example.com"])
+
+    def test_manual_dhcp_and_browser_precedence(self):
+        mac = "00:00:00:00:00:4a"
+        old, new = (7, mac, "10.0.0.3"), (7, mac, "10.0.0.4")
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            device = self.add_manual(db, mac)
+            watched = manual_devices.watch(db)
+            for seen, expected in [({old}, [old]), ({new}, [new]), (set(), [new]), ({new, old}, [])]:
+                manual_devices.match(db, watched, seen, *self.policy)
+                self.assertCountEqual(traffic.allowed(db, cfg, *self.policy), [DEVICE, *expected])
+            manual_devices.match(db, watched, {new}, *self.policy)
+            endpoint = (new[2], 35173)
+            traffic.queue_peer(db, 3, endpoint)
+            traffic.match_peers(db, {endpoint: new[:2]}, *self.policy)
+            manual_devices.match(db, watched, {old}, *self.policy)
+            self.assertFalse(manual_devices.watch(db))
+            self.assertTrue(db.execute("SELECT revoked FROM devices WHERE id=?", (device,)).fetchone()[0])
+            self.assertEqual(traffic.bindings(db, cfg, *self.policy)[new][0], 3)
+
+    def test_manual_private_address_pause_and_revocation(self):
+        link = (7, "02:00:00:00:00:4a", "10.0.0.4")
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            db.execute("UPDATE traffic_settings SET hardware_only=0")
+            device = self.add_manual(db, link[1])
+            watched = manual_devices.watch(db)
+            manual_devices.match(db, watched, {link}, *self.policy)
+            self.assertIn(link, traffic.allowed(db, cfg, *self.policy))
+            db.execute("UPDATE traffic_settings SET hardware_only=1")
+            self.assertIn(link, traffic.bindings(db, cfg, *self.policy))
+            self.assertNotIn(link, traffic.allowed(db, cfg, *self.policy))
+            db.execute("UPDATE traffic_settings SET hardware_only=0")
+            db.execute("UPDATE devices SET paused=1 WHERE id=?", (device,))
+            self.assertNotIn(link, traffic.allowed(db, cfg, *self.policy))
+            db.execute("UPDATE devices SET revoked=1 WHERE id=?", (device,))
+            self.assertFalse(manual_devices.watch(db))
+            self.assertNotEqual(self.add_manual(db, link[1]), device)
+            manual_devices.match(db, watched, {link}, *self.policy)
+            self.assertNotIn(link, traffic.bindings(db, cfg, *self.policy))
+
+    def test_v9_upgrade_preserves_browser_links_and_signatures(self):
+        with state.database(write=True) as db:
+            db.execute("DROP TRIGGER release_manual_device")
+            db.execute("DROP TABLE manual_devices")
+            db.execute("PRAGMA user_version=9")
+            receipt = db.execute("SELECT * FROM acceptance").fetchone()
+        state.init()
+        state.init()
+        with state.database() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 10)
+            self.assertEqual(db.execute("SELECT * FROM acceptance").fetchone(), receipt)
+            self.assertEqual(list(traffic.allowed(db, state.config(db), *self.policy)), [DEVICE])
+            self.assertFalse(manual_devices.watch(db))
+
     def test_controller_never_installs_monitor_hooks(self):
         gate = self.enterContext(patch.object(runtime, "traffic_rules"))
         gate.current.return_value = "monitor"
@@ -190,7 +275,7 @@ class AccountingTests(unittest.TestCase):
         state.init()
         with state.database(write=True) as db:
             cfg = state.config(db)
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 9)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 10)
             self.assertEqual(attribution.usage_month(db, cfg, 1)[0].key, "example.org")
             live_meter.record(db, cfg, {(*DEVICE, "site"): (3, 5)}, *self.policy, self.owners)
             live_meter.sites(db, cfg, {(DEVICE, "example.org"): (3, 5)}, self.owners)

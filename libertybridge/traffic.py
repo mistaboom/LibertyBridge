@@ -153,6 +153,8 @@ def match_peers(db, peers, networks, bypass):
             continue
         # Only the latest authenticated owner of a physical attachment can
         # receive future usage. Never transfer the previous owner's history.
+        db.execute("UPDATE devices SET revoked=1 WHERE id IN "
+                   "(SELECT device FROM manual_devices WHERE mac=?)", (mac,))
         db.execute("INSERT OR REPLACE INTO traffic_links VALUES(?,?,?,?)",
                    (device, vlan, mac, address))
         from . import unassigned

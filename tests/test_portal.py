@@ -92,8 +92,8 @@ class PortalTests(unittest.TestCase):
         self.post(self.admin, "/login", "/dashboard", **self.admin_login)
         self.member = self.browser()
 
-    def browser(self, start="/"):
-        client = self.enterContext(TestClient(web.app, base_url=ORIGIN, follow_redirects=False))
+    def browser(self, start="/", **options):
+        client = self.enterContext(TestClient(web.app, base_url=ORIGIN, follow_redirects=False, **options))
         page = self.get(client, start)
         self.assertIn(self.session(client)["csrf"], page.text)
         return client
@@ -553,6 +553,117 @@ class PortalTests(unittest.TestCase):
         self.post(self.member, "/login", 401, username="morgan", password=PASSWORD)
         self.assertIsNone(self.row("SELECT password_hash FROM accounts WHERE id=?", uid)[0])
         self.approve(uid, 409)
+
+    def linked_crew(self, peer=("192.168.3.12", 2345), mac="00:00:5e:00:53:01", **profile):
+        from libertybridge import traffic
+
+        client = self.browser(client=peer)
+        self.approve(self.join(client, **profile))
+        device = self.session(client)["device"]
+        with state.database(write=True) as db:
+            db.execute("INSERT OR IGNORE INTO policy VALUES(1,'network','192.168.3.0/24','Lab')")
+            traffic.queue_peer(db, device, peer)
+            traffic.match_peers(db, {peer: (4, mac)}, *traffic.policy(db))
+        return client
+
+    def test_manual_admin_device_uses_personal_account_and_same_form(self):
+        from libertybridge import manual_devices, traffic
+
+        peer = ("192.168.3.14", 2347)
+        client = self.browser(client=peer)
+        self.post(client, "/login", "/dashboard", **self.admin_login)
+        self.assertNotIn('id="add-device"', self.get(client, "/dashboard").text)
+        self.post(client, "/accept", "/dashboard", method="typed", typed="Test Operator",
+                  version="1", agree="yes")
+        self.assertIn('id="add-device"', self.get(client, "/dashboard").text)
+        session = self.session(client)
+        with state.database(write=True) as db:
+            db.execute("INSERT INTO policy VALUES(1,'network','192.168.3.0/24','Lab')")
+            traffic.queue_peer(db, session["device"], peer)
+            traffic.match_peers(db, {peer: (0, "00:00:5e:00:53:01")}, *traffic.policy(db))
+        mac = "00:00:5e:00:53:ab"
+        self.post(client, "/device", "/dashboard?devices=1#devices", action="add", name="TV", mac=mac)
+        with state.database(write=True) as db:
+            link = (0, mac, "192.168.3.20")
+            policy = traffic.policy(db)
+            manual_devices.match(db, manual_devices.watch(db), {link}, *policy)
+            _, account = traffic.bindings(db, state.config(db), *policy)[link]
+            self.assertEqual(account["account"], session["account"])
+            self.assertEqual(account["quota_mode"], "unlimited")
+            self.assertFalse(policy[1])
+        self.get(client, "/admin")
+
+    def test_manual_device_ownership_and_removal(self):
+        owner = self.linked_crew()
+        other = self.linked_crew(
+            ("192.168.3.13", 2346), "00:00:5e:00:53:02",
+            username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers",
+        )
+        fields = {"action": "add", "name": "Game console", "mac": "00-00-5E-00-53-AB"}
+        location = "/dashboard?devices=1#devices"
+        self.post(owner, "/device", location, **fields,
+                  account=self.session(other)["account"], vlan=7, address="192.168.3.99")
+        row = self.row("SELECT * FROM manual_devices JOIN devices ON devices.id=manual_devices.device")
+        device = row["device"]
+        self.assertEqual(row["account"], self.session(owner)["account"])
+        self.assertEqual((row["vlan"], row["mac"]), (4, "00:00:5e:00:53:ab"))
+        self.assertIsNone(self.row("SELECT * FROM traffic_links WHERE device=?", device))
+        page = self.get(owner, location).text
+        self.assertIn("Game console", page)
+        self.assertIn("00:00:5E:00:53:AB", page)
+        self.assertIn("Waiting for connection", page)
+        self.assertNotIn("00:00:5E:00:53:AB", self.get(other, "/dashboard").text)
+        self.post(other, "/device", 404, id=device, action="forget")
+        self.post(other, "/device", 400, **dict(fields, mac="00005e0053ab"))
+        self.post(owner, "/device", "/dashboard", id=device, action="forget")
+        self.assertIsNone(self.row("SELECT * FROM manual_devices"))
+        self.post(owner, "/device", 404, id=device, action="resume")
+        self.post(other, "/device", location, **fields)
+        self.assertNotEqual(self.row("SELECT device FROM manual_devices")[0], device)
+
+    def test_manual_device_validation_and_reserved_addresses(self):
+        client = self.linked_crew()
+        with state.database(write=True) as db:
+            db.execute("INSERT INTO policy VALUES(2,'infrastructure','00:00:5E:00:53:FF','Server')")
+        fields = {"action": "add", "name": "TV & games", "mac": "ff:ff:ff:ff:ff:ff"}
+        page = self.post(client, "/device", 400, **fields).text
+        self.assertIn('id="add-device" open', page)
+        self.assertIn('id="device-error"', page)
+        self.assertIn('value="TV &amp; games"', page)
+        self.assertIn("Hardware MAC address", page)
+        for kind in ("Fixed", "Randomized", "Rotating"):
+            self.assertIn(kind, page)
+        self.assertIn('value="ff:ff:ff:ff:ff:ff"', page)
+        fields["csrf"] = self.session(client)["csrf"]
+        headers = {"Accept": "application/json"}
+        failed = client.post("/device", data=fields, headers=headers)
+        self.assertEqual(failed.status_code, 400)
+        self.assertIn(failed.json()["message"], page)
+        private = client.post("/device", data=dict(fields, mac="02:00:5e:00:53:04"), headers=headers)
+        self.assertEqual(private.status_code, 400)
+        self.assertIn("built-in hardware MAC", private.json()["message"])
+        for mac in ("00005e005301", "00-00-5e-00-53-ff"):
+            self.post(client, "/device", 400, **dict(fields, mac=mac))
+        self.assertIsNone(self.row("SELECT * FROM manual_devices"))
+        fields["mac"] = "00005e0053ab"
+        self.post(client, "/device", 403, **dict(fields, csrf=""))
+        ok = client.post("/device", data=fields, headers=headers)
+        self.assertEqual(ok.json(), {"location": "/dashboard?devices=1#devices"})
+
+    def test_manual_device_requires_approval_direct_match_and_current_terms(self):
+        uid = self.join(self.member)
+        fields = {"action": "add", "name": "TV", "mac": "00:00:5e:00:53:ab"}
+        self.post(self.member, "/device", 404, **fields)
+        self.approve(uid)
+        self.post(self.member, "/device", 400, **fields)
+        self.post(
+            self.admin, "/admin/settings", "/admin/agreement?saved=1",
+            action="publish", version="1", vessel="Test vessel",
+            body="Updated agreement for this patrol.", publish="yes",
+        )
+        self.post(self.member, "/device", 409, **fields)
+        self.assertNotIn('id="add-device"', self.get(self.member, "/dashboard").text)
+        self.assertIsNone(self.row("SELECT * FROM manual_devices"))
 
     def test_device_ownership_pause_forget_and_suspension(self):
         uid = self.join(self.member)

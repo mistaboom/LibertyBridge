@@ -57,6 +57,25 @@ def check_feedback(alert):
     }""")
 
 
+def check_manual_device_form(page):
+    page.locator("#devices > summary").click()
+    editor = page.locator("#add-device")
+    editor.locator("summary").click()
+    editor.get_by_label("Device name").fill("Console")
+    editor.get_by_label("Hardware MAC address").fill("02:00:5E:00:53:AB")
+    editor.get_by_role("button", name="Add device").click()
+    error = editor.locator("[role=alert]")
+    check_feedback(error)
+    assert "built-in hardware MAC" in error.inner_text()
+    assert editor.get_by_label("Device name").input_value() == "Console"
+    assert editor.get_by_label("Hardware MAC address").input_value() == "02:00:5E:00:53:AB"
+    editor.get_by_label("Hardware MAC address").fill("00:00:5E:00:53:AB")
+    error.wait_for(state="hidden")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    editor.locator("summary").click()
+    page.locator("#devices > summary").click()
+
+
 def check_personal_chart(page, legend):
     assert page.locator(".pace-plot").is_visible()
     assert page.locator(".pace-dates span").first.is_visible()
@@ -620,6 +639,7 @@ def exercise(browser, url):
     mobile.locator("#usage-stats > summary").tap()
     check_personal_chart(mobile, "Even pace")
     mobile.locator("#usage-stats > summary").tap()
+    check_manual_device_form(mobile)
     mobile.locator("#devices > summary").tap()
     mobile.get_by_text("Pause internet", exact=True).click()
     mobile.get_by_text("Resume internet", exact=True).wait_for()
@@ -657,6 +677,7 @@ def exercise(browser, url):
     admin.get_by_text("Review and sign agreement", exact=True).click()
     correct_typed_signature(admin, "/accept", "Test Operator")
     admin.get_by_text("Your devices", exact=True).wait_for()
+    check_manual_device_form(admin)
     check_cards(admin, stacked=True)
     admin.set_viewport_size({"width": 1340, "height": 880})
     open_administration(admin)

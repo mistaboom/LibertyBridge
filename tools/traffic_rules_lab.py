@@ -5,8 +5,8 @@ import time
 from ipaddress import ip_address, ip_network
 
 from libertybridge import traffic_rules as gate
-from tools.bridge_lab import Lab, run
 from libertybridge.observe import Observer
+from tools.bridge_lab import Lab, run
 
 
 MAC = "02:00:00:00:10:01"
@@ -43,19 +43,18 @@ def configure(lab):
                 lab.ip(name, "addr", "add", addr(tag, 6, ident) + "/64", "dev", port, "nodad")
 
 
+def probe(lab, tag, version, ident, expected):
+    remote = addr(tag, version, ident)
+    result = run(*lab.nodes["lan"], "ping", "-q", "-n", "-c1", "-W0.15", remote, check=False)
+    if result.returncode != int(not expected):
+        raise RuntimeError(f"tag {tag}, {remote}, expected {expected}, ping returned {result.returncode}")
+
+
 def check(lab, permitted):
     for version in (4, 6):
         for tag in TAGS:
-            for ident in (2, 3):
-                remote = addr(tag, version, ident)
-                expected = ident == 2 or (tag, version) in permitted
-                result = run(
-                    *lab.nodes["lan"], "ping", "-q", "-n", "-c1", "-W0.15", remote, check=False
-                )
-                if result.returncode != int(not expected):
-                    raise RuntimeError(
-                        f"tag {tag}, {remote}, expected {expected}, ping returned {result.returncode}"
-                    )
+            probe(lab, tag, version, 2, True)
+            probe(lab, tag, version, 3, (tag, version) in permitted)
 
 
 def test(lab):
@@ -105,6 +104,23 @@ def test(lab):
     install("block", all_pairs, [MAC])
     measured(set())
     print("PASS  Block internet keeps local IPv4 and IPv6 on native and tagged networks", flush=True)
+    # A device without a browser can be seen before its first grant. Send only
+    # blocked probes so local traffic cannot supply the attachment evidence.
+    install("quota")
+    observer = Observer("lan", router="router", buffered=True)
+    try:
+        observer.watch_macs = {MAC}
+        for tag in (0, 2):
+            probe(lab, tag, 4, 3, False)
+        totals = observer.poll(tuple(networks), 0.1)
+        expected = {(tag, MAC, addr(tag, 4, 1)) for tag in (0, 2)}
+        if totals or observer.drops or observer.attachments != expected:
+            raise RuntimeError(f"Blocked probes: attachments={observer.attachments}, bytes={totals}")
+        gate.apply("quota", "lan", "router", networks, observer.attachments, ())
+    finally:
+        observer.close()
+    measured({(0, 4), (2, 4)})
+    print("PASS  Blocked native and tagged IPv4 probes enable scoped grants without billing", flush=True)
     subset = {(2, 4), (77, 6), (0, 4)}
     install("quota", subset)
     measured(subset)

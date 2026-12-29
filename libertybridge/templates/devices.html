@@ -1,8 +1,41 @@
 {% from "sections.html" import disclosure %}
-{% call disclosure("Your devices", id="devices", refresh="devices") %}
+{% from "feedback.html" import feedback %}
+{% call disclosure("Your devices", id="devices", refresh="devices", opened=show_devices|default(false) or device_error is defined) %}
+{% if not user.is_sample %}
+<details class="device" id="add-device"{% if device_error is defined %} open{% endif %}>
+  <summary>Add a device by MAC address</summary>
+  <div class="stack">
+    <p>Add your own TV, console or other device that can’t sign in. It will share your data allowance.</p>
+    <div>
+      <p><strong>Wi-Fi</strong> · Choose <strong>Use device MAC</strong> or <strong>Hardware MAC</strong> for this network. Turn off private addresses (Fixed, Rotating or Randomized). Reconnect and enter the built-in Wi-Fi MAC below.</p>
+      <p><strong>Wired</strong> · Enter the Ethernet adapter’s hardware MAC.</p>
+    </div>
+    <form method="post" action="/device#add-device" class="actions" data-saved="Device added">
+      {{action("add")}}
+      <label>Device name<input name="name" required maxlength="45" placeholder="Game console" value="{{device_name|default('')}}"></label>
+      <label>Hardware MAC address<input name="mac" required maxlength="32" autocomplete="off" spellcheck="false" autocapitalize="characters" placeholder="00:11:22:33:44:55" value="{{device_mac|default('')}}"></label>
+      <button>Add device</button>
+    </form>
+    {% if device_error is defined %}
+      {% call feedback("Check this device", "device-error") %}{{device_error}}{% endcall %}
+    {% endif %}
+  </div>
+</details>
+{% endif %}
 {% for d in devices %}<div class="device"><div class="row" id="device-{{d.id}}">
 <div><b>{{d.name}}</b> {% if d.id==session.device %}<span class="tag">This device</span>{% endif %}
-<small>{{device_totals.get(d.id,0)|volume}} this cycle</small><small>{{'Paused' if d.paused else 'Enabled'}} · Last sign-in {{d.last_login|date(plan.zone)}}</small></div>
+<small>{{device_totals.get(d.id,0)|volume}} this cycle</small>
+{% if d.mac %}
+<small><code>{{d.mac|upper}}</code> · {{'Paused' if d.paused else 'Linked' if d.linked else 'Waiting for connection'}}</small>
+{% if traffic.hardware_only and local_address(d.mac) %}
+<small class="warning">Private address. Quota mode requires the hardware MAC.</small>
+{% endif %}
+{% if not d.linked and not d.paused %}
+<small>Connect it to this network, try an online app and wait a few seconds. <a href="/dashboard?devices=1" data-switch>Check again</a></small>
+{% endif %}
+{% else %}
+<small>{{'Paused' if d.paused else 'Enabled'}} · Last sign-in {{d.last_login|date(plan.zone)}}</small>
+{% endif %}</div>
 <form method="post" action="/device" class="actions">{{csrf()}}<input type="hidden" name="id" value="{{d.id}}">
 <button class="secondary" name="action" value="{{'resume' if d.paused else 'pause'}}">{{'Resume' if d.paused else 'Pause'}} internet</button>
 <button class="link warning" name="action" value="forget">Remove</button></form>
