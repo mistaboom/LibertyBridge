@@ -4,7 +4,15 @@ import unittest
 from unittest.mock import Mock
 
 from libertybridge.dns_hints import DnsHints
-from libertybridge.transfers import DatagramDownloads
+from libertybridge.protocols import quic_initial, quic_long
+from libertybridge.transfers import DatagramDownloads, Download
+
+V2 = 0x6B3343CF
+
+
+def handshake(header=0xE0, version=1):
+    # The client uses an empty source ID. Server Handshakes have no token field.
+    return struct.pack("!BIBB", header, version, 0, 8) + bytes(8) + b"\x14" + bytes(20)
 
 
 class DatagramTests(unittest.TestCase):
@@ -14,7 +22,6 @@ class DatagramTests(unittest.TestCase):
         self.observer.dns = DnsHints()
         self.observer.dns.site = Mock(return_value="example.org")
         self.observer.dns.lookup = Mock(return_value="unknown")
-        from libertybridge.transfers import Download
         self.observer.download.return_value = Download("adult", "example.org", "udp")
         self.events = []
         self.observer.delivery.side_effect = self.record
@@ -24,9 +31,12 @@ class DatagramTests(unittest.TestCase):
             self.events.append(delta)
         return item.category if item.reported else "unknown"
 
-    def packet(self, down, header, now=0):
+    def packet(self, down, header, now=0, *, version=1):
         # Eight-byte destination ID, empty source ID and token, 1182-byte body.
-        data = bytes([header]) + struct.pack("!IB", 1, 8) + bytes(10) + struct.pack("!H", 0x4000 | 1182) + bytes(1182)
+        data = struct.pack("!BIB", header, version, 8) + bytes(10) + struct.pack("!H", 0x4000 | 1182) + bytes(1182)
+        return self.send(down, data, now)
+
+    def send(self, down, data, now=0):
         ports = (443,50001) if down else (50001,443)
         f = struct.pack("!HHHH",*ports,8+len(data),0) + data
         return self.flows.observe((7,"02:00:00:00:00:01","10.0.0.1"),"198.51.100.1",
@@ -59,7 +69,6 @@ class DatagramTests(unittest.TestCase):
         self.observer.download.assert_not_called()
 
     def test_exact_dns_service_outranks_shared_site_and_never_switches(self):
-        from libertybridge.transfers import Download
         self.observer.dns.site.return_value = "google.com"
         self.observer.dns.lookup.return_value = "drive"
         self.observer.download.return_value = Download("unknown", "google.com", "udp")
@@ -71,8 +80,7 @@ class DatagramTests(unittest.TestCase):
         self.assertEqual(self.packet(False, 0xc0), "photos")
 
     def test_quic_versions_and_malformed_framing(self):
-        from libertybridge.protocols import quic_initial
-        for flag, version in ((0xc9, 1), (0xd4, 0x6b3343cf)):
+        for flag, version in ((0xc9, 1), (0xd4, V2)):
             prefix = struct.pack("!BIB", flag, version, 8) + bytes(10)
             data = prefix + struct.pack("!H", 0x4000 | 1182) + bytes(1182)
             self.assertTrue(quic_initial(data, 0, len(data)))
@@ -81,3 +89,67 @@ class DatagramTests(unittest.TestCase):
                             prefix + bytes(1184), prefix + b"\xff" * 1184,
                             prefix[:-1] + b"\xff" * 1185):
                 self.assertFalse(quic_initial(invalid, 0, len(invalid)))
+
+    def test_each_version_accepts_a_framed_server_handshake_before_delivery(self):
+        for initial, reply, version in ((0xC9, 0xE2, 1), (0xD4, 0xFA, V2)):
+            with self.subTest(version=version):
+                self.observer.download.return_value = Download("adult", "example.org", "udp")
+                self.events.clear()
+                self.assertEqual(self.packet(False, initial, version=version), "proto_quic")
+                self.assertEqual(self.send(True, handshake(reply, version)), "proto_quic")
+                self.assertEqual(self.send(False, b"\x40" + bytes(20)), "proto_quic")
+                for _ in range(55):
+                    self.packet(True, 0x40)
+                self.assertEqual(self.events, [66000])
+
+    def test_server_header_lengths_respect_the_udp_boundary(self):
+        for flag, version in ((0xE1, 1), (0xF4, V2)):
+            data = handshake(flag, version)
+            frame = bytes(8) + data + bytes(32)
+            for size in range(len(data)):
+                self.assertFalse(quic_long(frame, 8, 8 + size, flow_version=version, down=True))
+            self.assertTrue(quic_long(frame, 8, 8 + len(data), flow_version=version, down=True))
+            self.assertTrue(quic_long(frame, 8, 8 + len(data), flow_version=version))
+            self.assertFalse(quic_long(data, 0, len(data)))  # Never a client Initial.
+
+    def test_invalid_server_packets_cannot_start_an_alert(self):
+        self.packet(False, 0xC0)
+        reply = handshake()
+        for invalid in (
+            b"\xc0", reply[:-1], handshake(0xF0, V2), handshake(0xD0), handshake(0xE0, 0),
+            reply[:5] + b"\x15" + reply[6:], reply[:6] + b"\x15" + reply[7:],
+            reply[:15] + b"\x13" + bytes(19), reply[:15] + b"\xff" + bytes(6),
+            # A server Initial cannot carry a token.
+            handshake(0xC0)[:15] + b"\x01\x00\x14" + bytes(20),
+        ):
+            self.assertEqual(self.send(True, invalid), "unknown")
+        self.packet(False, 0x40)
+        for _ in range(55):
+            self.packet(True, 0x40)
+        self.assertFalse(self.events)
+        self.assertFalse(self.observer.download.return_value.server_seen)
+
+    def test_short_fragments_cannot_confirm_a_transfer_or_add_download_bytes(self):
+        self.packet(False, 0xC0)
+        self.send(True, handshake())
+        for size in range(1, 21):
+            self.assertEqual(self.send(False, b"\x40" + bytes(size - 1)), "unknown")
+        self.packet(True, 0x40)
+        self.packet(False, 0x40)
+        self.assertEqual(self.send(True, b"\x40" + bytes(19)), "unknown")
+        self.send(True, b"\x40" + bytes(20))
+        self.assertEqual(self.observer.download.return_value.received, 21)
+        self.assertFalse(self.events)
+
+    def test_invalid_packets_do_not_renew_a_confirmed_flow(self):
+        self.packet(False, 0xC0)
+        self.send(True, handshake())
+        self.packet(False, 0x40)
+        self.assertEqual(self.send(True, handshake(0xF0, V2), now=58), "unknown")
+        self.assertEqual(self.send(False, b"\x40", now=59), "unknown")
+        self.assertEqual(self.send(False, handshake()[:-1], now=59), "unknown")
+        self.assertEqual(self.send(False, handshake(0xF0, V2), now=59), "unknown")
+        for _ in range(55):
+            self.assertEqual(self.packet(True, 0x40, now=61), "unknown")
+        self.assertFalse(self.flows.flows)
+        self.assertFalse(self.events)

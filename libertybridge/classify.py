@@ -173,15 +173,23 @@ LABELS["unknown"] = "Unclassified"
 # can grow the catalog. A combined label still represents one byte bucket.
 _TRANSPORTS = frozenset(protocols.TRANSPORT.values())
 _COMBINED = {}
+_PROTOCOLS = {key: key for key in protocols.LABELS}
 for _detail in (*protocols.LABELS, *_TRANSPORTS):
     _suffix = _detail.split("_", 1)[1]
-    _short = _suffix.upper() if _suffix != "icmpv6" else "ICMPv6"
+    _short = protocols.SHORT.get(_detail, _suffix.upper())
     if _detail in _TRANSPORTS:
         LABELS[_detail] = f"Unclassified · {_short}"
     for _key, _network in _NETWORKS.items():
         _combined = f"{_key}__{_suffix}"
         _COMBINED[_key, _detail] = _combined
         LABELS[_combined] = f"{_network} · {_short}"
+        if _detail in protocols.LABELS:
+            _PROTOCOLS[_combined] = _detail
+
+
+def protocol_detail(key: str) -> str | None:
+    """Return a recorded protocol, excluding bare TCP/UDP and unrecognized keys."""
+    return _PROTOCOLS.get(key)
 
 
 def with_protocol(service: str, detail: str) -> str:

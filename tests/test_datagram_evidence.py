@@ -1,0 +1,75 @@
+"""Exercise the registered detectors together and reconcile actual IP lengths."""
+import random
+import struct
+import unittest
+from unittest.mock import patch
+
+from libertybridge import classify, datagram_evidence, protocols, providers
+from libertybridge.datagram_evidence import DatagramEvidence
+from test_media import rtp, turn
+from test_tunnels import wireguard
+
+
+class EvidenceTests(unittest.TestCase):
+    def setUp(self):
+        self.cache = DatagramEvidence(protocols.DETECTORS)
+
+    def send(self, packet, key=0, down=True, now=1, port=443):
+        return self.cache.detect(key, packet, 0, len(packet), port, down, now)[0]
+
+    def test_cache_is_scoped_expires_is_bounded_and_does_not_pin_a_name(self):
+        with patch.object(datagram_evidence, "_MAX_FLOWS", 2):
+            for i in range(3):
+                label = self.send(wireguard(i), key=1)
+            self.assertEqual(label, "proto_wireguard")
+            self.assertEqual(self.send(b"opaque"*50, key=1), "unknown")
+            self.assertEqual(self.send(wireguard(3), key=2), "unknown")
+            self.assertEqual(self.send(wireguard(4), key=3), "unknown")
+            self.assertEqual(len(self.cache.flows), 2)
+            self.assertEqual(self.send(wireguard(5), key=1), "unknown")
+            self.assertEqual(self.send(wireguard(6), key=1), "unknown")
+            self.assertEqual(self.send(wireguard(7), key=1, now=62), "unknown")
+            for source in range(100):
+                self.send(rtp(3, source=source), key=1, now=62)
+            self.assertLessEqual(len(self.cache.flows[1]._streams), datagram_evidence._MAX_STREAMS)
+            self.cache.expire(123)
+            self.assertFalse(self.cache.flows)
+
+    def test_turn_channels_overlapping_vpn_opcodes_preserve_media_evidence(self):
+        labels = [self.send(turn(rtp(i), channel=0x4801)) for i in range(7)]
+        self.assertEqual(labels, ["unknown"] * 2 + ["proto_rtp"] * 5)
+        for i in range(7):
+            opaque = struct.pack("!I", i + 1) + bytes(40)
+            self.assertEqual(self.send(turn(opaque, channel=0x4802)), "unknown")
+
+    def test_short_quic_needs_multidirectional_continuity_and_variety(self):
+        def short(i, prefix=b"abcdefgh"):
+            return bytes([64 + i % 32]) + prefix + bytes(32 + i)
+        for i in range(30):
+            self.assertEqual(self.send(short(i), 1), "unknown")  # One direction
+            self.assertEqual(self.send(short(0), 2, i % 2), "unknown")  # Replay
+            self.assertEqual(self.send(short(i, b"abcdefg"+bytes([i])), 3, i % 2), "unknown")
+            self.assertEqual(self.send(short(i, bytes(8)), 4, i % 2), "unknown")
+            label = self.send(short(i), 5, i % 2, port=8443)
+        self.assertEqual(label, "proto_quic_likely")
+        self.assertEqual(self.send(b"\x00" * 50, 5), "unknown")
+        self.assertEqual(self.send(short(31), 5), "unknown")
+        self.cache.clear()
+        self.assertFalse(self.cache.flows)
+
+    def test_arbitrary_ports_and_random_bytes_give_no_credit(self):
+        rand = random.Random(197)
+        for i in range(10000):
+            port = (443, 4500, 51820, 16393, 1194)[i % 5]
+            packet = rand.randbytes(rand.randint(1, 1300))
+            self.assertEqual(self.send(packet, port, i % 2, port=port), "unknown")
+
+    def test_approved_labels_and_network_combinations_preserve_confidence(self):
+        for key in protocols.LABELS:
+            self.assertEqual(classify.identification(key), "protocol")
+            for network in providers.LABELS:
+                combined = classify.with_protocol(network, key)
+                self.assertIn(combined, classify.LABELS)
+                self.assertNotEqual(combined, network)
+                self.assertEqual(classify.identification(combined), "network")
+                self.assertEqual(classify.with_protocol("instagram", key), "instagram")

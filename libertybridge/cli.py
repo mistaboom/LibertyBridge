@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import __version__, health, state, traffic
+from . import __version__, attribution, health, state, traffic
 
 
 def backup():
@@ -108,6 +108,11 @@ def coverage():
     print(f"Capture drops {sample['drops']} | Unsupported frames {sample['unsupported']}")
     for row in sample["services"][:10]:
         print(f"{row.label} | {row.up} up + {row.down} down = {row.total} bytes")
+    details = attribution.protocol_totals(sample["services"])
+    if details:
+        print("Recorded protocol evidence (included in network and protocol totals)")
+        for row in details:
+            print(f"{row.label} | {row.total} bytes")
 
 
 def main():

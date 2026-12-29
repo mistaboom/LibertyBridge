@@ -42,11 +42,17 @@ The monitor checks the beginning of external TCP streams on any port. It reads a
 
 Paired DNS questions and answers can supply short-lived hints, scoped to the device, VLAN and IP. Hints expire within five minutes or sooner when the DNS lifetime ends. Routed onboard DNS can identify a later external transfer without adding local bytes to any usage total. A DNS alias can identify a delivery network when the chain has one clear match. A specific service takes priority. The monitor recognizes public QUIC v1 and v2 header fields without decrypting traffic. Ordinary site estimates for QUIC or TLS with no visible name require a unique, current DNS match at the handshake and a subsequent two-way transfer. Shared addresses, same-switch or encrypted DNS, hidden names, VPNs and already-open connections can all limit coverage. The [service catalog and network table](service-catalog.md) work offline.
 
+The monitor can recognize WireGuard, IPsec and some OpenVPN traffic from the outer headers. **Datacamp network · WireGuard** means the remote address belongs to that network and the traffic matches WireGuard. The VPN provider and the apps inside the tunnel remain unknown. **RTP/SRTP** indicates a real-time media stream. RTCP and SRTCP carry media control information. These estimates cannot distinguish voice from video or identify the participants.
+
+**Likely TLS** and **likely QUIC** indicate connections observed without a matching opening handshake. The meter looks for consecutive record headers or a repeating pattern of short headers in both directions. These estimates alone never identify a site or trigger a policy alert. Short exchanges can end before enough evidence arrives. For a continuing stream, early bytes can follow a confirmed match within the same polling interval.
+
 Schema 9 keeps new site measurements separate from older overlapping estimates. Each qualifying datagram goes into one bucket. The personal view replaces only the corresponding site bytes with domain details. Missing or capped details stay grouped. Legacy records use the more informative of the older estimates until metered site bytes arrive. The update does not reconstruct old traffic. Detailed sites stay in the live database for the current patrol and cycle only.
 
 ## Checking live identification
 
 Run `sudo /usr/local/sbin/libertybridge coverage` on the appliance for a two-minute sample. The command compares two readings of the same internet totals used by the dashboard. It reports the elapsed capture time, byte counts and percentages for all four groups, capture losses and the ten largest rows. It skips personal details. If the billing cycle or patrol changes during the sample, start another one.
+
+**Recorded protocol evidence** combines each protocol across networks, including rows outside the top ten. These subtotals already count toward network and protocol usage. Adding them to the four groups would count those bytes twice. App and site rows retain only the more specific label, so the subtotals can understate total use of a protocol.
 
 On the prepared laptop, `bash tools/upload-portal.sh --monitor-update --coverage` runs this check after an authorized [monitor update](operations.md#portal-updates-and-the-test-lab). It keeps the terminal open during the sample. Judge coverage over several periods of normal use. Connections already open at restart may have missed their original handshake.
 

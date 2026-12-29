@@ -5,9 +5,19 @@ from collections import OrderedDict
 from dataclasses import dataclass
 
 from . import classify, protocols
+from .datagram_evidence import DatagramEvidence
 
 MIN_BYTES = 64 * 1024
 _MAX_UDP = 2048
+
+
+@dataclass(slots=True)
+class StreamStart:
+    """Associate early bytes with a single candidate until it is confirmed."""
+
+    label: str
+    token: object
+    confirmed: bool
 
 
 @dataclass(slots=True)
@@ -75,6 +85,7 @@ def dns_download(observer, device, peer, now, service, evidence, *, allow_policy
 @dataclass(slots=True)
 class _DatagramFlow:
     seen: float
+    version: int
     service: str
     download: Download | None
 
@@ -84,8 +95,14 @@ class DatagramDownloads:
 
     def __init__(self):
         self.flows = OrderedDict()
+        self.evidence = DatagramEvidence(protocols.DETECTORS)
+
+    def clear(self):
+        self.flows.clear()
+        self.evidence.clear()
 
     def expire(self, now):
+        self.evidence.expire(now)
         while self.flows and now - next(iter(self.flows.values())).seen > 60:
             self.flows.popitem(last=False)
 
@@ -100,9 +117,11 @@ class DatagramDownloads:
         header = frame[start+8]
         if not down and size >= 1208 and protocols.quic_initial(frame, start+8, end):
             self.flows.pop(key, None)
+            self.evidence.forget(key)
             service = observer.dns.transfer(device, peer, now, length)
             item = dns_download(observer, device, peer, now, service, "udp", allow_policy=server == 443)
-            self.flows[key] = _DatagramFlow(now, service, item)
+            version = struct.unpack_from("!I", frame, start+9)[0]
+            self.flows[key] = _DatagramFlow(now, version, service, item)
             if len(self.flows) > _MAX_UDP:
                 self.flows.popitem(last=False)
             return classify.with_protocol(service, "proto_quic")
@@ -111,7 +130,22 @@ class DatagramDownloads:
             del self.flows[key]
             flow = None
         if not flow or not header & 0x40:
-            return protocols.datagram(frame, start+8, end, server, down)
+            label = protocols.datagram(frame, start+8, end, server, down)
+            if label != "unknown":
+                return label
+            detail, token = self.evidence.detect(key, frame, start+8, end, server, down, now)
+            # A paired service or delivery name still has priority over a
+            # protocol. One packet can enter only one ledger bucket.
+            if detail != "unknown":
+                service = observer.dns.transfer(device, peer, now, length)
+                detail = classify.with_protocol(service, detail)
+                if token is not None and classify.identification(detail) == "classified":
+                    return detail
+            return StreamStart(detail, token, detail != "unknown") if token is not None else detail
+        if size < 8 + 21:
+            return "unknown"
+        if header & 0x80 and not protocols.quic_long(frame, start+8, end, flow_version=flow.version, down=down):
+            return "unknown"
         flow.seen = now
         self.flows.move_to_end(key)
         flow.service = observer.dns.transfer(device, peer, now, length, previous=flow.service)

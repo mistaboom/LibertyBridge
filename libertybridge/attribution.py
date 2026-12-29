@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 from . import state
-from .classify import LABELS, domain_service, identification
+from .classify import LABELS, domain_service, identification, protocol_detail
 
 
 def initialize(db):
@@ -116,6 +116,17 @@ def coverage(rows):
     for row in rows:
         totals[row.group] += row.total
     return totals
+
+
+def protocol_totals(rows):
+    """Regroup protocol and network entries without adding to metered usage."""
+    totals = defaultdict(lambda: [0, 0])
+    for row in rows:
+        key = protocol_detail(row.key)
+        if key:
+            totals[key][0] += row.up
+            totals[key][1] += row.down
+    return entries(totals)
 
 
 def _split_sites(db, cfg, person, services, balance):

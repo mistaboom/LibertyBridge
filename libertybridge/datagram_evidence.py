@@ -1,0 +1,98 @@
+"""Short-lived, per-direction evidence from visible datagram headers.
+
+Only a small number of counters per attachment and connection survive a
+datagram. Detectors never need to save the frame, its contents or a port log.
+"""
+
+import struct
+from collections import OrderedDict
+
+# Leave space for several media sources and their control streams in both directions.
+_MAX_STREAMS = 16
+_MAX_FLOWS = 4096
+_IDLE = 60
+
+
+def turn_channel(frame, start, end):
+    """Return a TURN ChannelData envelope only for an exact or aligned size."""
+    if end - start >= 4 and 64 <= frame[start] <= 79:  # RFC 8656 §12
+        channel, size = struct.unpack_from("!HH", frame, start)
+        if end - start - 4 in (size, (size + 3) & ~3):
+            return channel, size
+    return None
+
+
+class Evidence:
+    """One bidirectional transport tuple. Each sequence belongs to just one side."""
+
+    __slots__ = ("seen", "down", "state", "_streams", "start")
+
+    def __init__(self):
+        self.seen = 0
+        self.down = False
+        self.state = {}
+        self._streams = {}
+        self.start = None
+
+    def advance(self, label, stream_id, sequence, bits=32, required=3, gap=128):
+        """Require distinct, advancing values. Ignore duplicates and modest reordering."""
+        key = label, self.down, stream_id
+        streams = self._streams
+        old = streams.get(key)
+        count, token = 1, None
+        if old is not None:
+            last, run, previous = old
+            modulus = 1 << bits
+            step = (sequence - last) % modulus
+            if step == 0 or step >= modulus - gap:
+                return run >= required
+            if step <= gap:
+                count = min(run + 1, required)
+                token = previous
+            del streams[key]
+        elif len(streams) >= _MAX_STREAMS:
+            del streams[next(iter(streams))]
+        # An opaque token follows only this run, through its first confirmation.
+        # A counter jump, reused identifier or a new direction starts afresh.
+        if count == 1:
+            token = object()
+        if token is not None:
+            self.start = label, token
+        streams[key] = sequence, count, token if count < required else None
+        return count >= required
+
+
+class DatagramEvidence:
+    """Bound detector state independently from the QUIC transfer cache."""
+
+    def __init__(self, detectors):
+        self.detectors = detectors
+        self.flows = OrderedDict()
+
+    def clear(self):
+        self.flows.clear()
+
+    def forget(self, key):
+        self.flows.pop(key, None)
+
+    def expire(self, now):
+        while self.flows and now - next(iter(self.flows.values())).seen > _IDLE:
+            self.flows.popitem(last=False)
+
+    def detect(self, key, frame, start, end, server, down, now):
+        """Return the detail and an optional token for provisional accounting."""
+        flows = self.flows
+        flow = flows.get(key)
+        if flow is None or now - flow.seen > _IDLE:
+            flow = flows[key] = Evidence()
+            if len(flows) > _MAX_FLOWS:
+                flows.popitem(last=False)
+        flows.move_to_end(key)
+        flow.seen = now
+        flow.down = down
+        flow.start = None
+        for detect in self.detectors:
+            label = detect(flow, frame, start, end, server, down, now)
+            if label:
+                return label, flow.start[1] if flow.start and flow.start[0] == label else None
+        return "unknown", flow.start[1] if flow.start else None

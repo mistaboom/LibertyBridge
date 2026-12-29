@@ -6,6 +6,14 @@ No port by itself identifies a protocol. These labels never imply an app.
 import re
 import struct
 
+from . import media, short_quic, tunnels
+
+# TURN channels overlap the OpenVPN data opcode. Prefer a validated inner
+# media stream. Leave estimates without a visible handshake until last.
+_DATAGRAM = (media, tunnels, short_quic)
+DETECTORS = tuple(module.detect for module in _DATAGRAM)
+SHORT = {"proto_icmpv6": "ICMPv6", "proto_tls_likely": "likely TLS"}
+
 # The IP protocol field can name a control or encapsulation protocol directly.
 # Check for room for its header. Never infer anything about an inner service.
 _IP = {
@@ -26,9 +34,13 @@ LABELS = {
     "proto_stun": "Connection setup (STUN)",
     "proto_ssh": "Secure Shell (SSH)",
     "proto_tls": "Encrypted traffic (TLS)",
+    "proto_tls_likely": "Likely TLS (midstream)",
     "proto_http": "Web traffic (HTTP)",
     "proto_quic": "Encrypted traffic (QUIC)",
 }
+for _module in _DATAGRAM:
+    LABELS.update(_module.LABELS)
+    SHORT.update(_module.SHORT)
 
 _SSH = re.compile(rb"SSH-(?:2\.0|1\.99)-[!-~]+(?: [ -~]*)?\r\n")
 
@@ -79,24 +91,45 @@ def _varint(frame, offset, end):
 
 
 def quic_initial(frame, start, end):
-    """Check public QUIC v1/v2 client Initial framing (RFC 9000 and 9369).
+    """Check a complete client Initial with its minimum UDP datagram size."""
+    return end - start >= 1200 and quic_long(frame, start, end)
+
+
+def quic_long(frame, start, end, *, flow_version=None, down=False):
+    """Validate a client Initial or follow-up long header (RFC 9000, 9369).
 
     Stop at the length field. Never inspect protected packet numbers or bodies.
     """
-    if end - start < 1200:
+    if start < 0 or end > len(frame) or end - start < 7:
         return False
     version = struct.unpack_from("!I", frame, start + 1)[0]
-    if (frame[start] & 0xF0, version) not in ((0xC0, 1), (0xD0, 0x6B3343CF)):
-        return False
+    kind = frame[start] & 0xF0
+    initial = (kind, version) in ((0xC0, 1), (0xD0, 0x6B3343CF))
+    if flow_version is None:
+        if not initial:
+            return False
+    else:
+        # Client Initials are handled separately with the datagram size check.
+        handshake = (kind, version) in ((0xE0, 1), (0xF0, 0x6B3343CF))
+        early_data = (kind, version) in ((0xD0, 1), (0xE0, 0x6B3343CF))
+        if version != flow_version or not (handshake or (initial if down else early_data)):
+            return False
     destination = frame[start + 5]
-    if not 8 <= destination <= 20:
+    if destination > 20 or start + 6 + destination >= end:
+        return False
+    if flow_version is None and destination < 8:
         return False
     source = frame[start + 6 + destination]
     if source > 20:
         return False
     try:
-        token, offset = _varint(frame, start + 7 + destination + source, end)
-        size, offset = _varint(frame, offset + token, end)
+        offset = start + 7 + destination + source
+        if initial:
+            token, offset = _varint(frame, offset, end)
+            if down and token:
+                return False
+            offset += token
+        size, offset = _varint(frame, offset, end)
     except ValueError:
         return False
     return 20 <= size <= end - offset

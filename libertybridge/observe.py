@@ -11,13 +11,14 @@ import socket
 import struct
 import time
 from collections import Counter, OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from ipaddress import IPv4Address, ip_address
 
 from . import classify, domain_names, network, protocols
 from .dns_hints import DnsHints
 from .packet_ring import PacketRing
-from .transfers import DatagramDownloads, Download, dns_download
+from .tls_records import RecordTracker
+from .transfers import DatagramDownloads, Download, StreamStart, dns_download
 
 # Linux <linux/if_packet.h>. Auxdata carries a VLAN stripped by the NIC.
 _SOL_PACKET = 263
@@ -125,9 +126,7 @@ class _Flow:
     service: str = "unknown"
     download: Download | None = None
     hidden: bool = False
-    pending_label: str | None = None
-    pending_up: int = 0
-    pending_down: int = 0
+    token: object = field(default_factory=object)
 
     def feed(self, sequence, payload, observer):
         prefix = self.prefix
@@ -154,40 +153,20 @@ class _Flow:
     def label(self):
         return classify.with_protocol(self.service, "proto_tls") if self.hidden else self.service
 
-    def clear_pending(self):
-        self.pending_label = None
-        self.pending_up = self.pending_down = 0
-
-    def account_start(self, totals, device, label, length, down):
-        """Move only this stream's accepted fallback bytes within the same poll."""
-        if self.prefix:
-            if self.pending_label is None and classify.identification(label) in ("network", "unidentified"):
-                self.pending_label = label
-            if label == self.pending_label:
-                if down:
-                    self.pending_down += length
-                else:
-                    self.pending_up += length
-        elif self.pending_label is not None and (self.service != "unknown" or self.hidden):
-            old = (*device, self.pending_label)
-            new = (*device, label)
-            for i, count in enumerate((self.pending_up, self.pending_down)):
-                totals[old][i] -= count
-                totals[new][i] += count
-            if not any(totals[old]):
-                del totals[old]
-            self.clear_pending()
-
 
 class _Hints:
     def __init__(self, observer):
         self.observer = observer
         self.flows = OrderedDict()
+        self.records = RecordTracker()
+
+    def clear(self):
+        self.flows.clear()
+        self.records.clear()
 
     def expire(self, now):
+        self.records.expire(now)
         for key, flow in list(self.flows.items()):
-            # Pending counts describe this poll only. Never move committed bytes.
-            flow.clear_pending()
             if now - flow.seen > 180:
                 del self.flows[key]
             elif flow.prefix and now - flow.started > 5:
@@ -204,17 +183,24 @@ class _Hints:
         key = device, peer, port, server
         flags = frame[start + 13]
         flow = self.flows.get(key)
+        if flags & 6:
+            self.records.forget(key)
         if not down and flags & 2 and not flags & 16:
             seq = (seq + 1) & 0xFFFFFFFF
             flow = self.flows[key] = _Flow(now, now, seq, classify.ClientPrefix(seq))
             self.flows.move_to_end(key)
             if len(self.flows) > _MAX_FLOWS:
                 self.flows.popitem(last=False)
+        if flow and now - flow.seen > 180:
+            del self.flows[key]
+            flow = None
+        if not flags & 6 and (flow is None or (not flow.prefix and flow.label == "unknown")):
+            if self.records.observe(key, frame, start + header, end, seq, down, now):
+                service = self.observer.dns.transfer(device, peer, now, length)
+                return classify.with_protocol(service, "proto_tls_likely")
         if flow is None:
             return "unknown"
-        if now - flow.seen > 180:
-            del self.flows[key]
-            return "unknown"
+        pending = flow.prefix is not None
         previous = flow.service if flow.hidden else None
         flow.seen = now
         self.flows.move_to_end(key)
@@ -239,7 +225,30 @@ class _Hints:
                 # Ordinary site estimates require a subsequent two-way transfer.
                 # TLS policy alerts still require a visible name.
                 flow.download = dns_download(self.observer, device, peer, now, flow.service, "tls")
-        return flow if flow.prefix or flow.pending_label else flow.label
+        if pending and (flow.prefix or flow.label != "unknown"):
+            return StreamStart(flow.label, flow.token, not flow.prefix)
+        return flow.label
+
+
+def _account_start(starts, totals, key, packet, length, down):
+    """Move only this stream's accepted fallback bytes within the same poll."""
+    if not packet.confirmed:
+        if classify.identification(key[-1]) not in ("network", "unidentified"):
+            return
+        if packet.token not in starts and len(starts) >= _MAX_FLOWS:
+            return
+        old, counts = starts.setdefault(packet.token, (key, [0, 0]))
+        if old == key:
+            counts[down] += length
+        return
+    prior = starts.pop(packet.token, None)
+    if prior:
+        old, counts = prior
+        for i, count in enumerate(counts):
+            totals[old][i] -= count
+            totals[key][i] += count
+        if not any(totals[old]):
+            del totals[old]
 
 
 class Observer:
@@ -260,6 +269,7 @@ class Observer:
         self.events = {}
         self.sites = {}
         self._udp = DatagramDownloads()
+        self._starts = {}
         self.diagnostics = Counter()
         self.dns = DnsHints(track_sites=True)
         self._hints = _Hints(self)
@@ -298,8 +308,9 @@ class Observer:
         self.dns.clear()
         self.events.clear()
         self.sites.clear()
-        self._udp.flows.clear()
-        self._hints.flows.clear()
+        self._udp.clear()
+        self._starts.clear()
+        self._hints.clear()
         self._peers.clear()
 
     def download(self, name, evidence):
@@ -422,7 +433,7 @@ class Observer:
             label = self._udp.observe(device, peer, frame, start, end, down, now, self, length=length)
         else:
             label = protocols.ip(protocol, end - start)
-        pending = label if isinstance(label, _Flow) else None
+        pending = label if isinstance(label, StreamStart) else None
         if pending:
             label = pending.label
         if label == "unknown" and protocol in (6, 17):
@@ -440,7 +451,7 @@ class Observer:
             totals[key] = [0, 0]
         totals[key][down] += length
         if pending:
-            pending.account_start(totals, device, label, length, down)
+            _account_start(self._starts, totals, key, pending, length, down)
         if site:
             site_key = device, site
             if site_key in self.sites or len(self.sites) < _MAX_BUCKETS:
@@ -456,6 +467,7 @@ class Observer:
         if not math.isfinite(timeout) or timeout < 0:
             raise ValueError("Expected a finite nonnegative timeout")
         totals = {}
+        self._starts.clear()
         self.events.clear()
         self.sites.clear()
         self.diagnostics.clear()
@@ -478,6 +490,7 @@ class Observer:
                         break
                     self._record(totals, networks, *message, time.monotonic())
                     del message
+        self._starts.clear()
         self._hints.expire(time.monotonic())
         self.dns.expire(time.monotonic())
         self._udp.expire(time.monotonic())

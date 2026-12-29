@@ -52,6 +52,18 @@ class CoverageTests(unittest.TestCase):
                      "Unclassified | 2 up + 3 down = 5 bytes"):
             self.assertIn(text, report)
         self.assertNotIn("retired.example", report)
+        self.assertIn("Encrypted traffic (TLS) | 50 bytes", report)
+
+    def test_protocol_evidence_groups_all_providers_separately_from_likely_matches(self):
+        rows = attribution.entries({
+            "net_datacamp__wireguard": (17, 18), "proto_wireguard": (3, 5),
+            "net_aws__quic": (1, 2), "net_meta__quic_likely": (7, 8),
+            "net_aws__udp": (5, 4), "youtube": (2, 3), "unknown_tcp": (6, 3),
+        })
+        self.assertEqual([(r.key, r.up, r.down) for r in attribution.protocol_totals(rows)], [
+            ("proto_wireguard", 20, 23), ("proto_quic_likely", 7, 8), ("proto_quic", 1, 2)
+        ])
+        self.assertEqual(sum(attribution.coverage(rows).values()), sum(row.total for row in rows))
 
     def test_ranks_ten_but_counts_every_label(self):
         keys = ("youtube", "netflix", "hulu", "max", "plex", "disneyplus", "tubi",

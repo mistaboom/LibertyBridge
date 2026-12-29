@@ -106,6 +106,68 @@ class ObserverTests(unittest.TestCase):
         self.assertFalse(self.observe.events)
         self.assertFalse(self.observe.sites)
 
+    def test_tunnel_and_media_estimates_conserve_internet_bytes(self):
+        def stream(remote, reply, media=False):
+            for index in range(4):
+                if media:
+                    body = struct.pack("!BBHII", 128, 111, index, 0, 719) + bytes(32)
+                else:
+                    body = struct.pack("<IIQ", 4, 719, index) + bytes(64)
+                yield udp(reply, 8443, remote, body)
+
+        remote = "198.51.100.10"
+        with patch.object(providers, "lookup", return_value="net_datacamp"):
+            self.assertEqual(self.read(*stream(remote, True), *stream(remote, False),
+                                       *stream("192.0.2.17", True)), {
+                (2, MAC, CLIENT, "net_datacamp__wireguard"): (432, 432),
+            })
+        self.observe.clear_hints()
+        with patch.object(self.observe.dns, "lookup", return_value="net_cloudfront"):
+            self.assertEqual(self.read(*stream(remote, True)),
+                             {(2, MAC, CLIENT, "net_cloudfront__wireguard"): (0, 432)})
+        self.observe.clear_hints()
+        self.assertEqual(self.read(next(stream(remote, True)), *stream(remote, False, True)), {
+            (2, MAC, CLIENT, "unknown_udp"): (0, 108),
+            (2, MAC, CLIENT, "proto_rtp"): (288, 0),
+        })
+        with patch.object(self.observe.dns, "lookup", return_value="youtube"):
+            self.assertEqual(self.read(*stream(remote, False, True)),
+                             {(2, MAC, CLIENT, "youtube"): (288, 0)})
+        self.assertFalse(self.observe.events or self.observe.sites)
+
+    def test_udp_promotion_tracks_one_run_one_direction_and_one_poll(self):
+        def message(seq, index=29, reply=True):
+            body = struct.pack("<IIQ", 4, index, seq) + bytes(64)
+            return udp(reply, 1194, "198.51.100.10", body)
+
+        key = 2, MAC, CLIENT
+        self.assertEqual(self.read(message(1)), {(*key, "unknown_udp"): (0, 108)})
+        self.assertEqual(self.read(message(2), message(2, reply=False), message(3),
+                                   message(5, 31), message(8, 32), message(900, 32),
+                                   message(901, 32), message(902, 32)), {
+            (*key, "proto_wireguard"): (0, 5 * 108),
+            (*key, "unknown_udp"): (108, 2 * 108),
+        })
+        self.assertFalse(self.observe._starts)
+        with patch.object(observe, "_MAX_BUCKETS", 1):
+            self.assertEqual(self.read(message(1, 80), message(2, 80), message(3, 80)),
+                             {(*key, "unknown_udp"): (0, 216)})
+        self.assertEqual(self.observe.drops, 1)
+        self.assertEqual(self.read(message(4, 80)), {(*key, "proto_wireguard"): (0, 108)})
+
+    def test_midstream_tls_estimate_yields_to_a_new_handshake(self):
+        record = b"\x17\x03\x03\x00\x14" + bytes(20)
+        self.assertEqual(self.read(packet(reply=True, data=record * 2), packet()),
+                         {(0, MAC, CLIENT, "proto_tls_likely"): (40, 90)})
+        self.assertFalse(self.observe.events or self.observe.sites)
+        self.observe.clear_hints()
+        self.assertEqual(self.read(packet()), {(0, MAC, CLIENT, "unknown_tcp"): (40, 0)})
+        self.read(packet(reply=True, data=record * 2))
+        self.read(packet(flags=2, seq=0), packet(data=hello()))
+        self.assertEqual(self.read(packet(reply=True)), {(0, MAC, CLIENT, "youtube"): (0, 40)})
+        self.read(packet(flags=4))
+        self.assertEqual(self.read(packet()), {(0, MAC, CLIENT, "unknown_tcp"): (40, 0)})
+
     def test_native_tagged_and_aux_data_with_padding(self):
         self.factory.assert_called_once_with(socket.AF_PACKET, socket.SOCK_RAW, 0)
         self.observe._sockets[0].bind.assert_called_once_with(("lan", 3))
