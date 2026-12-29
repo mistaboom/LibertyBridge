@@ -9,6 +9,7 @@ from .datagram_evidence import DatagramEvidence
 
 MIN_BYTES = 64 * 1024
 _MAX_UDP = 2048
+_UDP = struct.Struct("!HHH")
 
 
 @dataclass(slots=True)
@@ -109,13 +110,17 @@ class DatagramDownloads:
     def observe(self, device, peer, frame, start, end, down, now, observer, *, length=0):
         if end - start < 9:
             return "unknown"
-        src, dst, size = struct.unpack_from("!HHH", frame, start)
-        client, server = (dst, src) if down else (src, dst)
+        client, server, size = _UDP.unpack_from(frame, start)
+        if down:
+            client, server = server, client
         if not client or not server or size < 9 or start + size != end:
             return "unknown"
         key = device, peer, client, server
         header = frame[start+8]
-        if not down and size >= 1208 and protocols.quic_initial(frame, start+8, end):
+        # A client Initial has high bits 1100 (v1) or 1101 (v2). Most large
+        # datagrams on an established flow are short headers, even on upload.
+        if (not down and size >= 1208 and header & 0xE0 == 0xC0
+                and protocols.quic_initial(frame, start+8, end)):
             self.flows.pop(key, None)
             self.evidence.forget(key)
             service = observer.dns.transfer(device, peer, now, length)
@@ -130,9 +135,12 @@ class DatagramDownloads:
             del self.flows[key]
             flow = None
         if not flow or not header & 0x40:
-            label = protocols.datagram(frame, start+8, end, server, down)
-            if label != "unknown":
-                return label
+            # Only STUN (top two bits zero) or NTP (server port 123)
+            # can match the stateless checks. Both still need full framing.
+            if header < 64 or server == 123:
+                label = protocols.datagram(frame, start+8, end, server, down)
+                if label != "unknown":
+                    return label
             detail, token = self.evidence.detect(key, frame, start+8, end, server, down, now)
             # A paired service or delivery name still has priority over a
             # protocol. One packet can enter only one ledger bucket.
@@ -148,8 +156,12 @@ class DatagramDownloads:
             return "unknown"
         flow.seen = now
         self.flows.move_to_end(key)
-        flow.service = observer.dns.transfer(device, peer, now, length, previous=flow.service)
-        fallback = classify.with_protocol(flow.service, "proto_quic")
+        # An unknown service can never acquire a DNS binding mid-flow. A site
+        # candidate, if present, still needs its own independent TTL check.
+        fallback = "proto_quic"
+        if flow.service != "unknown":
+            flow.service = observer.dns.transfer(device, peer, now, length, previous=flow.service)
+            fallback = classify.with_protocol(flow.service, fallback)
         item = flow.download
         if not item:
             return fallback

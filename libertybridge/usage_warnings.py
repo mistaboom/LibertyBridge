@@ -1,0 +1,138 @@
+"""Advisory inbox thresholds and shared reviews, independent of quota enforcement."""
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal
+
+from . import accounts, recent_usage, state
+from .billing import GB
+from .identity import check
+
+
+@dataclass(frozen=True, slots=True)
+class Settings:
+    revision: int
+    percent: int | None
+    rapid_bytes: int | None
+    minutes: int
+
+    def form(self):
+        amount = str(Decimal(self.rapid_bytes) / GB) if self.rapid_bytes else ""
+        return {"previous": str(self.revision), "percent": str(self.percent or ""),
+                "rapid_gb": amount, "minutes": str(self.minutes)}
+
+
+def read(db):
+    return Settings(*db.execute(
+        "SELECT revision,percent,rapid_bytes,minutes FROM usage_warning_settings WHERE id=1"
+    ).fetchone())
+
+
+def save(db, operator, form):
+    current = read(db)
+    check(form.get("previous") == str(current.revision),
+          "Another administrator changed these settings. Reload the inbox before editing.", 409)
+    check(all(field in form for field in ("percent", "rapid_gb", "minutes")),
+          "Check the allowance, data amount and time window.")
+    percent, amount, minutes = (form[key].strip() for key in ("percent", "rapid_gb", "minutes"))
+    check(not percent or re.fullmatch(r"[1-9][0-9]?", percent),
+          "Enter a whole percentage from 1 to 99 or leave it blank.")
+    check(re.fullmatch(r"[0-9]{1,4}", minutes) and 1 <= int(minutes) <= recent_usage.MAX_MINUTES,
+          f"Enter a time window of 1 to {recent_usage.MAX_MINUTES} whole minutes.")
+    if amount.startswith("."):
+        amount = "0" + amount
+    check(not amount or (re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,3})?", amount)
+                         and 0 < Decimal(amount) <= 10000),
+          "Enter 0.001 to 10,000 GB with up to three decimal places or leave it blank.")
+    percent = int(percent) if percent else None
+    rapid = accounts.capacity(amount, "GB") if amount else None
+    minutes = int(minutes)
+    if (percent, rapid, minutes) == (current.percent, current.rapid_bytes, current.minutes):
+        return
+    db.execute("""UPDATE usage_warning_settings SET percent=?, rapid_bytes=?, minutes=?,
+                  revision=revision+1 WHERE id=1""", (percent, rapid, minutes))
+    if percent != current.percent:
+        db.execute("DELETE FROM usage_reviews WHERE kind='near'")
+    if (rapid, minutes) != (current.rapid_bytes, current.minutes):
+        db.execute("DELETE FROM usage_reviews WHERE kind='rapid'")
+    near = f"{percent}%" if percent else "off"
+    burst = f"{amount} GB in {minutes} min" if rapid else "off"
+    state.audit(db, operator, f"Changed inbox warnings · allowance {near} · rapid use {burst}")
+
+
+@dataclass(frozen=True, slots=True)
+class Warning:
+    account: int
+    username: str
+    kind: str
+    used: int
+    limit: int
+    scope: str
+    token: str
+
+
+def pending(db, cfg, members, settings):
+    """Current warnings by account. A review only covers the same condition."""
+    active = [m for m in members if m["status"] == "active" and not m["is_sample"]]
+    if not active:
+        return []
+    reviews = {(uid, kind): (scope, at) for uid, kind, scope, at in
+               db.execute("SELECT account,kind,scope,reviewed_at FROM usage_reviews")}
+    now = int(cfg["as_of"].timestamp())
+    warnings = []
+
+    def add(member, kind, used, limit):
+        uid = member["id"]
+        scope = f"{cfg['patrol']}|{cfg['start']}|{limit}"
+        previous, when = reviews.get((uid, kind), (None, None))
+        if scope == previous and (kind != "rapid" or 0 <= now - when < settings.minutes * 60):
+            return
+        # A stale tab must not acknowledge a different account, allowance, cycle,
+        # threshold or repeat burst. Usage itself changes with each poll.
+        key = state.digest(f"{scope}|{uid}|{kind}|{settings.revision}|{when}")
+        token = f"{key}.{now}" if kind == "rapid" else key
+        warnings.append(Warning(uid, member["username"], kind, used, limit, scope, token))
+
+    capped = [m for m in active if m["quota_mode"] != "unlimited"]
+    if capped:
+        totals = None if "balance" in capped[0] else accounts.cycle_usage(db, cfg)
+        for member in capped:
+            used = member["balance"]["used"] if totals is None else totals.get(member["id"], 0)
+            limit = state.allowance(cfg, member)
+            if used and used >= limit:
+                add(member, "over", used, limit)
+            elif limit and settings.percent and used * 100 >= limit * settings.percent:
+                add(member, "near", used, limit)
+    if settings.rapid_bytes:
+        recent = recent_usage.totals(db, cfg, settings.minutes)
+        for member in active:
+            used = recent.get(member["person"], 0)
+            if used >= settings.rapid_bytes:
+                add(member, "rapid", used, settings.rapid_bytes)
+    return warnings
+
+
+def review(db, cfg, operator, form):
+    """Recheck under the same write lock as the shared acknowledgment."""
+    settings = read(db)
+    member = db.execute(
+        """SELECT id,username,person,status,is_sample,quota_mode,custom_bytes FROM accounts
+           WHERE patrol=? AND id=?""", (cfg["patrol"], form.get("id"))
+    ).fetchone()
+    members = [dict(member, balance=state.balance(db, cfg, member))] if member else []
+    warning = next((w for w in pending(db, cfg, members, settings) if w.kind == form.get("kind")), None)
+    stale = "This warning changed or was already reviewed. Refresh the inbox."
+    check(warning is not None, stale, 409)
+    now = int(cfg["as_of"].timestamp())
+    token = form.get("token", "")
+    if warning.kind == "rapid":
+        key, _, stamp = token.partition(".")
+        check(key == warning.token.partition(".")[0] and re.fullmatch(r"[0-9]{1,12}", stamp)
+              and 0 <= now - int(stamp) < settings.minutes * 60, stale, 409)
+    else:
+        check(token == warning.token, stale, 409)
+    db.execute("""INSERT INTO usage_reviews(account,kind,scope,reviewed_at) VALUES(?,?,?,?)
+                  ON CONFLICT(account,kind) DO UPDATE SET scope=excluded.scope,reviewed_at=excluded.reviewed_at""",
+               (warning.account, warning.kind, warning.scope, now))
+    label = {"near": "allowance warning", "over": "allowance reached", "rapid": "rapid use"}[warning.kind]
+    state.audit(db, operator, f"Reviewed {label} · account #{warning.account}")

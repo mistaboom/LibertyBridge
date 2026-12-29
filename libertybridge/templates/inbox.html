@@ -1,0 +1,98 @@
+{% from "feedback.html" import feedback %}
+{% from "sections.html" import disclosure %}
+{% macro warning_volume(amount, detail) -%}
+  {# Show both sides to 0.001 GB when a rapid threshold needs that precision. #}
+  {%- if detail.kind=='rapid' and detail.limit>=1000000000 and detail.limit%10000000 -%}
+    {{'{:,.3f}'.format(amount/1000000000)}} GB
+  {%- else -%}
+    {{amount|volume}}
+  {%- endif -%}
+{%- endmacro %}
+<div class="line">
+  <small>Shared by administrators · {{plan.zone}}</small>
+  <a href="/admin/inbox">Refresh</a>
+</div>
+{% set near = warning_form.percent ~ '% of allowance' if warning_form.percent else 'Near limit off' %}
+{% set rapid = warning_form.rapid_gb ~ ' GB in ' ~ warning_form.minutes ~ ' min' if warning_form.rapid_gb else 'Rapid use off' %}
+{% call disclosure('Usage warning settings', id='warning-settings',
+                   meta='Check your changes' if warning_error is defined else near ~ ' · ' ~ rapid,
+                   opened=warning_error is defined, refresh='warning-settings inbox admin-tabs') %}
+  <p>These settings change the shared inbox only. Allowances and internet access stay the same.</p>
+  <form class="stack" method="post" action="/admin/inbox/settings" data-saved="Usage warning settings saved">
+    {{csrf()}}
+    <input type="hidden" name="previous" value="{{warning_form.previous}}"{% if warning_stale|default(false) %} disabled{% endif %}>
+    <div class="grid stats">
+      <label>Near limit (% of allowance)
+        <input type="number" inputmode="numeric" name="percent" min="1" max="99" step="1"
+               value="{{warning_form.percent}}" placeholder="Off" aria-describedby="warning-help">
+      </label>
+      <label>Rapid use (GB)
+        <input type="number" inputmode="decimal" name="rapid_gb" min="0.001" max="10000" step="0.001"
+               value="{{warning_form.rapid_gb}}" placeholder="Off" aria-describedby="warning-help">
+      </label>
+      <label>Time window (minutes)
+        <input type="number" inputmode="numeric" name="minutes" min="1" max="1440" step="1"
+               value="{{warning_form.minutes}}" required aria-describedby="warning-help">
+      </label>
+    </div>
+    <small id="warning-help">Choose 1–99% and 0.001–10,000 GB in 1–1,440 minutes. Leave the percentage or GB blank to turn off that warning. Reaching the allowance always triggers a separate warning.</small>
+    <p>Rapid use counts uploads and downloads for each active account, including unlimited accounts. The window includes the current minute and resets each patrol and billing cycle.</p>
+    {% if warning_stale|default(false) %}
+      <a href="/admin/inbox#warning-settings">Reload saved settings</a>
+    {% else %}
+      <button>Save warning settings</button>
+    {% endif %}
+  </form>
+  {% if warning_error is defined %}
+    {% call feedback('Check usage warning settings', 'warning-error') %}{{warning_error}}{% endcall %}
+  {% endif %}
+{% endcall %}
+<div id="inbox" data-refresh="inbox admin-tabs" data-poll>
+  {% if review_error is defined %}
+    {% call feedback('Check this review', 'review-error') %}{{review_error}}{% endcall %}
+  {% endif %}
+  {% for notice in notices %}
+    <section class="panel">
+      <div class="line">
+        <h2>{{notice.title}}</h2>
+        {% if notice.link %}<a href="{{notice.link}}">{{notice.action}} →</a>{% endif %}
+      </div>
+      <p>{{notice.message}}</p>
+      {% for detail in notice.details %}
+        <div class="row">
+          <div>
+            <a href="/admin/people?account={{detail.account}}#user-{{detail.account}}">{{detail.username}}</a>
+            <small>{{warning_volume(detail.used, detail)}} used ·
+              {{warning_volume(detail.limit, detail)}} {{'threshold' if detail.kind=='rapid' else 'allowed'}}
+            </small>
+          </div>
+          <form method="post" action="/admin/inbox/review" data-saved="Warning reviewed for all administrators">
+            {{csrf()}}
+            <input type="hidden" name="kind" value="{{detail.kind}}">
+            <input type="hidden" name="id" value="{{detail.account}}">
+            <input type="hidden" name="token" value="{{detail.token}}">
+            <button class="secondary" aria-label="Mark reviewed for {{detail.username}} · {{notice.title}}">Mark reviewed</button>
+          </form>
+        </div>
+      {% endfor %}
+      {% for conflict in notice.conflicts %}
+        <div class="row">
+          <div>
+            <b>{{conflict.mac|upper}}</b> · {{'VLAN ' ~ conflict.vlan if conflict.vlan else 'Untagged'}}
+            {% if conflict.label %}<span class="tag">{{conflict.label}}</span>{% endif %}
+            <p>{{conflict.reason}}</p>
+            <small>Last seen {{conflict.last_seen|date(plan.zone)}} · {{conflict.occurrences}} observation{{'s' if conflict.occurrences!=1 else ''}}</small>
+          </div>
+          <form method="post" action="/admin/inbox/review" data-saved="Conflict reviewed">
+            {{csrf()}}
+            <input type="hidden" name="id" value="{{conflict.id}}">
+            <input type="hidden" name="first_seen" value="{{conflict.first_seen}}">
+            <button class="secondary">Mark reviewed</button>
+          </form>
+        </div>
+      {% endfor %}
+    </section>
+  {% else %}
+    <section class="panel"><h2>All caught up</h2><p>No requests or warnings to review.</p></section>
+  {% endfor %}
+</div>

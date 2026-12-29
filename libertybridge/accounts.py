@@ -42,11 +42,11 @@ def signed(db, account, version):
 
 def document(db, account, version):
     row = db.execute(
-        """SELECT t.vessel, t.version, t.body, a.username, a.full_name,a.is_sample,
+        """SELECT t.vessel, t.version, t.body, a.record_username AS username, a.full_name,a.is_sample,
         a.approved_at,a.approved_by,s.accepted_at,s.method,s.signature,s.document
         FROM acceptance s JOIN terms t USING(version)
-        JOIN accounts a ON a.id=s.account WHERE a.id=? AND t.version=?
-        AND a.patrol=(SELECT patrol FROM settings) AND a.status!='archived'""",
+        JOIN account_records a ON a.id=s.account WHERE a.id=? AND t.version=?
+        AND a.patrol=(SELECT patrol FROM settings) AND a.record_status!='archived'""",
         (account, version),
     ).fetchone()
     check(row, "This agreement could not be found.", 404)
@@ -148,7 +148,7 @@ def register_hashed(db, cfg, f, credential, *, sample=False):
 
 def login_record(db, cfg, form):
     return db.execute(
-        "SELECT * FROM accounts WHERE username=? AND patrol=? AND administrator IS NULL",
+        "SELECT * FROM crew_accounts WHERE username=? AND patrol=? AND administrator IS NULL",
         (login_name(form), cfg["patrol"]),
     ).fetchone()
 
@@ -200,7 +200,7 @@ def _identity_options(db, cfg, applicant=None):
         params = (patrol, applicant["name_key"], applicant["is_sample"])
     return db.execute(
         f"""SELECT p.id,p.full_name,a.username,a.status,p.name_key,p.is_sample
-            FROM people p LEFT JOIN accounts a ON a.person=p.id AND a.patrol=?
+            FROM people p LEFT JOIN crew_accounts a ON a.person=p.id AND a.patrol=?
             WHERE {condition} AND p.id NOT IN (SELECT person FROM admin_people)
             ORDER BY p.id""",
         params,
@@ -209,6 +209,27 @@ def _identity_options(db, cfg, applicant=None):
 
 def matching_people(db, cfg, applicant):
     return _identity_options(db, cfg, applicant).fetchall()
+
+
+def cycle_usage(db, cfg):
+    # Aggregate over the person, preserving earlier patrol traffic in this cycle.
+    # The two signed 64-bit direction sums can jointly exceed SQLite's
+    # integer range. Add them in Python, as on the individual dashboard.
+    totals = db.execute(
+        """SELECT a.id, sum(u.uploaded), sum(u.downloaded)
+           FROM crew_accounts a CROSS JOIN usage u
+           WHERE a.patrol=? AND u.person=a.person AND u.stamp>=? AND u.stamp<?
+           GROUP BY a.id""",
+        (cfg["patrol"], cfg["start"], cfg["end"]),
+    )
+    return {uid: up + down for uid, up, down in totals}
+
+
+def populate_balances(db, cfg, members):
+    """Share the same per-person cycle totals across the directory, ranking and inbox."""
+    used = cycle_usage(db, cfg)
+    for member in members:
+        member["balance"] = {"used": used.get(member["id"], 0), "limit": allowance(cfg, member)}
 
 
 def directory_details(db, cfg, members):
@@ -220,23 +241,12 @@ def directory_details(db, cfg, members):
         (cfg["patrol"],),
     ):
         versions.setdefault(uid, []).append(version)
-    # Aggregate over the person, preserving earlier patrol traffic in this cycle.
-    # The two signed 64-bit direction sums can jointly exceed SQLite's
-    # integer range. Add them in Python, as on the individual dashboard.
-    totals = db.execute(
-        """SELECT a.id, sum(u.uploaded), sum(u.downloaded)
-           FROM accounts a CROSS JOIN usage u
-           WHERE a.patrol=? AND u.person=a.person AND u.stamp>=? AND u.stamp<?
-           GROUP BY a.id""",
-        (cfg["patrol"], cfg["start"], cfg["end"]),
-    )
-    used = {uid: up + down for uid, up, down in totals}
+    populate_balances(db, cfg, members)
     prior = {}
     if any(a["status"] == "pending" for a in members):
         for option in _identity_options(db, cfg):
             prior.setdefault((option["name_key"], option["is_sample"]), []).append(option)
     for a in members:
-        a["balance"] = dict(used=used.get(a["id"]) or 0, limit=allowance(cfg, a))
         a["versions"] = versions.get(a["id"], [])
         a["signed"] = cfg["terms"]["version"] in a["versions"]
         if a["status"] == "pending":
@@ -292,6 +302,37 @@ def request_matches(members):
     return result
 
 
+def _revoke_access(db, uid):
+    """Sign out all clients and release pending and confirmed network registrations."""
+    db.execute("DELETE FROM password_setup WHERE account=?", (uid,))
+    db.execute("DELETE FROM sessions WHERE account=?", (uid,))
+    db.execute("UPDATE sessions SET device=NULL WHERE device IN (SELECT id FROM devices WHERE account=?)", (uid,))
+    db.execute("DELETE FROM traffic_requests WHERE device IN (SELECT id FROM devices WHERE account=?)", (uid,))
+    # The revocation trigger also releases manual devices and traffic links.
+    db.execute("UPDATE devices SET revoked=1 WHERE account=?", (uid,))
+
+
+def _remove(db, uid, reason, stamp):
+    """Delete the login while preserving immutable receipt and ledger references."""
+    _revoke_access(db, uid)
+    db.execute("DELETE FROM usage_reviews WHERE account=?", (uid,))
+    db.execute("""INSERT INTO account_removals(account,username,person,reason,removed_at)
+                  SELECT id,username,person,?,? FROM accounts WHERE id=?""", (reason, stamp, uid))
+    # ':' is outside the registration alphabet. No future account can match
+    # these historical keys or inherit access through an old browser cookie.
+    db.execute("UPDATE devices SET browser_key='removed:'||id WHERE account=?", (uid,))
+    db.execute("""UPDATE accounts SET status='archived',username='removed:'||id,
+                  person=NULL,password_hash=NULL WHERE id=?""", (uid,))
+
+
+def migrate_denials(db):
+    """Release names held by old denials without inventing a date or changing closed patrols."""
+    denied = db.execute("""SELECT id FROM accounts WHERE patrol=(SELECT patrol FROM settings)
+                           AND administrator IS NULL AND status='denied'""").fetchall()
+    for row in denied:
+        _remove(db, row["id"], "denied", None)
+
+
 def review(db, cfg, operator, f):
     a = db.execute(
         "SELECT * FROM accounts WHERE id=? AND patrol=?", (f.get("id"), cfg["patrol"])
@@ -330,24 +371,24 @@ def review(db, cfg, operator, f):
             (uid, cfg["terms"]["version"]),
         )
         document(db, uid, cfg["terms"]["version"])
-    elif action in ("deny", "suspend", "restore"):
+    elif action in ("deny", "delete"):
+        check(not a["administrator"], "Manage administrator access under Administrators.", 409)
+        if action == "deny":
+            check(state == "pending", "This request has already been reviewed.", 409)
+        else:
+            check(state in ("active", "suspended") and state == f.get("previous"),
+                  "Account state changed. Refresh this page.", 409)
+            check(f.get("confirm") == a["username"], "Type the exact username to confirm deletion.")
+        _remove(db, uid, "denied" if action == "deny" else "deleted", now())
+    elif action in ("suspend", "restore"):
         previous, after = {
-            "deny": ("pending", "denied"),
             "suspend": ("active", "suspended"),
             "restore": ("suspended", "active"),
         }[action]
         check(state == previous, "Account state changed. Refresh this page.", 409)
         db.execute("UPDATE accounts SET status=? WHERE id=?", (after, uid))
-        if action == "deny":
-            db.execute("UPDATE accounts SET password_hash=NULL WHERE id=?", (uid,))
-        if action != "restore":
-            db.execute("DELETE FROM password_setup WHERE account=?", (uid,))
-            db.execute("DELETE FROM sessions WHERE account=?", (uid,))
-            db.execute(
-                "UPDATE sessions SET device=NULL WHERE device IN (SELECT id FROM devices WHERE account=?)",
-                (uid,),
-            )
-            db.execute("UPDATE devices SET revoked=1 WHERE account=?", (uid,))
+        if action == "suspend":
+            _revoke_access(db, uid)
     elif action == "quota":
         check(state in ("active", "suspended"), "Select an approved account.")
         mode = f.get("mode")

@@ -9,6 +9,7 @@
 <p class="notice warning">Active allowances exceed the planned crew allocation. <a href="/admin/plan">Review data plan</a></p>
 {% endif %}
 {% include "pace.html" %}
+{% include "usage_ranking.html" %}
 {% if monitoring %}
   {% from "traffic_status.html" import totals with context %}{{totals()}}
 {% else %}

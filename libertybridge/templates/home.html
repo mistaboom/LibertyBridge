@@ -18,5 +18,12 @@
 </form>
 </section>
 </div>
+{% if monitoring %}
+<details class="panel">
+  <summary>How internet usage is monitored</summary>
+  <p>Monitoring can start before sign-in. The bridge counts internet data and estimates services and sites from visible network information. Administrators can review device conflicts and alerts that may include a domain, local address and linked account. A match can come from background activity.</p>
+  <p><a href="/terms.pdf">Read the current agreement</a> or ask an administrator about monitoring and retention.</p>
+</details>
+{% endif %}
 {% with service_hint="No sign-in required" %}{% include "services.html" %}{% endwith %}
 {% endblock %}

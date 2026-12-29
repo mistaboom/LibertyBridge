@@ -1,0 +1,13 @@
+.crew-ranking{--key:var(--bar);gap:12px}
+.crew-ranking li+li{border-top:1px solid var(--line);padding-top:12px}
+.crew-ranking .line{align-items:baseline;flex-wrap:nowrap;gap:10px}
+.crew-ranking .line>*{min-width:0;overflow-wrap:anywhere}
+.crew-ranking .line>:last-child{flex-shrink:0;max-width:48%;text-align:right}
+.crew-ranking strong{font-variant-numeric:tabular-nums}
+@media(min-width:741px){
+ .crew-ranking li{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+}
+@media(max-width:390px){
+ #usage-ranking .actions{gap:6px}
+ #usage-ranking .button{font-size:13px;padding-inline:8px}
+}

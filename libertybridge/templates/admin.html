@@ -3,6 +3,7 @@
 {% block assets %}
 {% if scope=='overview' %}
 <link rel="stylesheet" href="/static/pace.css">
+<link rel="stylesheet" href="/static/usage_ranking.css">
 <script src="/static/pace.js" defer></script>
 <script src="/static/updates.js" defer></script>
 {% endif %}
@@ -19,6 +20,7 @@
         {% for key, label in pages.items() %}
         <a href="{{paths[key]}}"{% if key==scope %} aria-current="page"{% endif %}>
           {{label}}
+          {% if key=='inbox' and notices %}<span class="pending-count" aria-label="{{notices|length}} notification groups">{{notices|length}}</span>{% endif %}
           {% if key=='people' and pending %}<span class="pending-count" aria-label="{{pending|length}} pending">{{pending|length}}</span>{% endif %}
         </a>
         {% endfor %}

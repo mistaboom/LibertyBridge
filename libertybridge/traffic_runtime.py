@@ -9,16 +9,48 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from threading import Event
 
-from . import live_meter, manual_devices, portal_peers, portal_settings, state, traffic, traffic_rules
+from . import (
+    kernel_meter,
+    live_meter,
+    manual_devices,
+    portal_peers,
+    portal_settings,
+    state,
+    traffic,
+    traffic_rules,
+)
 from .network import canonical_mac
 from .observe import Observer
 from .portal import portal_address
 
 LOG = logging.getLogger("libertybridge.traffic")
+_COUNTER_PERIOD = 3
+_ESTIMATE_LEAD = 0.15  # Leave time for the observer's SQLite commit.
+
+
+def _poll_delay(now, end, checkpoint):
+    """Aim for two batches per counter reading, without waiting for the controller.
+
+    Independent two- and three-second loops alternate between too little and
+    too much evidence. Use the last successful commit as a timing hint only.
+    After a clock adjustment or a stalled controller, keep polling normally.
+    """
+    delay = _COUNTER_PERIOD / 2
+    if checkpoint is not None:
+        elapsed = (now - checkpoint).total_seconds()
+        until_flush = _COUNTER_PERIOD - elapsed - _ESTIMATE_LEAD
+        if 0.25 <= until_flush <= 2:
+            delay = until_flush
+    return max(0.01, min(delay, (end - now).total_seconds()))
+
+
+def _checkpoint(db):
+    row = db.execute("SELECT stamp FROM kernel_meter WHERE id=1").fetchone()
+    return datetime.fromisoformat(row[0]) if row else None
 
 
 @dataclass(frozen=True)
@@ -29,6 +61,7 @@ class Ports:
     address: str
     bridge: str = ""
     bridge_mac: str = ""
+    indices: tuple[int, ...] = ()
 
     @classmethod
     def load(cls):
@@ -36,20 +69,23 @@ class Ports:
         bridge = Path("/sys/class/net") / os.environ["LB_INTERFACE"]
         if (bridge / "ifalias").read_text().strip() != "LibertyBridge":
             raise ValueError("Unknown managed bridge")
-        names, macs = [], []
+        names, macs, indices = [], [], []
         for role in ("lan", "router"):
             name, mac = (directory / role).read_text().split()
             mac = canonical_mac(mac).lower()
             if (bridge / "brif" / name).resolve().parent.name != name:
                 raise ValueError("Incorrect interface")
-            if (Path("/sys/class/net") / name / "address").read_text().strip() != mac:
+            interface = Path("/sys/class/net") / name
+            if (interface / "address").read_text().strip() != mac:
                 raise ValueError("Interface identity changed")
             names.append(name)
             macs.append(mac)
+            indices.append(int((interface / "ifindex").read_text()))
         if len(set(names)) != 2 or sorted(names) != sorted(p.name for p in (bridge / "brif").iterdir()):
             raise ValueError("Unexpected port list")
         bridge_mac = canonical_mac((bridge / "address").read_text()).lower()
-        return cls(*names, tuple(macs), portal_address(), bridge.name, bridge_mac)
+        indices.append(int((bridge / "ifindex").read_text()))
+        return cls(*names, tuple(macs), portal_address(), bridge.name, bridge_mac, tuple(indices))
 
     def validate(self, networks):
         if not any(ipaddress.ip_address(self.address) in net for net in networks):
@@ -57,14 +93,24 @@ class Ports:
 
 
 def observe(ports, stop):
-    from . import catalog, policy_events
+    while not stop.is_set():
+        _observe_ports(ports, stop)
+        if not stop.is_set():
+            ports = Ports.load()
+            LOG.warning("Bridge interfaces changed. Reopening both capture queues.")
+
+
+def _observe_ports(ports, stop):
+    from . import catalog, inbox
 
     with state.database() as db:
         cfg = state.config(db)
+        checkpoint = _checkpoint(db)
         networks, bypass = traffic.policy(db)
         ports.validate(networks)
         owners = traffic.bindings(db, cfg, networks, bypass)
         watched = manual_devices.watch(db)
+        watch_macs = inbox.watch_macs(db, watched, bypass)
     index = catalog.Index()
     next_check = time.monotonic() + 60
     source = Observer(ports.lan, ports.address, router=ports.router,
@@ -77,34 +123,42 @@ def observe(ports, stop):
             if time.monotonic() >= next_check:
                 index.refresh()
                 next_check = time.monotonic() + 60
-            # Request the last flush at the boundary, not after a full new interval.
-            delay = max(0.01, min(2, (datetime.fromisoformat(cfg["end"]) - cfg["as_of"]).total_seconds()))
-            source.watch_macs = watched.keys()
-            readings = source.poll(networks, delay)
+            delay = _poll_delay(datetime.now(UTC), datetime.fromisoformat(cfg["end"]), checkpoint)
+            source.watch_macs = watch_macs
+            intervals = source.poll_billing(networks, delay)
+            captured_at = int(time.time())
+            # Packet sockets follow interface indices, not names or MACs. A
+            # re-enumerated adapter can otherwise look like an idle network.
+            try:
+                changed = Ports.load() != ports
+            except (OSError, ValueError):
+                changed = True
             with state.database(write=True) as db:
                 fresh = state.config(db)
-                if fresh["patrol"] != cfg["patrol"]:
+                checkpoint = _checkpoint(db)
+                same_patrol = fresh["patrol"] == cfg["patrol"]
+                if not same_patrol:
                     owners = {}
                     source.clear_hints()
-                live_meter.record(db, fresh, readings, networks, bypass, owners)
-                # Event storage must never roll back the vessel's byte ledger.
-                db.execute("SAVEPOINT traffic_alerts")
-                try:
-                    events = ((*key, count) for key, count in source.events.items())
-                    policy_events.record(db, fresh, events, owners, policy_match=index.match)
-                    live_meter.sites(db, fresh, source.sites, owners)
-                except (ValueError, OverflowError, sqlite3.Error):
-                    db.execute("ROLLBACK TO traffic_alerts")
-                    source.diagnostics["missed_events"] += len(source.events)
-                    LOG.warning("Policy event batch unavailable")
-                finally:
-                    db.execute("RELEASE traffic_alerts")
-                live_meter.diagnostics(db, fresh, source.diagnostics)
+                live_meter.record_evidence(db, fresh, intervals, networks, bypass, owners,
+                                           policy_match=index.match, same_patrol=same_patrol)
+                new_unsupported = source.unsupported - last_bad
+                db.execute("""UPDATE traffic_state SET capture=?,capture_seq=capture_seq+?,
+                              drops=drops+?,unsupported=unsupported+?,
+                              last_unsupported=coalesce(?,last_unsupported),management_address=? WHERE id=1""",
+                           (0 if changed else captured_at, int(not changed),
+                            source.drops-last_drops, new_unsupported,
+                            captured_at if new_unsupported > 0 else None, ports.address))
+                if changed:
+                    # Retain estimates, but a partial sample must not renew
+                    # permissions or establish new device bindings.
+                    db.execute("DELETE FROM portal_peers")
+                    return
                 networks, bypass = traffic.policy(db)
                 ports.validate(networks)
                 traffic.match_peers(db, source.peers(), networks, bypass)
-                # Discovery evidence is optional. Never roll back metered
-                # bytes or authenticated links if its temporary cache fails.
+                # Discovery evidence is optional. Never roll back service
+                # labels or authenticated links if its temporary cache fails.
                 db.execute("SAVEPOINT discovery")
                 try:
                     portal_peers.record(db, source.peers(max_age=portal_peers.MAX_AGE))
@@ -113,33 +167,32 @@ def observe(ports, stop):
                     LOG.warning("Portal discovery cache unavailable")
                 finally:
                     db.execute("RELEASE discovery")
+                inbox.observe(db, source.attachments, watch_macs, networks)
                 watched = manual_devices.match(db, watched, source.attachments, networks, bypass)
+                watch_macs = inbox.watch_macs(db, watched, bypass)
                 owners = traffic.bindings(db, fresh, networks, bypass)
-                db.execute("""UPDATE traffic_state SET capture=?,drops=drops+?,
-                              unsupported=unsupported+? WHERE id=1""",
-                           (int(time.time()), source.drops-last_drops, source.unsupported-last_bad))
                 cfg = fresh
             last_drops, last_bad = source.drops, source.unsupported
-            for up, down in readings.values():
-                uploaded += up
-                downloaded += down
+            for interval in intervals:
+                for up, down in interval.readings.values():
+                    uploaded += up
+                    downloaded += down
             if time.monotonic() - last_log > 300:
-                LOG.info("Since start: up=%d down=%d capture_drops=%d unsupported=%d",
+                LOG.info("Classified packet copies since start: up=%d down=%d capture_drops=%d unsupported=%d",
                          uploaded, downloaded, last_drops, last_bad)
                 last_log = time.monotonic()
-                if Ports.load() != ports:
-                    raise RuntimeError("Bridge ports changed")
     finally:
         source.close()
 
 
-def reconcile(ports, *, started=0):
-    """Never touch the ruleset for an already nonblocking installation."""
+def reconcile(ports, *, started=None, counters_ok=True):
+    """Only change the access gate when entering or leaving a restrictive mode."""
     mode = traffic_rules.current()
     with state.database() as db:
         cfg = state.config(db)
         status = traffic.status(db, cfg)
         desired = status["requested"]
+        grant_state = desired
         prompt = None
         networks, bypass, allowed = (), (), ()
         if desired != "monitor" or mode != "monitor":
@@ -152,21 +205,31 @@ def reconcile(ports, *, started=0):
                 # No open forwarding window while deriving grants or setting
                 # up a new VLAN reply path. An error leaves this block in place.
                 traffic_rules.apply("block", ports.lan, ports.router, networks, (), (), install_only=True)
-            capture = db.execute("SELECT capture FROM traffic_state WHERE id=1").fetchone()[0]
-            if desired == "quota" and status["available"] and capture > started:
+            sequence = db.execute("SELECT capture_seq FROM traffic_state WHERE id=1").fetchone()[0]
+            if desired == "quota" and counters_ok and status["available"] and (started is None or sequence > started):
                 allowed = tuple(traffic.allowed(db, cfg, networks, bypass))
+                grant_state = "active" if allowed or bypass else "empty"
                 settings = portal_settings.read(db)
                 # Install in the same transaction as the quota gate. A previous
                 # controller fault must not prevent retrying this transaction.
-                if settings.mode != "off":
-                    prompt = traffic_rules.Prompt(ports.bridge, ports.address, ports.bridge_mac, settings.mac)
+                if settings.mode == "on":
+                    prompt = traffic_rules.Prompt(ports.bridge, ports.address, ports.bridge_mac)
             else:
                 bypass = ()
+                if desired == "quota":
+                    grant_state = "meter_wait" if status["available"] else "meter_stale"
+                    if not counters_ok:
+                        grant_state = "counter_fault"
+    # Anchor the report before applying the lease. Waiting for a busy database
+    # after installation must never make expired permissions look current.
+    checked = int(time.time())
     fault = mode == "unknown"
     if not fault and (mode != desired or desired != "monitor"):
         args = desired, ports.lan, ports.router, networks, allowed, bypass
         try:
             traffic_rules.apply(*args, prompt=prompt)
+            if desired == "quota":
+                traffic_rules.verify_grants(ports.lan, ports.router, allowed, bypass)
         except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
             fault = True
             if desired == "quota":
@@ -178,22 +241,44 @@ def reconcile(ports, *, started=0):
                     LOG.error("Cannot confirm the safety block. Existing grants will expire.")
         mode = traffic_rules.current()
         fault |= mode != desired
+    if fault:
+        grant_state = "fault"
+    if fault or mode != "quota":
+        allowed, bypass = (), ()
     with state.database(write=True) as db:
-        before = db.execute("SELECT mode,fault FROM traffic_state WHERE id=1").fetchone()
-        if tuple(before) != (mode, int(fault)):
+        before = db.execute("SELECT mode,fault,counter_fault FROM traffic_state WHERE id=1").fetchone()
+        if tuple(before) != (mode, int(fault), int(not counters_ok)):
             event = "Internet controls require attention" if fault else f"Internet mode applied · {traffic.MODES[mode]}"
+            if not counters_ok:
+                event = "Forwarding counters unavailable. Verify usage and internet controls."
             state.audit(db, "bridge", event)
             LOG.info("%s", event)
-        db.execute("UPDATE traffic_state SET controller=?,mode=?,fault=? WHERE id=1",
-                   (int(time.time()), mode, int(fault)))
+        db.execute("""UPDATE traffic_state SET controller=?,mode=?,fault=?,management_address=?,
+                      granted_devices=?,granted_infrastructure=?,grant_state=?,counter_fault=? WHERE id=1""",
+                   (checked, mode, int(fault), ports.address, len(allowed), len(bypass), grant_state, int(not counters_ok)))
 
 
 def control(ports, stop):
-    started = int(time.time())
+    # A clock correction can move the next heartbeat behind the controller's
+    # startup time. Require a new committed sample, independent of wall time.
+    started = None
     try:
         while not stop.is_set():
-            reconcile(ports, started=started)
-            stop.wait(3)
+            current = Ports.load()
+            if started is None or current != ports:
+                ports = current
+                with state.database() as db:
+                    started = db.execute("SELECT capture_seq FROM traffic_state WHERE id=1").fetchone()[0]
+            # Commit usage before calculating balances. Counter failures
+            # withhold grants but still allow the controller to apply a block
+            # or honor a deliberate return to nonblocking monitoring.
+            try:
+                counters_ok = kernel_meter.poll(ports)
+            except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
+                LOG.error("Forwarding counter sample failed (%s)", type(error).__name__)
+                counters_ok = False
+            reconcile(ports, started=started, counters_ok=counters_ok)
+            stop.wait(_COUNTER_PERIOD)
     finally:
         # Normal stops revoke leases immediately. A hard kill or hung
         # service still cannot renew the kernel timeout.
@@ -202,6 +287,9 @@ def control(ports, stop):
                 networks, _ = traffic.policy(db)
             ports.validate(networks)
             traffic_rules.apply("block", ports.lan, ports.router, networks, (), ())
+            with state.database(write=True) as db:
+                db.execute("""UPDATE traffic_state SET controller=0,mode='block',grant_state='block',
+                              granted_devices=0,granted_infrastructure=0 WHERE id=1""")
 
 
 def main():

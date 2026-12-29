@@ -146,8 +146,8 @@ def clear(db, cfg, operator) -> int:
     """Remove current sample records by ID. Preserve the audit trail and shared history."""
     _current(db, cfg)
     crew = db.execute(
-        """SELECT a.id,a.person,p.is_sample AS test_person
-             FROM accounts a LEFT JOIN people p ON p.id=a.person
+        """SELECT a.id,a.record_person AS person,p.is_sample AS test_person
+             FROM account_records a LEFT JOIN people p ON p.id=a.record_person
             WHERE a.patrol=? AND a.is_sample=1 AND a.administrator IS NULL""",
         (cfg["patrol"],),
     ).fetchall()
@@ -167,7 +167,7 @@ def clear(db, cfg, operator) -> int:
         db.execute("DELETE FROM accounts WHERE id=?", (uid,))
         db.execute(
             """DELETE FROM people WHERE id=? AND is_sample=1
-                  AND NOT EXISTS (SELECT 1 FROM accounts WHERE person=people.id)
+                  AND NOT EXISTS (SELECT 1 FROM account_records WHERE record_person=people.id)
                   AND NOT EXISTS (SELECT 1 FROM admin_people WHERE person=people.id)
                   AND NOT EXISTS (SELECT 1 FROM usage WHERE person=people.id)""",
             (person,),

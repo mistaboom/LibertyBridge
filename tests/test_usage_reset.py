@@ -39,7 +39,7 @@ class UsageResetTests(unittest.TestCase):
         db.execute("INSERT INTO policy VALUES(1,'network','10.0.0.0/24','Lab')")
         db.execute("INSERT INTO policy VALUES(2,'infrastructure','00:00:00:00:00:02','Server')")
         db.execute("""UPDATE traffic_state SET requested='quota',mode='quota',capture=30,
-                      controller=31,drops=9,unsupported=10,fault=1""")
+                      controller=31,drops=9,unsupported=10,last_unsupported=30,fault=1""")
         link = (1, "00:00:00:00:00:01", "10.0.0.1")
         db.execute("INSERT INTO traffic_links VALUES(1,?,?,?)", link)
         traffic.queue_peer(db, 1, (link[2], 9000))
@@ -56,11 +56,12 @@ class UsageResetTests(unittest.TestCase):
         policy_events.record(db, cfg, [(link, "gambling", "tls", "gaming.test", 50000)], owners,
                              policy_match=lambda host: ("gambling", "gaming.test"))
 
-        cleared = ("usage", "service_usage", "traffic_anchors", "infrastructure_usage",
+        db.execute("INSERT INTO usage_reviews VALUES(1,'near','example',123)")
+        cleared = ("usage", "recent_usage", "usage_reviews", "service_usage", "traffic_anchors", "infrastructure_usage",
                    "infrastructure_patrols", "traffic_hours", "detection_hours", "personal_sites",
                    "unassigned_scope", "unassigned_devices", "unassigned_hours",
                    "policy_event_scope", "policy_events")
-        retained = ("settings", "traffic_settings", "policy", "terms", "people", "accounts",
+        retained = ("settings", "traffic_settings", "usage_warning_settings", "policy", "terms", "people", "accounts",
                     "administrators", "admin_people", "acceptance", "devices", "sessions",
                     "traffic_links", "traffic_requests", "patrol_archives")
         previous = {table: list(db.execute(f"SELECT * FROM {table}")) for table in retained}
@@ -76,8 +77,9 @@ class UsageResetTests(unittest.TestCase):
         updated = list(db.execute("SELECT * FROM audit ORDER BY id"))
         self.assertEqual(updated[:-1], audit)
         self.assertIn("Reset all usage", updated[-1]["event"])
-        self.assertEqual(tuple(db.execute("SELECT * FROM traffic_state").fetchone()),
-                         (1, "quota", "quota", 30, 31, 0, 0, 1))
+        self.assertEqual(tuple(db.execute("SELECT id,requested,mode,capture,controller,drops,unsupported,"
+                                          "last_unsupported,fault FROM traffic_state").fetchone()),
+                         (1, "quota", "quota", 30, 31, 0, 0, 0, 1))
         live_meter.record(db, cfg, {(*link, "youtube"): (7, 8)}, *policy, owners)
         self.assertEqual(state.totals(db, cfg), dict(up=7, down=8))
         self.assertEqual(traffic.status(db, cfg, totals=True)["observed"], 15)

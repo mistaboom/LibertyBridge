@@ -181,6 +181,40 @@ class ObserverTests(unittest.TestCase):
         self.read(packet(flags=4))
         self.assertEqual(self.read(packet()), {(0, MAC, CLIENT, "unknown_tcp"): (40, 0)})
 
+    def test_per_poll_cache_preserves_policy_scope_and_validates_each_header(self):
+        peer = "198.51.100.10"
+        upload = packet(vlan=7, remote=peer)
+        download = packet(reply=True, aux=7, remote=peer)
+        data, ctrl, flags, side = upload
+        bad = bytearray(data)
+        struct.pack_into("!H", bad, 20, len(data) + 1)
+        with patch.object(observe.network, "local_peer", wraps=observe.network.local_peer) as check:
+            totals = self.read(upload, download, (bad, ctrl, flags, side),
+                               packet(vlan=7, proto=17), packet(vlan=7, fragment=0x2000))
+            check.assert_called_once()
+            self.assertEqual(totals, {(7, MAC, CLIENT, "unknown_tcp"): (40, 40),
+                                      (7, MAC, CLIENT, "unknown_udp"): (40, 0),
+                                      (7, MAC, CLIENT, "unknown"): (40, 0)})
+            self.assertEqual(self.observe.unsupported, 1)
+            with patch(__name__ + ".LOCAL", (*LOCAL, ip_network(peer))):
+                self.assertEqual(self.read(upload, download), {})
+            self.assertEqual(check.call_count, 2)
+
+    def test_endpoint_eviction_and_vlan_isolation_under_churn(self):
+        with patch.object(observe, "_MAX_FLOWS", 2):
+            resolve = observe._resolver(LOCAL, ip_address(PORTAL), set())
+        def lookup(tag=2, mac=MAC, address=CLIENT):
+            return resolve(tag, bytes.fromhex(mac.replace(":", "")),
+                           ip_address(address).packed, ip_address("198.51.100.10").packed)
+        first = lookup()
+        self.assertIs(lookup(), first)
+        self.assertNotEqual(first.device, lookup(3).device)
+        self.assertNotEqual(first.device, lookup(mac=OTHER).device)
+        self.assertEqual(resolve.cache_info().currsize, 2)
+        self.assertIsNot(lookup(), first)
+        self.assertNotEqual(first.device, lookup(address="192.0.2.9").device)
+        self.assertIsNone(lookup(address=PORTAL))
+
     def test_native_tagged_and_aux_data_with_padding(self):
         self.factory.assert_called_once_with(socket.AF_PACKET, socket.SOCK_RAW, 0)
         self.observe._sockets[0].bind.assert_called_once_with(("lan", 3))

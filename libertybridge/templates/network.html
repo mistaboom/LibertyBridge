@@ -8,20 +8,16 @@
 
 {% call disclosure('Captive portal', id='captive-portal', meta=portal_status(), opened=show_portal or portal_error is defined, refresh='captive-portal') %}
   <p>Devices waiting for internet access may show a sign-in prompt. If no prompt appears, crew can open {% if portal_host %}<a href="https://{{portal_host}}/">https://{{portal_host}}/</a>{% else %}the onboard HTTPS portal{% endif %} directly.</p>
-  <p>Prompts require <strong>Enforce quotas</strong> and stay inactive in Monitor only. Saving here leaves internet mode unchanged. <strong>Test one device</strong> limits who gets a prompt. Quotas still apply to the whole network.</p>
+  <p>Prompts run only in <strong>Enforce quotas</strong>. Turning them on applies to all downstream networks. Devices with internet access skip the prompt. Saving here leaves internet mode unchanged.</p>
   <form method="post" class="stack" action="/admin/captive-portal#captive-portal" data-saved="Captive portal settings saved">
     {{csrf()}}
     <input type="hidden" name="previous" value="{{portal.mode}}"{% if portal_stale|default(false) %} disabled{% endif %}>
-    <input type="hidden" name="previous_mac" value="{{portal.mac}}">
     <label>Automatic sign-in prompts
       <select name="mode">
         {% for key, label in portal_modes.items() %}
           <option value="{{key}}"{% if key==portal_mode|default(portal.mode) %} selected{% endif %}>{{label}}</option>
         {% endfor %}
       </select>
-    </label>
-    <label>Hardware MAC address (test only)
-      <input name="mac" value="{{portal_mac|default(portal.mac|upper)}}" maxlength="32" autocomplete="off" spellcheck="false" placeholder="00:11:22:33:44:55">
     </label>
     <label>Current administrator password<input type="password" name="password" autocomplete="current-password" maxlength="128" required></label>
     {% if portal_stale|default(false) %}
@@ -77,6 +73,9 @@
     {% endif %}
     {% include "ipconfig.html" %}
   </div>
+  {% if apply_error is defined %}
+    {% call feedback('Check management access', 'apply-error') %}{{apply_error}}{% endcall %}
+  {% endif %}
   {% if host and draft %}
     <div class="grid">
       {{settings_summary('Installed settings · ' ~ cfg.interface, host.config)}}

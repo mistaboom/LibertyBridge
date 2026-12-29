@@ -46,9 +46,9 @@ class CapportTests(unittest.TestCase):
             db.execute("""UPDATE traffic_state SET mode='quota',requested='quota',
                           capture=?,controller=?""", (int(time.time()),) * 2)
 
-    def configure(self, mode="on", mac=""):
+    def configure(self, mode="on"):
         with state.database(write=True) as db:
-            db.execute("UPDATE portal_settings SET mode=?,mac=?", (mode, mac))
+            db.execute("UPDATE portal_settings SET mode=?", (mode,))
             portal_peers.record(db, {CLIENT: (7, MAC), ("10.1.0.9", 39001): (7, OTHER)})
 
     def check(self, status=200, *, blocked=True, **kwargs):
@@ -62,12 +62,12 @@ class CapportTests(unittest.TestCase):
         else:
             self.assertEqual(response.content, b"")
 
-    def test_default_off_test_scope_and_direct_listener_only(self):
+    def test_default_off_then_all_devices_and_direct_listener_only(self):
         self.check(404)
-        self.configure("test", MAC)
+        self.configure()
         self.check(params={"mac": OTHER, "url": "https://other.example/"}, headers={"X-Device-MAC": OTHER})
         self.peer = ("10.1.0.9", 39001)
-        self.check(404)
+        self.check()
         self.peer = ("127.0.0.1", 39001)
         self.check(404)
         self.peer = CLIENT
@@ -82,7 +82,7 @@ class CapportTests(unittest.TestCase):
             self.assertNotIn("set-cookie", response.headers)
         with state.database() as db:
             self.assertFalse(db.execute("SELECT 1 FROM sessions").fetchone())
-            self.assertEqual(db.execute("SELECT count(*) FROM portal_peers").fetchone()[0], 1)
+            self.assertEqual(db.execute("SELECT count(*) FROM portal_peers").fetchone()[0], 2)
 
     def test_new_single_tag_private_network_can_discover_the_portal(self):
         self.configure()

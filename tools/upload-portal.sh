@@ -41,13 +41,21 @@ check_portal() {
 data = json.load(sys.stdin)
 release = sys.argv[1]
 expected = ("monitor", "preview") if release == "portal" else (release,)
-if data.get("status") != "ok" or data.get("mode") not in expected or data.get("enforcement") is not (release == "quota"):
+legacy = release == "monitor" and sys.argv[2] == "before" and data.get("status") == "degraded"
+if ((data.get("status") != "ok" and not legacy) or data.get("mode") not in expected
+        or data.get("enforcement") is not (release == "quota")):
     sys.exit("Check portal health and internet mode before maintenance.")
 if release != "portal" and data.get("monitoring") is not True:
     sys.exit("A commissioned bridge with active monitoring is required.")
-print(data["mode"])' "$release"
+print("legacy-check" if legacy else data["mode"])' "$release" "${1:-after}"
 }
-mode=$(check_portal)
+mode=$(check_portal before)
+remote_release=$release
+if [[ $mode == legacy-check ]]; then
+    echo "Degraded status. The appliance must confirm a legacy frame warning before maintenance." >&2
+    mode=monitor
+    remote_release=monitor-legacy
+fi
 echo "Verified onboard HTTPS. Current mode is $mode."
 # Copy only application files, never the checkout, local configuration or data.
 files=(deploy/install.sh libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql
@@ -67,6 +75,7 @@ trap "rm -r -- $work" EXIT
 if [[ $1 != portal ]]; then
     update=--update
     if [[ $1 == quota ]]; then update=--quota-update; fi
+    if [[ $1 == monitor-legacy ]]; then update=--update-legacy-frames; fi
     sudo bash deploy/enable-monitor.sh "$update"
     if [[ $2 == yes ]]; then
         sudo /usr/local/sbin/libertybridge coverage || echo "Update complete. Coverage sample unavailable." >&2
@@ -87,7 +96,7 @@ sudo /usr/local/sbin/libertybridge backup
 sudo bash deploy/install.sh --app-only
 REMOTE
 )
-ssh "${options[@]}" -t "$target" "cd '$stage' && bash -ec '$remote_install' upload '$release' '$coverage'"
+ssh "${options[@]}" -t "$target" "cd '$stage' && bash -ec '$remote_install' upload '$remote_release' '$coverage'"
 for attempt in {1..12}; do
     if [[ $(check_portal 2>/dev/null) == "$mode" ]] &&
         read_portal static/app.css > "$root/app.css" &&

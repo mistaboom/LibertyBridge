@@ -8,7 +8,7 @@ import re
 import struct
 from collections import OrderedDict
 from hashlib import blake2s
-from ipaddress import ip_address
+from ipaddress import IPv4Address, IPv6Address
 
 from . import classify, domain_names
 
@@ -103,7 +103,7 @@ def _parse(data, reply):
             elif kind == qtype and kind in _ADDRESS_SIZE:
                 if size != _ADDRESS_SIZE[kind]:
                     raise ValueError
-                peer = ip_address(data[offset:end])
+                peer = bytes(data[offset:end])
                 addresses.setdefault(owner, []).append((peer, ttl))
         offset = end
     if offset != len(data):
@@ -135,6 +135,11 @@ def _parse(data, reply):
     label = candidates.pop() if len(candidates) == 1 else "unknown"
     results = [(peer, min(ttl, limit)) for peer, ttl in addresses.get(name, ()) if ttl and limit]
     return tx, qtype, question, results, label
+
+
+def _address_key(peer):
+    """Accept address objects from callers and packed addresses from the observer."""
+    return peer.packed if isinstance(peer, (IPv4Address, IPv6Address)) else peer
 
 
 class DnsHints:
@@ -179,7 +184,7 @@ class DnsHints:
             return True
         # The digest and question type suffice to match the echoed question.
         question = qtype, blake2s(name, digest_size=16).digest()
-        key = device, resolver, port, transport, tx
+        key = device, _address_key(resolver), port, transport, tx
         previous = self._pending.get(key)
         if not reply:
             self.queries += 1
@@ -196,11 +201,11 @@ class DnsHints:
             return True
         del self._pending[key]
         site = ""
-        if self.track_sites and results:
-            # A site's alias may point to a CDN. Keep the requested site as a
-            # candidate, but don't turn a shared delivery host into a site.
-            if classify.identification(classify.domain_service(name, shared=True)) != "network":
-                site = domain_names.registrable(name)
+        # A site's alias may point to a CDN. Keep the requested site as a
+        # candidate without turning a shared delivery host into a site.
+        if (self.track_sites and results
+                and classify.identification(classify.domain_service(name, shared=True)) != "network"):
+            site = domain_names.registrable(name)
         useful = False
         for peer, ttl in results:
             key = device, peer
@@ -225,7 +230,9 @@ class DnsHints:
 
     def lookup(self, device, peer, now):
         """Return the sole current service, or unknown on conflict or expiry."""
-        key = device, peer
+        if not self._addresses:
+            return "unknown"
+        key = device, _address_key(peer)
         entry = self._addresses.get(key)
         if not entry:
             return "unknown"
@@ -252,7 +259,7 @@ class DnsHints:
 
     def site(self, device, peer, now):
         """A shared endpoint with multiple live names is too ambiguous."""
-        entry = self._addresses.get((device, peer))
+        entry = self._addresses.get((device, _address_key(peer)))
         if entry:
             sites = {name for (_, name), expiry in entry[1].items() if now < expiry}
             if len(sites) == 1:

@@ -17,13 +17,12 @@ def record(db, peers):
     settings = portal_settings.read(db)
     if not peers or settings.mode == "off" or not settings.active(traffic.status(db, None)):
         return
-    # Observer.peers is ordered oldest first. Retain only recent, in-scope
-    # HTTPS endpoints and never retain other clients during a single-MAC test.
+    # Observer.peers is ordered oldest first. Retain the latest LAN endpoints.
     now = int(time.time())
     entries = (
         (address, port, vlan, mac.lower(), now)
         for (address, port), (vlan, mac) in reversed(peers.items())
-        if settings.includes(mac) and is_lan(address)
+        if is_lan(address)
     )
     db.executemany("INSERT INTO portal_peers VALUES(?,?,?,?,?)", islice(entries, MAX_PEERS))
 

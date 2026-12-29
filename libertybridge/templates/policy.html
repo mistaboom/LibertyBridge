@@ -1,4 +1,5 @@
 {% from "table.html" import search, column, expand, details %}
+{% from "feedback.html" import feedback %}
 {% from "sections.html" import disclosure %}
 
 {% macro rule_key(rule) %}
@@ -9,6 +10,7 @@
 
 {% macro editor(category, rule=none) %}
   {% set bypass = category == 'infrastructure' %}
+  {% set restore = rule_category|default('') == category and rule_id == (rule.id|string if rule else '') and rule_fields %}
   <form method="post" action="/admin/settings" class="actions" autocomplete="off">
     {% if rule %}
       {{action('edit')}}{{rule_key(rule)}}
@@ -17,11 +19,11 @@
       {{action(category)}}
     {% endif %}
     <label>{{'Server or container' if bypass else 'Network name'}}
-      <input name="label" required maxlength="60" value="{{rule.label if rule else ''}}"
+      <input name="label" required maxlength="60" value="{{rule_fields.label if restore else rule.label if rule else ''}}"
              placeholder="{{'Media server' if bypass else 'Crew LAN'}}">
     </label>
     <label>{{'MAC address' if bypass else 'Local CIDR'}}
-      <input name="address" required maxlength="60" spellcheck="false" value="{{rule.address if rule else ''}}"
+      <input name="address" required maxlength="60" spellcheck="false" value="{{rule_fields.address if restore else rule.address if rule else ''}}"
              placeholder="{{'02:00:00:00:00:01' if bypass else '192.168.10.0/24'}}">
     </label>
     <button>{{'Save changes' if rule else ('Add bypass' if bypass else 'Add network')}}</button>
@@ -70,7 +72,7 @@
 {% macro rule_list(category, anchor, title) %}
   {% set bypass = category == 'infrastructure' %}
   {% set rules = policy|selectattr('category', 'equalto', category)|sort(attribute='label') %}
-  {% call disclosure(title, id=anchor, meta=rules|length ~ ' saved', opened=bypass, refresh=anchor) %}
+  {% call disclosure(title, id=anchor, meta=rules|length ~ ' saved', opened=bypass or rule_category|default('') == category, refresh=anchor) %}
     {% if bypass %}
       <p>Servers on this list skip sign-in and quotas. Their traffic counts toward the plan. Block all internet still applies.</p>
       <details>
@@ -79,6 +81,9 @@
       </details>
     {% else %}
       <p>Only add onboard networks. Traffic to or from these ranges bypasses sign-in, metering and quota restrictions.</p>
+    {% endif %}
+    {% if rule_category|default('') == category %}
+      {% call feedback('Check this network rule', 'rule-error') %}{{rule_error}}{% endcall %}
     {% endif %}
     {{editor(category)}}
     {% if rules %}{{rule_table(rules, bypass, title)}}

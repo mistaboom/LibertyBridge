@@ -20,6 +20,19 @@ CREATE TABLE IF NOT EXISTS accounts (
     custom_bytes INTEGER CHECK(custom_bytes>=0),
     UNIQUE(patrol,username), UNIQUE(patrol,person)
 );
+-- Live usernames and person slots are reusable. Signed records and device
+-- history still belong to their original request number, never its successor.
+CREATE TABLE IF NOT EXISTS account_removals (
+    account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    username TEXT NOT NULL, person INTEGER REFERENCES people,
+    reason TEXT NOT NULL CHECK(reason IN ('denied','deleted')), removed_at TEXT
+);
+CREATE VIEW IF NOT EXISTS account_records AS
+    SELECT a.*, coalesce(r.username,a.username) AS record_username,
+           coalesce(r.person,a.person) AS record_person, coalesce(r.reason,a.status) AS record_status
+    FROM accounts a LEFT JOIN account_removals r ON r.account=a.id;
+CREATE VIEW IF NOT EXISTS crew_accounts AS
+    SELECT * FROM accounts WHERE status IN ('active','suspended','pending');
 CREATE TABLE IF NOT EXISTS acceptance (
     account INTEGER NOT NULL REFERENCES accounts, version INTEGER NOT NULL REFERENCES terms,
     accepted_at TEXT NOT NULL, method TEXT NOT NULL, signature TEXT NOT NULL,
@@ -79,9 +92,35 @@ CREATE TABLE IF NOT EXISTS traffic_state (
     mode TEXT NOT NULL DEFAULT 'monitor' CHECK(mode IN ('monitor','quota','block','unknown')),
     capture INTEGER NOT NULL DEFAULT 0, controller INTEGER NOT NULL DEFAULT 0,
     drops INTEGER NOT NULL DEFAULT 0, unsupported INTEGER NOT NULL DEFAULT 0,
+    last_unsupported INTEGER NOT NULL DEFAULT 0,
     fault INTEGER NOT NULL DEFAULT 0
 );
 INSERT OR IGNORE INTO traffic_state(id) VALUES(1);
+
+-- Shared inbox preferences. A null threshold turns off that early warning.
+CREATE TABLE IF NOT EXISTS usage_warning_settings (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    revision INTEGER NOT NULL DEFAULT 1,
+    percent INTEGER DEFAULT 80 CHECK(percent BETWEEN 1 AND 99),
+    rapid_bytes INTEGER DEFAULT 2000000000 CHECK(rapid_bytes BETWEEN 1000000 AND 10000000000000),
+    minutes INTEGER NOT NULL DEFAULT 60 CHECK(minutes BETWEEN 1 AND 1440)
+);
+INSERT OR IGNORE INTO usage_warning_settings(id) VALUES(1);
+-- Only the latest review of each kind is needed. Its scope includes the cycle.
+CREATE TABLE IF NOT EXISTS usage_reviews (
+    account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('near','over','rapid')),
+    scope TEXT NOT NULL, reviewed_at INTEGER NOT NULL,
+    PRIMARY KEY(account,kind)
+) WITHOUT ROWID;
+-- Short-lived per-person minute totals. No device or destination details.
+CREATE TABLE IF NOT EXISTS recent_usage (
+    patrol INTEGER NOT NULL, cycle TEXT NOT NULL, minute INTEGER NOT NULL,
+    person INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+    uploaded INTEGER NOT NULL CHECK(typeof(uploaded)='integer' AND uploaded>=0),
+    downloaded INTEGER NOT NULL CHECK(typeof(downloaded)='integer' AND downloaded>=0),
+    PRIMARY KEY(patrol,cycle,minute,person)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS traffic_requests (
     device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
     address TEXT NOT NULL, port INTEGER NOT NULL, created INTEGER NOT NULL
@@ -123,12 +162,10 @@ CREATE TABLE IF NOT EXISTS traffic_settings (
 );
 INSERT OR IGNORE INTO traffic_settings(id) VALUES(1);
 
--- Prompt scope is independent of the bridge's internet policy.
+-- Automatic sign-in is independent of the bridge's internet policy.
 CREATE TABLE IF NOT EXISTS portal_settings (
     id INTEGER PRIMARY KEY CHECK(id=1),
-    mode TEXT NOT NULL DEFAULT 'off' CHECK(mode IN ('off','test','on')),
-    mac TEXT NOT NULL DEFAULT '',
-    CHECK((mode='test' AND length(mac)=17 AND mac=lower(mac)) OR (mode<>'test' AND mac=''))
+    mode TEXT NOT NULL DEFAULT 'off' CHECK(mode IN ('off','on'))
 );
 INSERT OR IGNORE INTO portal_settings(id) VALUES(1);
 
@@ -151,4 +188,39 @@ CREATE TABLE IF NOT EXISTS personal_sites (
     patrol INTEGER NOT NULL, cycle TEXT NOT NULL, person INTEGER NOT NULL REFERENCES people,
     domain TEXT NOT NULL, uploaded INTEGER NOT NULL, downloaded INTEGER NOT NULL,
     PRIMARY KEY(patrol,cycle,person,domain)
+) WITHOUT ROWID;
+
+-- Only conflicting observations are retained. No history of routine addresses.
+CREATE TABLE IF NOT EXISTS device_conflicts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL, vlan INTEGER NOT NULL, mac TEXT NOT NULL,
+    first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, occurrences INTEGER NOT NULL,
+    reviewed INTEGER NOT NULL DEFAULT 0, UNIQUE(kind,vlan,mac)
+);
+CREATE INDEX IF NOT EXISTS conflicts_by_time ON device_conflicts(last_seen);
+
+-- A live checkpoint and its ledger deltas commit together. Checkpoint keys are
+-- scoped digests. They contain no remote addresses, site names or packet data.
+CREATE TABLE IF NOT EXISTS kernel_meter (
+    id INTEGER PRIMARY KEY CHECK(id=1), patrol INTEGER NOT NULL, stamp TEXT NOT NULL,
+    secret BLOB NOT NULL, owners TEXT NOT NULL, generations TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS kernel_checkpoints (
+    generation TEXT NOT NULL, attachment BLOB NOT NULL,
+    uploaded INTEGER NOT NULL CHECK(uploaded>=0), downloaded INTEGER NOT NULL CHECK(downloaded>=0),
+    PRIMARY KEY(generation,attachment)
+) WITHOUT ROWID;
+-- Short-lived, optional classifier output, removed after reconciliation.
+CREATE TABLE IF NOT EXISTS service_estimates (
+    stamp INTEGER NOT NULL, patrol INTEGER NOT NULL, cycle TEXT NOT NULL,
+    vlan INTEGER NOT NULL, mac TEXT NOT NULL, address TEXT NOT NULL, service TEXT NOT NULL,
+    uploaded INTEGER NOT NULL CHECK(uploaded>=0), downloaded INTEGER NOT NULL CHECK(downloaded>=0),
+    PRIMARY KEY(stamp,patrol,cycle,vlan,mac,address,service)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS site_estimates (
+    stamp INTEGER NOT NULL, patrol INTEGER NOT NULL, cycle TEXT NOT NULL,
+    device INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+    vlan INTEGER NOT NULL, mac TEXT NOT NULL, address TEXT NOT NULL, domain TEXT NOT NULL,
+    uploaded INTEGER NOT NULL CHECK(uploaded>=0), downloaded INTEGER NOT NULL CHECK(downloaded>=0),
+    PRIMARY KEY(stamp,patrol,cycle,device,vlan,mac,address,domain)
 ) WITHOUT ROWID;

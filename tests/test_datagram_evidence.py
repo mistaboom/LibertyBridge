@@ -42,6 +42,13 @@ class EvidenceTests(unittest.TestCase):
             opaque = struct.pack("!I", i + 1) + bytes(40)
             self.assertEqual(self.send(turn(opaque, channel=0x4802)), "unknown")
 
+    def test_opaque_flows_only_allocate_sequence_state_when_needed(self):
+        self.assertEqual(self.send(b"\x18" + bytes(99)), "unknown")
+        self.assertIsNone(self.cache.flows[0]._streams)
+        sequences = [2**64 - 2, 2**64 - 1, 0, 0, 2**64 - 1, 1, 130]
+        labels = [self.send(wireguard(i)) for i in sequences]
+        self.assertEqual(labels, ["unknown"] * 2 + ["proto_wireguard"] * 4 + ["unknown"])
+
     def test_short_quic_needs_multidirectional_continuity_and_variety(self):
         def short(i, prefix=b"abcdefgh"):
             return bytes([64 + i % 32]) + prefix + bytes(32 + i)

@@ -15,11 +15,11 @@ from . import __version__, state
 from .agreements import render_pdf
 
 _RECORDS = """
-    SELECT a.patrol, s.account, s.version, t.vessel, a.username, a.full_name,
-           a.status AS account_status, s.accepted_at, s.method,
+    SELECT a.patrol, s.account, s.version, t.vessel, a.record_username AS username, a.full_name,
+           a.record_status AS account_status, s.accepted_at, s.method,
            a.approved_at, a.approved_by, s.signature, s.document, t.body
       FROM acceptance AS s
-      JOIN accounts AS a ON a.id = s.account
+      JOIN account_records AS a ON a.id = s.account
       JOIN terms AS t ON t.version = s.version
 """
 
@@ -103,7 +103,7 @@ _TABLES = {
     "people": (
         """id INTEGER PRIMARY KEY, first_name TEXT, middle_name TEXT, last_name TEXT,
            full_name TEXT, name_key TEXT, is_sample INTEGER""",
-        "id IN (SELECT person FROM accounts WHERE patrol=:patrol)",
+        "id IN (SELECT record_person FROM account_records WHERE patrol=:patrol)",
     ),
     "accounts": (
         """id INTEGER PRIMARY KEY, patrol INTEGER, person INTEGER REFERENCES people,
@@ -164,9 +164,12 @@ def _analysis_database(db, path, patrol):
             for table, (schema, scope) in _TABLES.items():
                 snapshot.execute(f"CREATE TABLE {table} ({schema})")
                 fields = [row[1] for row in snapshot.execute(f"PRAGMA table_info({table})")]
-                rows = db.execute(
-                    f"SELECT {','.join(fields)} FROM {table} WHERE {scope}", {"patrol": patrol}
-                )
+                source = table
+                if table == "accounts":
+                    source = "account_records"
+                    fields = [f"record_{key}" if key in ("person", "username", "status") else key
+                              for key in fields]
+                rows = db.execute(f"SELECT {','.join(fields)} FROM {source} WHERE {scope}", {"patrol": patrol})
                 placeholders = ",".join("?" for _ in fields)
                 inserted = snapshot.executemany(
                     f"INSERT INTO {table} VALUES ({placeholders})", rows

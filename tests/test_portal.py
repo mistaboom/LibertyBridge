@@ -156,7 +156,7 @@ class PortalTests(unittest.TestCase):
             self.assertEqual(self.row("SELECT requested FROM traffic_state")[0], mode)
         self.assertEqual(self.row("SELECT count(*) FROM audit WHERE event LIKE 'Requested internet mode%'")[0], 3)
 
-    def test_captive_portal_scope_and_live_status_do_not_change_internet_mode(self):
+    def test_captive_portal_toggle_and_live_status_do_not_change_internet_mode(self):
         import time
         from libertybridge import portal_settings
 
@@ -167,52 +167,46 @@ class PortalTests(unittest.TestCase):
         with state.database(write=True) as db:
             db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),) * 2)
             db.execute("INSERT INTO portal_peers VALUES('10.0.0.2',4321,0,?,123)", (mac,))
-            self.assertFalse(portal_settings.read(db).includes(mac))
+            self.assertEqual(portal_settings.read(db), portal_settings.Settings())
         page = self.get(self.admin, "/admin/network").text
         self.assertIn('id="portal-status">Off', page)
         self.assertIn("/captive-portal/api", page)
-        fields = dict(mode="test", mac="00-00-5E-00-53-AB", previous="off", password=PASSWORD)
+        self.assertNotIn('value="test"', page)
+        self.assertNotIn('name="previous_mac"', page)
+        self.assertNotIn('name="mac"', page)
+        fields = dict(mode="on", previous="off", password=PASSWORD)
         self.post(self.admin, url, saved, **fields)
-        self.assertIn("Test one device · Inactive", self.get(self.admin, saved).text)
+        self.assertIn("On for all devices · Inactive", self.get(self.admin, saved).text)
         self.assertIsNone(self.row("SELECT * FROM portal_peers"))
         self.assertEqual(tuple(self.row("SELECT mode,requested FROM traffic_state")), ("monitor", "monitor"))
         with state.database(write=True) as db:
-            test = portal_settings.read(db)
-            self.assertEqual(test, portal_settings.Settings("test", mac))
-            self.assertTrue(test.includes(mac.upper()))
-            self.assertFalse(test.includes("00:00:5e:00:53:bc"))
+            prompts = portal_settings.read(db)
+            self.assertEqual(prompts, portal_settings.Settings("on"))
             db.execute("UPDATE traffic_state SET mode='quota',requested='quota'")
-        self.assertIn("Test one device · Active", self.get(self.admin, status).text)
+        self.assertIn("On for all devices · Active", self.get(self.admin, status).text)
         for changes in (dict(ready=False), dict(requested="monitor"), dict(mode="block")):
-            self.assertFalse(test.active(dict(ready=True, mode="quota", requested="quota") | changes))
-        fields.update(previous="test", mode="on")
-        stale = self.post(self.admin, url, 409, **dict(fields, previous_mac="00:00:5e:00:53:cd"))
+            self.assertFalse(prompts.active(dict(ready=True, mode="quota", requested="quota") | changes))
+        stale = self.post(self.admin, url, 409, **fields)
         self.assertIn("Reload saved settings", stale.text)
-        self.post(self.admin, url, saved, **fields, previous_mac=mac)
-        with state.database() as db:
-            self.assertEqual(portal_settings.read(db), portal_settings.Settings("on"))
-            self.assertTrue(portal_settings.read(db).includes("00:00:5e:00:53:bc"))
         self.post(self.admin, url, saved, previous="on", mode="off", password=PASSWORD)
         self.assertEqual(self.row("SELECT mode FROM portal_settings")[0], "off")
         self.assertEqual(tuple(self.row("SELECT mode,requested FROM traffic_state")), ("quota", "quota"))
-        self.assertEqual(self.row("SELECT count(*) FROM audit WHERE event LIKE 'Captive portal prompts%'")[0], 3)
+        self.assertEqual(self.row("SELECT count(*) FROM audit WHERE event LIKE 'Captive portal prompts%'")[0], 2)
 
     def test_captive_portal_permissions_validation_and_html_fallback(self):
         url = "/admin/captive-portal"
-        fields = dict(mode="test", previous="off", mac="00:00:5e:00:53:01", password=PASSWORD)
+        fields = dict(mode="on", previous="off", password=PASSWORD)
         self.approve(self.join(self.member))
         self.post(self.member, url, 403, **fields)
         self.post(self.admin, url, 403, **fields, csrf="")
-        self.post(self.admin, url, 401, **dict(fields, password=""))
+        unauthorized = self.post(self.admin, url, 401, **dict(fields, password=""))
+        self.assertIn('value="on" selected', unauthorized.text)
         self.post(self.admin, url, 400, **dict(fields, mode="other"))
-        with state.database(write=True) as db:
-            db.execute("INSERT INTO policy VALUES(1,'infrastructure',?,'Server')", (fields["mac"],))
-        self.post(self.admin, url, 400, **fields)
-        fields["mac"] = "02:00:5e:00:53:ab"
+        fields.update(mode="test", mac="00:00:5e:00:53:01")
         failed = self.post(self.admin, url, 400, **fields)
         self.assertIn('id="portal-error"', failed.text)
-        self.assertIn('value="02:00:5e:00:53:ab"', failed.text)
-        self.assertIn('value="test" selected', failed.text)
+        self.assertNotIn(fields["mac"], failed.text)
+        self.assertNotIn('value="test"', failed.text)
         self.assertNotIn(PASSWORD, failed.text)
         inline = self.admin.post(
             url, data=dict(fields, csrf=self.session(self.admin)["csrf"]),
@@ -527,6 +521,116 @@ class PortalTests(unittest.TestCase):
         self.approve(uid)
         self.assertNotIn("Test Operator", self.get(self.member, "/dashboard").text)
 
+    def test_shared_inbox_groups_work_and_restricts_review(self):
+        from libertybridge import inbox
+        path = "/admin/inbox"
+        self.get(self.member, path, "/")
+        first = self.join(self.member)
+        self.join(self.browser(), username="second", last_name="Field", typed="Morgan Field")
+        self.get(self.member, path, 403)
+        mac = "00:00:5e:00:53:ab"
+        with state.database(write=True) as db:
+            inbox.observe(db, [(1, mac, "10.1.0.2"), (1, mac, "10.1.0.3")], {mac}, ())
+        page = self.get(self.admin, path).text
+        self.assertEqual(page.count("2 accounts pending approval"), 1)
+        self.assertIn("1 device conflict", page)
+        self.assertIn(mac.upper(), page)
+        self.assertIn("2 notification groups", page)
+        form = dict(self.row("SELECT id,first_seen FROM device_conflicts"))
+        self.post(self.member, path + "/review", 403, **form)
+        self.post(self.admin, path + "/review", 403, csrf="invalid", **form)
+        self.post(self.admin, path + "/review", path + "?saved=1", **form)
+        self.assertIn("already reviewed", self.post(self.admin, path + "/review", 409, **form).text)
+        person = self.approve(first)
+        device = self.session(self.member)["device"]
+        with state.database(write=True) as db:
+            db.execute("INSERT INTO usage VALUES(?,?,?,?,?)", (person, device, state.now(), 29 * GB, GB))
+        page = self.get(self.admin, path).text
+        self.assertNotIn(mac.upper(), page)
+        self.assertIn("1 account pending approval", page)
+        self.assertIn("1 account over allowance", page)
+        self.assertIn("30.00 GB used", page)
+        with state.database(write=True) as db:
+            db.execute("UPDATE accounts SET quota_mode='unlimited' WHERE id=?", (first,))
+        self.assertNotIn("over allowance", self.get(self.admin, path).text)
+
+    def test_shared_warning_workflow_with_two_administrators(self):
+        import re
+
+        from libertybridge import recent_usage
+
+        path = "/admin/inbox"
+        saved = path + "?saved=1"
+        url = "/admin/administrators"
+        self.post(self.admin, url, url + "?saved=1", action="create", username="second-reviewer",
+                  first_name="Taylor", last_name="Example", password=PASSWORD, confirm=PASSWORD,
+                  current_password=PASSWORD)
+        other = self.browser()
+        self.post(other, "/login", "/dashboard", username="second-reviewer", password=PASSWORD)
+        uid = self.join(self.member)
+        self.assertIn("1 account pending approval", self.get(other, path).text)
+        person = self.approve(uid)
+        self.assertNotIn("pending approval", self.get(other, path).text)
+        device = self.session(self.member)["device"]
+        with state.database(write=True) as db:
+            db.execute("UPDATE accounts SET quota_mode='custom',custom_bytes=? WHERE id=?", (10 * GB, uid))
+            db.execute("INSERT INTO usage VALUES(?,?,?,?,?)", (person, device, state.now(), 2 * GB, 5 * GB))
+            recent_usage.record(db, state.config(db), {person: (GB, GB)})
+        form = {"previous": "1", "percent": "70", "minutes": "35", "rapid_gb": "2"}
+        self.post(self.member, path + "/settings", 403, **form)
+        self.post(other, path + "/settings", 403, csrf="invalid", **form)
+        invalid = self.post(self.admin, path + "/settings", 400, **(form | {"percent": "100"})).text
+        self.assertIn('id="warning-error"', invalid)
+        self.assertIn('value="35"', invalid)
+        self.post(self.admin, path + "/settings", saved, **form)
+        self.assertIn("Reload saved settings", self.post(other, path + "/settings", 409, **form).text)
+        page = self.get(other, path).text
+        self.assertIn("1 account nearing allowance", page)
+        self.assertIn("Rapid use · 1 account", page)
+        token = re.search(r'name="kind" value="near".*?name="token" value="([^"]+)"', page, re.S)[1]
+        review = {"kind": "near", "id": str(uid), "token": token}
+        self.post(self.member, path + "/review", 403, **review)
+        self.post(other, path + "/review", 409, **(review | {"kind": "rapid"}))
+        self.post(other, path + "/review", saved, **review)
+        after = self.get(self.admin, path).text
+        self.assertNotIn("nearing allowance", after)
+        self.assertIn("Rapid use · 1 account", after)
+        self.post(self.admin, path + "/review", 409, **review)
+        self.assertEqual(self.row("SELECT actor FROM audit WHERE event LIKE 'Reviewed allowance%'")[0],
+                         "second-reviewer")
+        self.assertEqual(self.row("SELECT used.uploaded+used.downloaded FROM usage used WHERE person=?", person)[0],
+                         7 * GB)
+        self.assertEqual(self.row("SELECT requested FROM traffic_state")[0], "monitor")
+
+    def test_custom_monitoring_notice_preview_does_not_publish(self):
+        from libertybridge import terms
+        original = "Our approved local wording."
+        with state.database(write=True) as db:
+            db.execute("UPDATE terms SET body=?", (original,))
+        uid = self.join(self.member)
+        receipt = self.get(self.member, f"/record/{uid}/1.pdf").content
+        path = "/admin/agreement"
+        self.assertIn("Preview the current agreement", self.get(self.admin, path).text)
+        draft = self.get(self.admin, path + "?notice=1").text
+        self.assertIn(original, draft)
+        self.assertEqual(draft.count("Traffic monitoring and review"), 1)
+        self.assertEqual(self.row("SELECT body FROM terms")[0], original)
+        self.assertEqual(terms.with_notice(terms.DEFAULT_TERMS), terms.DEFAULT_TERMS)
+        self.post(self.admin, "/admin/settings", path + "?saved=1", action="publish",
+                  body=terms.with_notice(original), version="1", vessel="Test ship", publish="yes")
+        self.assertNotIn("Preview the current agreement", self.get(self.admin, path).text)
+        self.assertEqual(receipt, self.get(self.member, f"/record/{uid}/1.pdf").content)
+
+    def test_missing_heartbeat_degrades_health_and_flags_inbox(self):
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=unixepoch(), controller=0")
+        self.assertEqual(self.get(self.admin, "/health").json()["status"], "degraded")
+        inbox = self.get(self.admin, "/admin/inbox").text
+        self.assertIn("Check internet controls", inbox)
+        self.assertIn('href="/admin#traffic-error"', inbox)
+        self.assertIn('id="traffic-error"', self.get(self.admin, "/admin").text)
+        self.assertIn("How internet usage is monitored", self.get(self.member, "/").text)
+
     def test_pending_directory_and_review_redirects(self):
         directory = "/admin/people"
         queue = directory + "?status=pending"
@@ -620,7 +724,31 @@ class PortalTests(unittest.TestCase):
         self.get(self.member, "/dashboard", "/")
         self.post(self.member, "/login", 401, username="morgan", password=PASSWORD)
         self.assertIsNone(self.row("SELECT password_hash FROM accounts WHERE id=?", uid)[0])
+        self.assertNotIn(f'data-id="{uid}"', self.get(self.admin, "/admin/people").text)
         self.approve(uid, 409)
+        again = self.join(self.member)
+        self.assertGreater(again, uid)
+        self.assertEqual(self.row("SELECT status FROM accounts WHERE id=?", again)[0], "pending")
+
+    def test_crew_deletion_requires_operator_password_and_current_state(self):
+        uid = self.join(self.member)
+        self.approve(uid)
+        pdf = self.get(self.member, f"/record/{uid}/1.pdf").content
+        path = "/admin/review"
+        form = {"id": uid, "action": "delete", "previous": "active", "confirm": "morgan"}
+        self.post(self.member, path, 403, **form)
+        self.post(self.admin, path, 403, csrf="invalid", **form)
+        retry = self.post(self.admin, path, 401, **form).text
+        self.assertIn('id="delete-error"', retry)
+        self.assertIn('value="morgan"', retry)
+        self.assertIsNotNone(self.session(self.member))
+        self.post(self.admin, path, REVIEWED, action="suspend", id=uid)
+        self.post(self.admin, path, 409, password=PASSWORD, **form)
+        self.post(self.admin, path, REVIEWED, password=PASSWORD, **(form | {"previous": "suspended"}))
+        self.post(self.admin, path, 409, password=PASSWORD, **(form | {"previous": "suspended"}))
+        self.assertNotIn(f'data-id="{uid}"', self.get(self.admin, "/admin/people").text)
+        self.assertIn('id="close-patrol"', self.get(self.admin, "/admin/patrol").text)
+        self.assertEqual(self.get(self.admin, f"/record/{uid}/1.pdf").content, pdf)
 
     def linked_crew(self, peer=("192.168.3.12", 2345), mac="00:00:5e:00:53:01", **profile):
         from libertybridge import traffic

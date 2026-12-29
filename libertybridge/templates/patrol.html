@@ -12,7 +12,9 @@
   <div>
   {% for item in receipts %}
   <div class="row" data-search="{{item.full_name}} {{item.username}}">
-    <div><b>{{item.full_name}}</b> {% if item.is_sample %}<span class="tag">Simulated</span>{% endif %}<small>{{item.username}} · Signed {{item.accepted_at|date(plan.zone)}}</small></div>
+    <div><b>{{item.full_name}}</b> {% if item.is_sample %}<span class="tag">Simulated</span>{% endif %}
+      {% if item.record_status in ('deleted','denied') %}<span class="tag">{{item.record_status|capitalize}}</span>{% endif %}
+      <small>{{item.username}} · #{{item.id}} · Signed {{item.accepted_at|date(plan.zone)}}</small></div>
     <a href="/record/{{item.id}}/{{item.version}}.pdf" download>Download PDF · v{{item.version}}</a>
   </div>
   {% else %}<p>Signed agreements will appear here until you close the patrol.</p>{% endfor %}
@@ -43,7 +45,7 @@
   </div>
 {% endcall %}
 
-{% if members %}
+{% if has_records %}
   {% call disclosure('Review and close patrol', id='close-patrol') %}
     <p>Closing signs out crew and requires them to register again. Administrator logins and the billing cycle continue.</p>
     <p>The ZIP contains the patrol database, usage records and signed agreements. Keep it secure.</p>

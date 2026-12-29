@@ -25,6 +25,11 @@ _EXCLUDED = {
 }
 
 
+def local_prefixes(version, networks):
+    """Remote endpoints excluded from both the forwarding counters and estimates."""
+    return (*_PRIVATE[version], *(n for n in networks if n.version == version))
+
+
 def local_peer(peer, networks):
     """Metering only. Include configured public LANs and routed private peers."""
     return any(peer in prefix for prefix in networks) or any(

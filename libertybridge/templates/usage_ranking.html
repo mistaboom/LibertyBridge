@@ -1,0 +1,37 @@
+{% from "sections.html" import disclosure %}
+{% set rank = usage_ranking %}
+{% set count = rank.rows|length %}
+{% set summary = count ~ (' unlimited' if rank.unlimited_only else '') ~ (' account' if count == 1 else ' accounts') ~ ' · ' ~ rank.used|volume %}
+{% call disclosure("Crew usage ranking", id="usage-ranking", meta=summary, opened=rank.opened) %}
+  <div class="line">
+    <nav class="actions" aria-label="Filter crew usage">
+      {% for key, label, selected in [('all', 'All accounts', not rank.unlimited_only), ('unlimited', 'Unlimited only', rank.unlimited_only)] %}
+        <a class="button{{'' if selected else ' secondary'}}" href="/admin?ranking={{key}}#usage-ranking"{% if selected %} aria-current="true"{% endif %}>{{label}}</a>
+      {% endfor %}
+    </nav>
+    <small>As of {{cfg.as_of.isoformat()|date(plan.zone)}}</small>
+  </div>
+  {% if rank.rows %}
+    <small>Active and suspended crew on this patrol, ranked by uploads and downloads across the full billing cycle. This includes earlier patrols.{% if rank.used %} Bars compare each account with the highest usage shown.{% endif %}</small>
+    <ol class="ranking crew-ranking" aria-label="Crew usage this billing cycle">
+    {% for m in rank.rows %}
+      <li>
+        <div class="line">
+          <a href="/admin/people?account={{m.id}}#user-{{m.id}}">{{loop.index}}. {{m.full_name}}</a>
+          <strong title="{{'{:,}'.format(m.balance.used)}} bytes">{{m.balance.used|volume}}</strong>
+        </div>
+        <progress aria-label="{{m.username}} compared with the highest usage shown"
+                  value="{{m.balance.used}}" max="{{rank.rows[0].balance.used or 1}}"></progress>
+        <div class="line">
+          <small>{{m.username}}{% if m.administrator %} · Administrator{% endif %}{% if m.status == 'suspended' %} · Suspended{% endif %}</small>
+          <small>{{'Unlimited' if m.balance.limit is none else m.balance.limit|volume ~ ' allowance'}}</small>
+        </div>
+      </li>
+    {% endfor %}
+    </ol>
+  {% elif rank.unlimited_only %}
+    <p>No crew accounts have an unlimited allowance.</p>
+  {% else %}
+    <p>No active or suspended crew accounts on this patrol.</p>
+  {% endif %}
+{% endcall %}

@@ -3,11 +3,18 @@
     <h2>Access agreement · v{{terms.version}}</h2>
     <a href="/terms.pdf" target="_blank">View current PDF</a>
   </div>
+  {% if offer_notice %}
+    {% if draft_terms == terms.body %}
+      <p class="notice"><a href="/admin/agreement?notice=1">Preview the current agreement with a monitoring notice</a>. This starts from the published text. Review the wording for overlap with your local terms.</p>
+    {% else %}
+      <p class="notice">The monitoring notice was added to this draft. No changes are published. <a href="/admin/agreement">Discard draft</a></p>
+    {% endif %}
+  {% endif %}
   <form method="post" action="/admin/settings" class="stack">{{action("publish")}}
     <input type="hidden" name="version" value="{{terms.version}}">
     <input type="hidden" name="vessel" value="{{cfg.vessel}}">
     <small>{{cfg.vessel}} · <a href="/admin/site">Change vessel name</a></small>
-    <label>Agreement text<textarea name="body" maxlength="12000" rows="16" required>{{terms.body}}</textarea></label>
+    <label>Agreement text<textarea name="body" maxlength="12000" rows="16" required>{{draft_terms}}</textarea></label>
     <small>Review the draft for what you record, who can see it and how long you keep it. Publishing preserves previous signed copies.</small>
     <label class="check"><input type="checkbox" name="publish" value="yes" required>Require everyone to sign the new version.</label>
     <button>Publish version {{terms.version+1}}</button>

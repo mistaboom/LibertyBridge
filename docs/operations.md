@@ -39,16 +39,52 @@ Use the **Internet mode** menu in the top bar on a management-enabled portal, in
 
 Review **Network → Device addresses** before enforcement. The default warns users about private addresses in monitoring and denies those personal connections in quota mode. See [address checks](monitoring.md#matching-and-limitations) for exceptions. Use [Policy alerts](monitoring.md#policy-alerts) to review substantial downloads associated with listed domains. The [domain catalog](domain-sources.md) refreshes automatically.
 
+### Worker health and recovery
+
+**Overview → Live traffic this cycle** and `sudo /usr/local/sbin/libertybridge status` show the meter and controller heartbeat ages. In quota mode, the controller reads back both port leases and the installed permission sets. Counts refer to personal device links and infrastructure MACs. They do not measure connected people or prove end-to-end service. Missing, failed or expired confirmation hides unverified counts. A fresh sample is required after a controller restart or adapter change, even after a clock correction. Check the reason shown, the requested and confirmed modes and the clock. Confirm actual traffic from a crew device and a server.
+
+Check the management address before narrowing **Unmetered networks**. Add a covering replacement first. A commissioned bridge also checks a new static address before applying it. If a previous configuration omitted management, use the local console with the correct adapter pair attached.
+
+1. Run `sudo /usr/local/sbin/libertybridge status`. Review the requested mode. Repair may allow a previously requested return to Monitor only to take effect immediately.
+2. Run `sudo /usr/local/sbin/libertybridge repair-management`. Check the displayed management address locally. Type the displayed host prefix to confirm or press Enter to cancel. This adds only the live bridge IPv4 address as a /32 if missing. IP, DNS, TLS, cabling, DHCP and the requested mode stay unchanged.
+3. Check both services, the confirmed mode, verified permissions in quotas and actual connectivity. Add all intended routed LAN prefixes. The host entry alone cannot restore every service. If the address or cabling is incorrect, use console access and the [physical bypass](inline.md#emergency-bypass-with-one-cable). Changing to DHCP can change the portal address and certificate. It is a separate management change.
+
+### Administrator inbox
+
+Open **Administration → Inbox** to see current issues. The badge counts groups. Every administrator shares the same queue. An open inbox checks for changes every 15 seconds when visible and idle. Use **Refresh** for an immediate check or when JavaScript is unavailable. One combined approval item opens the queue for individual ID checks and decisions. Approving or denying the last request clears the group for everyone. Bridge faults stay visible until the workers report a healthy confirmed state. **Check bridge** links to the problem.
+
+**Monitor only** records usage while allowing internet access without sign-in. LibertyBridge does not enforce allowances in this mode. A historical unsupported frame count stays visible under **Live traffic this cycle**. Older versions did not record the last report time. New unsupported copies trigger a five-minute advisory there. See [monitoring](monitoring.md) for the distinction between service estimates and forwarded byte counts.
+
+#### Usage warning settings
+
+Open **Usage warning settings** in the inbox. Changes apply to all administrators. They have no effect on access or billing. Leave either threshold blank to disable that early warning. Save the settings and check the summary. If another administrator saved first, reload the current settings before retrying.
+
+| Warning | Default and range | What counts |
+| --- | --- | --- |
+| Near limit | 80%, adjustable from 1 to 99% | Active capped accounts at or above the threshold. This includes earlier patrols linked to the same person in this billing cycle. |
+| Rapid use | 2 GB in 60 minutes, adjustable from 0.001 to 10,000 GB and 1 to 1,440 minutes | Assigned uploads and downloads across all devices for one active person, including unlimited accounts. Only the current patrol and billing cycle count. |
+| Allowance reached | Always enabled | A capped account with recorded usage at or above its allowance. This replaces a near-limit warning even if someone reviewed it. |
+
+The rapid-use window includes the current UTC minute and the preceding whole minutes. Bytes enter the window when the bridge records a counter reading. For example, the 60-minute setting at 12:15 includes readings from 11:16 through the current part of 12:15. Minute totals start at upgrade and cannot be reconstructed from hourly history. The bridge keeps up to 24 hours of these totals without device or destination details. Sample accounts, infrastructure and unassigned traffic do not generate personal warnings.
+
+**Mark reviewed** clears that account's warning for everyone. A rapid-use warning can return after one configured window if use is still high. Allowance reviews apply to the current allowance and billing cycle. Changing a threshold rechecks the affected warnings. A review leaves other accounts and other kinds of warnings visible. Review actions appear in **Recent activity**. Patrol closure and usage reset clear the short-lived totals and reviews. Snapshots omit both and preserve the warning settings.
+
+#### Device conflicts
+
+Conflict warnings cover registered and manually requested MACs and infrastructure bypasses. They flag simultaneous IPv4 address or VLAN conflicts during one observation interval, a personal sign-in on an infrastructure address, or reassignment of a registered MAC to another account. A shared device, a server with several addresses or a lease change can explain a warning. An identical cloned connection may be indistinguishable. Verify the device and switch or access point before taking action.
+
+**Mark reviewed** clears the incident for all administrators. The same condition reappears if it recurs after more than 15 minutes of quiet. This does not change privileges, registration or billing. The bridge retains at most 512 conflict groups for up to seven days after their last observation, clears them at patrol closure and omits them from snapshots and patrol exports.
+
 ## Captive portal
 
 For manual sign-in, enter the appliance’s HTTPS address in a browser. It works without internet access, including when an allowance is exhausted. Verify [device trust](tls.md#device-trust) before signing in. A device that cannot verify the certificate may suppress the sign-in window. Never enter credentials through a certificate warning.
 
-Open **Administration → Network → Captive portal**. Choose **Off**, **Test one device** or **On for all devices** and confirm with your administrator password. This setting controls prompts independently of internet access. **Monitor only** and **Block all internet** keep prompts inactive. In **Enforce quotas**, only devices without a current grant or infrastructure exception are prompted. Allow a few seconds for a change to reach the bridge.
+Open **Administration → Network → Captive portal**. In **Automatic sign-in prompts**, choose **Off** or **On for all devices** and confirm with your administrator password. This setting controls prompts independently of internet access. **Monitor only** and **Block all internet** keep prompts inactive. In **Enforce quotas**, only devices without a current grant or infrastructure exception are prompted. Allow a few seconds for a change to reach the bridge.
 
 ### Testing a prompt
 
 1. Leave UniFi Hotspot, External Portal Server and RADIUS off. Keep the existing DHCP service and onboard DNS. Check direct HTTPS from the crew Wi-Fi and confirm that the crew internet path crosses the bridge. Keep separate management access available.
-2. Use a downstream phone without a current grant on an intended private IPv4 network. Turn off cellular data during the test. For **Test one device**, turn off fixed and rotating private addresses, use the built-in hardware MAC and enter that MAC in the test field. The scope limits prompts only. **Enforce quotas affects every device aboard**, including devices outside that test.
+2. Choose **On for all devices**. Use a downstream phone without a current grant on a private IPv4 network. Turn off cellular data during the test. If the hardware address requirement is enabled, use the device’s built-in MAC for this network. **Enforce quotas affects every downstream network.** Use an isolated bridge for a limited trial.
 3. During a supervised test, switch **Internet mode → Enforce quotas** and wait for confirmation. Reconnect the phone to Wi-Fi. If no sign-in window appears, try `http://192.0.2.1/` in a browser that permits plain HTTP. This documentation address tests the redirect without DNS. Expect an empty redirect to the configured HTTPS address. The HTTPS portal also works directly. Some systems suppress prompts or require a working DNS answer for their connectivity check.
 4. Sign in, satisfy any agreement and approval requirements, and visit **My usage**. Wait a few seconds for the LAN match and grant. Verify internet access and the absence of further redirects. A prompt cannot approve an account, replenish an allowance or bypass a hardware address check.
 5. Return to **Monitor only** to restore unrestricted forwarding. Choosing **Off** under Captive portal stops discovery while leaving the current internet policy intact.
@@ -83,6 +119,10 @@ Routine checks and correctable errors appear next to the relevant control. Dismi
 
 **Overview** uses recorded uploads and downloads from all crew, infrastructure and unassigned traffic. An empty ledger shows zero. Review the pending banner for account requests. Expand **Plan allocation**, **Appliance health** or **Recent activity** for details. The health section opens automatically for backup, clock or disk warnings.
 
+Expand **Crew usage ranking** to see active and suspended crew on the current patrol, highest usage first. **Unlimited only** narrows the list and subtotal to unlimited accounts, including administrators with unlimited personal access. Select a name to manage that account. The bars compare usage with the largest amount in the selected list. Refresh for new readings.
+
+The ranking and Accounts page use the same billing-cycle totals. They include all devices and earlier patrols linked to the same person. Unassigned traffic, infrastructure, simulated accounts and people without a current account can contribute to the whole-network figure without appearing in the ranking. Filtering leaves the vessel chart unchanged. Unlimited accounts can consume the planned reserve. Keep an eye on [rapid use warnings](#usage-warning-settings) as well as overall usage.
+
 The dashed line is the elapsed fraction of the whole ISP plan. The reserve reduces the crew allocation and remains available for infrastructure and unlimited traffic. The solid line stops at the current time. Each point is a cumulative reading through that provider-local reset hour, with a final partial day. The projection scales the average since reset to the full cycle. It is sensitive to bursts early in a cycle. Exceeding the plan triggers no global cutoff. Refresh the page to get a new reading.
 
 Tap or hover on the graph, use the arrow keys, or expand **Daily figures** for the vessel table. Personal dashboards show only the billing cycle graph and one [ranked breakdown](monitoring.md#how-service-and-site-estimates-work). **Unclassified** covers the remaining usage. Estimates never add bytes to a bill.
@@ -113,7 +153,13 @@ For a published release, use **Administration → Overview → Software updates*
 
 Use the following tools only from a trusted, authenticated checkout. These developer commands run code from the local checkout and bypass the release download and signature checks.
 
-Schema 11 adds captive portal settings and temporary discovery observations. Upgrades start with prompts off. Existing browser links, manual registrations, allowances and signatures remain in place. Backups omit discovery observations and reset prompts to Off on the copy. Use the **portal and monitor update** below on a commissioned appliance.
+Schema 12 adds worker status, management protection and the shared inbox. Use the portal and monitor update together. Existing agreements and signatures remain in place. To include the monitoring notice, open **Administration → Agreement**, preview the combined draft, edit it and publish after review. Publishing requires fresh signatures. Complete this before inviting crew where possible.
+
+Schema 13 keeps existing **On for all devices** and **Off** settings. An older single-device selection becomes **Off** and the old device address is discarded. Review the setting before enabling prompts across the network. Existing browser links, manual registrations, allowances and signatures remain in place. Backups omit discovery observations and reset prompts to Off on the copy. Use the **portal and monitor update** below on a commissioned appliance.
+
+Schema 14 adds shared [usage warnings](#usage-warning-settings) and the time of the latest new unsupported frame report. Use the portal and worker update together. During a Monitor only update from schemas 11 through 13, an old cumulative frame warning can cause degraded health. The uploader proceeds only if the appliance confirms that exact warning, live workers and the expected network mode. Other failures still require investigation. The updated portal must report healthy status over HTTPS.
+
+Schema 15 removes previously denied requests from the current directory and releases their usernames. Their signed copies and audit records remain available. Existing active and suspended accounts keep their access settings. Closed patrol ZIPs remain unchanged.
 
 For a portal-only update on a configured workstation, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 
@@ -123,7 +169,7 @@ For a **portal and monitor update** on an already commissioned bridge, coordinat
 bash tools/upload-portal.sh --monitor-update
 ```
 
-This Monitor only update requires healthy HTTPS, active workers, matching service definitions, confirmed and requested Monitor only, configured local networks and no LibertyBridge firewall table. Version 0.15 upgrades the stock bridge pre-up hook and arms startup protection without reconfiguring the running bridge. It makes a verified appliance snapshot, drains and pauses the meter for the application install and database migration, then resumes collection. Traffic can continue during that gap and missed bytes cannot be recovered. After a fresh meter heartbeat, it upgrades the stock 0.13 HTTP redirect service to the new launcher if needed. It refuses customized units. The updater restarts the controller, checks both heartbeats and verifies the mode and HTTPS again. It leaves timers, interfaces and TLS settings in place.
+This Monitor only update requires healthy HTTPS, active workers, matching service definitions, confirmed and requested Monitor only, configured local networks and no restrictive LibertyBridge gate. The passive [accounting table](monitoring.md#how-the-bridge-counts-bytes) can stay active. Version 0.15 upgrades the stock bridge pre-up hook and arms startup protection without reconfiguring the running bridge. It makes a verified appliance snapshot, drains and pauses the meter for the application install and database migration, then resumes collection. Traffic can continue during the update. Upgrading from the packet-only meter leaves a brief gap until the first Linux counter baseline. Later restarts can recover increments from intact counters. After a fresh meter heartbeat, it upgrades the stock 0.13 HTTP redirect service to the new launcher if needed. It refuses customized units. The updater restarts the controller, checks both heartbeats and verifies the mode and HTTPS again. It leaves timers, interfaces and TLS settings in place.
 
 For updates during **Enforce quotas**, keep that mode selected and use `bash tools/upload-portal.sh --quota-update`. The bridge first saves and verifies **Block all internet** across all VLANs, including infrastructure. Onboard management remains available. Only then can workers stop. The installer verifies both workers, the portal services and the kernel block before restoring quota enforcement. A failed upgrade can leave the bridge in Block all internet. Resolve the fault, verify worker health and explicitly restore enforcement from Administration.
 
@@ -160,7 +206,7 @@ sudo ls -lh /var/lib/libertybridge/snapshots
 
 A snapshot includes names, password hashes, agreement signatures, settings, device history and usage. Older snapshots can retain credentials from before a patrol ended. Keep snapshots private. A second copy on the same SSD cannot protect against drive loss. Set the retention and external backup policy before real enrollment.
 
-Snapshots retain device links, including VLAN, MAC and IP. Version 0.15 preserves a healthy **Monitor only** state in the copy. For restrictive, changing or faulted modes the copy starts in **Block all internet**. The backup clears pending connection requests. Check older snapshots carefully, as they can default to Monitor only. Both snapshots and patrol ZIPs exclude personal domain totals, detailed policy alerts and the temporary index used to match earlier unassigned usage. Both can retain per-device service estimates, including adult and gambling categories, completed assignments and audit records. A copy of the live database can contain all of these details.
+Snapshots retain device links, including VLAN, MAC and IP. Version 0.15 preserves a healthy **Monitor only** state in the copy. For restrictive, changing or faulted modes the copy starts in **Block all internet**. The backup clears pending connection requests, counter checkpoints and short-lived classifier data. Check older snapshots carefully, as they can default to Monitor only. Both snapshots and patrol ZIPs exclude personal domain totals, detailed policy alerts and the temporary index used to match earlier unassigned usage. Both can retain per-device service estimates, including adult and gambling categories, completed assignments and audit records. A copy of the live database can contain all of these details.
 
 For recovery, first verify a candidate separately with the same software version. Keep the original database and any journal files together. First verify Monitor only and bypass physically. Stop both traffic workers, the web service and backup timer, wait for any running backup to finish and set aside the entire state directory. Create a new directory owned by `libertybridge:libertybridge` with mode 0700, copy the selected snapshot into it as `libertybridge.sqlite3` with the same owner and mode 0600, then start the service. Check integrity, patrol, terms and plan before restarting the timer. A restore can re-enable old accounts and change balances. Reconcile access and usage before admitting anyone.
 
@@ -182,9 +228,17 @@ Middle names can be omitted or different. Matching also ignores accents, capital
 
 Search by name or username, combine the status and allowance filters, or select a column heading to sort. Select it again to reverse the order. Usage combines uploads and downloads for the current billing cycle. **Manage** opens the selected account's allowance, status and recovery options. Signed copies are available in the expanded row. Approvals and allowance changes preserve your filters, search and sort order. When issuing a password setup code, give the code to the verified user before closing the dialog.
 
+### Denying, suspending and deleting accounts
+
+- **Deny request** immediately removes a pending login from the roster and frees its username. An applicant who tries again receives a new request number and signs again.
+- **Suspend account** preserves the username, allowance and identity. Choose **Restore account** to let the person sign in again. Use suspension for temporary restrictions.
+- **Manage → Delete account** permanently removes an active or suspended crew login. Enter the exact username and your current administrator password. The username becomes available for a new registration. Administrator-linked accounts have separate access controls under **Administrators**.
+
+These actions sign out the account, cancel setup codes and release device registrations. In quota mode the controller withdraws access on its next pass. Monitor only still lets devices use the internet. Deleting a login preserves the billing ledger, identity, audit trail and signed agreements. The original account number distinguishes historical records if a username is reused. Find signed PDFs under **Patrol → Current signed agreements** until closure. When a deleted user returns, verify their ID and select their existing identity to carry forward this cycle’s usage. Only select **Different person with the same name** for a verified namesake.
+
 ## Assigning earlier usage
 
-**Accounts → Review earlier unassigned usage** lists eligible device matches from the current patrol and billing cycle. No assignment is automatic. All observed bytes already count toward the vessel total, including traffic before enrollment or in Monitor only. Power loss, physical bypass and stopped collection leave gaps that cannot be recovered.
+**Accounts → Review earlier unassigned usage** lists eligible device matches from the current patrol and billing cycle. No assignment is automatic. All observed bytes already count toward the vessel total, including traffic before enrollment or in Monitor only. Power loss can lose uncommitted bytes. Traffic on a physical bypass never reaches the counters.
 
 1. Have the approved member sign the current agreement and open **My usage** from the downstream device. The active registration must match the earlier VLAN and MAC. A different IP alone does not prevent a match.
 2. Verify the person, device, time range and upload and download amounts. Leave shared or uncertain usage unassigned. The index excludes known conflicting accounts and cannot recover usage from before the 0.13 upgrade.
@@ -212,7 +266,7 @@ Open **Patrol archives** and download the ZIP to a protected location. Compare i
 
 ## Export current signed agreements
 
-The console export contains one PDF per current signed version and an `index.csv` with acceptance and approval data and SHA-256 hashes. It includes pending, denied and approved records from the open patrol. Use a private directory on the appliance for a manual export. The archive is **unencrypted**. This example uses a unique output directory and only publishes the ZIP after success.
+The console export contains one PDF per current signed version and an `index.csv` with acceptance and approval data and SHA-256 hashes. It includes signed records from the open patrol, including denied requests and deleted accounts. Use a private directory on the appliance for a manual export. The archive is **unencrypted**. This example uses a unique output directory and only publishes the ZIP after success.
 
 ```sh
 (

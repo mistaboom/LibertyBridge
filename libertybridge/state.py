@@ -172,6 +172,40 @@ def init():
         if db.execute("PRAGMA user_version").fetchone()[0] < 11:
             # schema.sql adds captive portal settings, initially off in every internet mode.
             db.execute("PRAGMA user_version=11")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 12:
+            # Leave traffic state and grants unconfirmed until the workers report.
+            columns = {row[1] for row in db.execute("PRAGMA table_info(traffic_state)")}
+            additions = {
+                "capture_seq": "INTEGER NOT NULL DEFAULT 0",
+                "management_address": "TEXT NOT NULL DEFAULT ''",
+                "granted_devices": "INTEGER NOT NULL DEFAULT 0",
+                "granted_infrastructure": "INTEGER NOT NULL DEFAULT 0",
+                "grant_state": "TEXT NOT NULL DEFAULT 'unknown'",
+            }
+            for name, declaration in additions.items():
+                if name not in columns:
+                    db.execute(f"ALTER TABLE traffic_state ADD COLUMN {name} {declaration}")
+            db.execute("PRAGMA user_version=12")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 13:
+            from . import portal_settings
+
+            portal_settings.migrate(db)
+            columns = {row[1] for row in db.execute("PRAGMA table_info(traffic_state)")}
+            for name in ("counter_fault", "counter_gaps"):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE traffic_state ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
+            db.execute("PRAGMA user_version=13")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 14:
+            # schema.sql creates the shared warning settings, reviews and minute totals.
+            # Legacy unsupported frame counts have no reliable observation time.
+            if not any(r[1] == "last_unsupported" for r in db.execute("PRAGMA table_info(traffic_state)")):
+                db.execute("ALTER TABLE traffic_state ADD COLUMN last_unsupported INTEGER NOT NULL DEFAULT 0")
+            db.execute("PRAGMA user_version=14")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 15:
+            from . import accounts
+
+            accounts.migrate_denials(db)
+            db.execute("PRAGMA user_version=15")
         if legacy:
             from .patrols import migrate_archives
 

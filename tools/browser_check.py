@@ -7,12 +7,15 @@ import tempfile
 import threading
 import time
 import zipfile
+from ipaddress import ip_network
 from unittest.mock import patch
 
 import uvicorn
 from playwright.sync_api import sync_playwright
 
-from libertybridge import admins, samples, state, updates, web
+from libertybridge import admins, inbox, recent_usage, samples, state, updates, web
+
+LAB_NETWORK = ip_network('10.0.0.0/24')
 
 
 def login(page, username, password):
@@ -215,6 +218,79 @@ def exercise_updates(page, password):
     print("PASS  Admin update check, maintenance confirmation, progress and interruption feedback")
 
 
+def exercise_inbox(page):
+    page.set_viewport_size({"width": 320, "height": 740})
+    assert page.locator("#inbox").get_by_text("Review requests", exact=False).count() == 1
+    panel = page.locator("#warning-settings")
+    assert not panel.evaluate("node => node.open")
+    panel.locator("summary").click()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert panel.locator("[name=percent]").input_value() == "80"
+    assert panel.locator("[name=minutes]").input_value() == "60"
+    rapid = panel.locator("[name=rapid_gb]")
+    assert float(rapid.input_value()) == 2
+    rapid.fill("0.125")
+    conflict = page.locator("#inbox form:has([name=first_seen]) button")
+    conflict.click()
+    conflict.wait_for(state="detached")
+    assert rapid.is_visible() and rapid.input_value() == "0.125"
+
+    # Another tab keeps its own revision, including when JavaScript is unavailable.
+    basic = page.context.browser.new_page(java_script_enabled=False, storage_state=page.context.storage_state())
+    basic.set_default_timeout(5000)
+    basic.goto(page.url)
+    fallback = basic.locator("#warning-settings")
+    fallback.locator("summary").click()
+    fallback.locator("[name=percent]").fill("95")
+    with state.database(write=True) as db:
+        person = db.execute("SELECT person FROM accounts WHERE administrator='browser-check'").fetchone()[0]
+        recent_usage.record(db, state.config(db), {person: (65_000_000, 70_000_000)})
+    save = panel.get_by_role("button", name="Save warning settings")
+    save.click()
+    review = page.locator('#inbox form:has([value="rapid"]) button')
+    review.wait_for()
+    assert "135.00 MB used" in page.locator("#inbox").inner_text()
+    assert panel.evaluate("node => node.open")
+    # An already-open inbox should clear too, without losing its settings draft.
+    other = page.context.browser.new_page(storage_state=page.context.storage_state())
+    other.clock.install()
+    other.goto(page.url)
+    other.locator("#warning-settings summary").click()
+    other.locator("[name=minutes]").fill("35")
+    other_warning = other.locator('#inbox [value="rapid"]')
+    assert other_warning.count() == 1
+    review.click()
+    review.wait_for(state="detached")
+    other.clock.fast_forward(16000)
+    other_warning.wait_for(state="detached", timeout=5000)
+    assert other.locator("[name=minutes]").input_value() == "35"
+    other.close()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+    fallback.get_by_role("button", name="Save warning settings").click()
+    check_feedback(fallback.locator("[role=alert]"))
+    assert fallback.locator("[name=percent]").input_value() == "95"
+    fallback.get_by_text("Reload saved settings").click()
+    fallback.locator("summary").click()
+    assert fallback.locator("[name=rapid_gb]").input_value() == "0.125"
+    assert not basic.locator('#inbox [value="rapid"]').count()
+    fallback.locator("[name=percent]").fill("")
+    fallback.locator("[name=rapid_gb]").fill("")
+    fallback.get_by_role("button", name="Save warning settings").click()
+    basic.locator("[data-saved-banner]").wait_for()
+    basic.close()
+
+    panel.locator("[name=minutes]").fill("45")
+    save.click()
+    check_feedback(panel.locator("[role=alert]"))
+    assert panel.locator("[name=minutes]").input_value() == "45"
+    panel.get_by_text("Reload page").click()
+    panel.locator("summary").click()
+    assert not rapid.input_value() and not panel.locator("[name=percent]").input_value()
+    page.set_viewport_size({"width": 1340, "height": 880})
+    print("PASS  Shared inbox reviews, drafts, stale edits and script-free warning settings")
+
+
 def exercise_rule_tables(page):
     bypass = page.locator("#bypass")
     networks = page.locator("#local-networks")
@@ -224,6 +300,8 @@ def exercise_rule_tables(page):
         form.locator("[name=label]").fill(label)
         form.locator("[name=address]").fill(address)
         form.locator("button").click()
+        if not section.evaluate("node => node.open"):
+            section.locator(":scope > summary").click()
         section.get_by_role("rowheader", name=label, exact=True).wait_for()
 
     def labels():
@@ -290,6 +368,10 @@ def exercise_rule_tables(page):
     basic.get_by_text("Remove Local services", exact=True).click()
     basic.locator("#local-networks > summary").click()
     basic.get_by_text("No networks saved.", exact=True).wait_for()
+    add_rule(basic.locator("#local-networks"), "Management", str(LAB_NETWORK))
+    basic.get_by_text("Remove Management", exact=True).click()
+    basic.locator("#rule-error").get_by_text(f"Keep {LAB_NETWORK[1]}", exact=False).wait_for()
+    assert basic.locator(f"#local-networks input[name=address][value='{LAB_NETWORK}']").count()
     basic.close()
     print("PASS  Independent rule tables, hex sorting, search, mobile editing and HTML fallback")
 
@@ -302,19 +384,20 @@ def exercise_network(page, password):
     draft.fill("192.0.2.42")
     prompts = page.locator("#captive-portal")
     prompts.locator(":scope > summary").click()
-    prompts.locator("select[name=mode]").select_option("test")
-    prompts.locator("[name=mac]").fill("02:00:5e:00:53:2a")
-    prompts.locator("[name=password]").fill(password)
-    prompts.locator("button").click()
-    check_feedback(prompts.locator("[role=alert]"))
-    assert prompts.locator("select[name=mode]").input_value() == "test"
-    prompts.locator("[name=mac]").fill("00:00:5e:00:53:2a")
+    choices = prompts.locator("select[name=mode]")
+    assert choices.locator("option").all_inner_texts() == ["Off", "On for all devices"]
+    assert not prompts.locator("[name=mac]").count()
+    choices.select_option("on")
     prompts.locator("[name=password]").fill(password)
     prompts.get_by_role("button", name="Save captive portal settings").click()
-    prompts.get_by_text("Test one device · Inactive", exact=True).wait_for()
+    prompts.get_by_text("On for all devices · Inactive", exact=True).wait_for()
     assert not prompts.locator("[name=password]").input_value()
+    choices.select_option("off")
+    prompts.locator("[name=password]").fill(password)
+    prompts.get_by_role("button", name="Save captive portal settings").click()
+    prompts.locator("#portal-status").filter(has_text="Off").wait_for()
     assert page.url == original and draft.input_value() == "192.0.2.42"
-    print("PASS  Captive portal scope, inline hardware MAC validation and inactive Monitor only")
+    print("PASS  Network-wide prompts on and off, inactive in Monitor only")
     add = page.locator("#bypass > .stack > form")
     add.locator("[name=label]").fill("Test server")
     add.locator("[name=address]").fill("invalid")
@@ -331,8 +414,8 @@ def exercise_network(page, password):
     print("PASS  Inline validation, retry and network draft preservation")
 
 
-def exercise_accounts(page):
-    badge = page.locator(".admin-nav .pending-count")
+def exercise_accounts(page, password):
+    badge = page.locator('.admin-nav a[href="/admin/people"] .pending-count')
     banner = page.locator("a.pending-banner")
     duplicates = page.locator("a[data-duplicates]")
     reset = page.locator("a[data-reset]")
@@ -354,6 +437,8 @@ def exercise_accounts(page):
     assert badge.inner_text().strip() == "2"
     assert "2 accounts pending approval" in banner.inner_text().lower()
     assert rows.count() == 9
+    assert not page.locator("select[name=status] [value=denied]").count()
+    assert not page.locator('tbody[data-username="browser-check"] .delete-account').count()
 
     # Plain links render only the requested account's controls without JS.
     basic = page.context.browser.new_page(
@@ -373,6 +458,15 @@ def exercise_accounts(page):
     basic_custom.get_by_text("Manage account", exact=True).click()
     assert basic_custom.locator("select[name=mode]").input_value() == "custom"
     assert basic_custom.locator("input[name=amount]").input_value() == "12.5"
+    deletion = basic_custom.locator(".delete-account")
+    deletion.locator("summary").click()
+    deletion.locator("[name=confirm]").fill("test_unlimited")
+    deletion.locator("[name=password]").fill(password)
+    deletion.locator("button").click()
+    check_feedback(deletion.locator("[role=alert]"))
+    assert deletion.locator("[name=confirm]").input_value() == "test_unlimited"
+    assert not deletion.locator("[name=password]").input_value()
+    assert basic.locator(".delete-account[open]").count() == 1
     basic.close()
 
     # The applicant has no match. The two Rileys have different middle names.
@@ -436,18 +530,22 @@ def exercise_accounts(page):
     details = matches.inner_text()
     assert "Riley Alex Test" in details and "test_standard" in details
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert "frees the username test_pending" in first.inner_text()
+    assert not first.locator(".delete-account").count()
     first.get_by_text("Deny request", exact=True).click()
     banner.wait_for(state="hidden")
     assert not badge.is_visible() and not usernames()
     assert not duplicates.is_visible()
     reset.click()
     page.wait_for_url("**/people")
-    assert rows.count() == 9
+    assert rows.count() == 8
     assert not duplicates.is_visible() and not flag.is_visible()
     assert page.locator("tbody[data-username=applicant]").get_attribute("data-status") == "active"
-    assert (
-        page.locator("tbody[data-username=test_pending]").get_attribute("data-status") == "denied"
-    )
+    assert not page.locator("tbody[data-username=test_pending]").count()
+    suspended = page.locator("tbody[data-username=test_suspended]")
+    suspended.locator("button[data-expand]").click()
+    assert suspended.locator(".delete-account [name=previous]").input_value() == "suspended"
+    assert not suspended.locator(".delete-account[open]").count()
     custom = page.locator("tbody[data-username=test_custom]")
     assert not custom.locator("form").count()
     custom.locator("button[data-expand]").click()
@@ -456,12 +554,13 @@ def exercise_accounts(page):
     assert custom.locator("[name=id]").evaluate_all(
         "ids => ids.every(input => input.value === input.closest('tbody').dataset.id)"
     )
-    assert "Devon Lee Test (test_custom)" in custom.locator("details").text_content()
+    assert "Devon Lee Test (test_custom)" in custom.locator("form[action='/admin/setup']").text_content()
     other = page.locator("tbody[data-username=test_unlimited]")
     other.locator("button[data-expand]").click()
     assert other.locator("select[name=mode]").input_value() == "unlimited"
     assert not other.locator("input[name=amount]").input_value()
-    assert "Kai Test (test_unlimited)" in other.locator("details").text_content()
+    assert "Kai Test (test_unlimited)" in other.locator("form[action='/admin/setup']").text_content()
+    assert other.locator(".delete-account [data-row-text=username]").text_content() == "test_unlimited"
     search.fill("test_custom")
     page.select_option("select[name=status]", "active")
     used.locator("button").click()
@@ -485,8 +584,33 @@ def exercise_accounts(page):
     page.get_by_role("button", name="Done").click()
     page.locator("#setup-code").wait_for(state="detached")
     assert page.evaluate("window.sameDirectory") and usernames() == ["test_custom"]
+    # The confirmation belongs to this cloned row, even after sorting and refresh.
+    deletion = custom.locator(".delete-account")
+    assert not deletion.evaluate("panel => panel.open")
+    deletion.locator("summary").click()
+    assert deletion.locator("[name=id]").input_value() == custom.get_attribute("data-id")
+    assert deletion.locator("[name=previous]").input_value() == "active"
+    assert deletion.locator("[data-row-text=username]").inner_text() == "test_custom"
+    custom.locator("[name=amount]").fill("16")
+    confirm = deletion.locator("[name=confirm]")
+    confirm.fill("test_unlimited")
+    deletion.locator("[name=password]").fill(password)
+    submit = deletion.get_by_role("button", name="Permanently delete account")
+    submit.click()
+    error = deletion.locator("[role=alert]")
+    check_feedback(error)
+    assert confirm.input_value() == "test_unlimited"
+    assert custom.locator("[name=amount]").input_value() == "16"
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    confirm.fill("test_custom")
+    error.wait_for(state="hidden")
+    deletion.locator("[name=password]").fill(password)
+    submit.click()
+    custom.wait_for(state="detached")
+    assert page.evaluate("window.sameDirectory") and not usernames()
+    assert other.count() == 1
     print(
-        "PASS  Account sorting, combined filters, approval queue, setup receipt and mobile controls"
+        "PASS  Account filters, approval and denial, setup receipt, mobile deletion and script-free errors"
     )
 
 
@@ -618,7 +742,8 @@ def exercise(browser, url):
         and login_form.locator("[name=username]").input_value() == "browser-check"
     )
     with state.database(write=True) as db:
-        db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),)*2)
+        db.execute("UPDATE traffic_state SET capture=unixepoch(),controller=unixepoch(),management_address=?",
+                   (str(LAB_NETWORK[1]),))
     login(admin, "browser-check", password)
     admin.locator("header .mode-switch").click()
     admin.locator(".mode-options details summary").last.click()
@@ -632,7 +757,11 @@ def exercise(browser, url):
     open_administration(admin)
     exercise_overview(admin)
     exercise_updates(admin, password)
-    for section in ("plan", "agreement", "patrol", "network", "site", "administrators", "alerts", "people"):
+    for section in ("plan", "agreement", "patrol", "network", "site", "administrators", "alerts", "inbox", "people"):
+        if section == "inbox":
+            with state.database(write=True) as db:
+                mac = "02:10:20:30:40:50"
+                inbox.observe(db, {(0, mac, str(LAB_NETWORK[i])) for i in (5, 6)}, {mac}, ())
         result = admin.goto(url + "/admin/" + section)
         assert result.status == 200
         assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -653,6 +782,8 @@ def exercise(browser, url):
             admin.set_viewport_size({"width": 1340, "height": 880})
         if section == "network":
             exercise_network(admin, password)
+        if section == "inbox":
+            exercise_inbox(admin)
         if section == "site":
             admin.evaluate("window.sameSitePage=true")
             admin.locator("#vessel-name > summary").click()
@@ -683,7 +814,7 @@ def exercise(browser, url):
             assert admin.evaluate("window.samePlanPage")
             admin.fill("[name=reserve]", "25")
             assert "26.78" in admin.locator("#per-user").inner_text()
-    exercise_accounts(admin)
+    exercise_accounts(admin, password)
     mobile.get_by_role("button", name="Sign out").click()
     login(mobile, "applicant", crew_password)
     check_cards(mobile, stacked=True)

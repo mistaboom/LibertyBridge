@@ -1,11 +1,25 @@
 """Transactional, hourly storage of observed IP bytes. No packet history."""
 
+import logging
+import sqlite3
 from collections import defaultdict
-from datetime import UTC
+from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from . import attribution, meter, traffic, unassigned
+from . import (
+    attribution,
+    meter,
+    policy_events,
+    recent_usage,
+    service_estimates,
+    traffic,
+    unassigned,
+)
+from .billing import cycle_bounds
 from .classify import LABELS
+from .observe import Interval
+
+LOG = logging.getLogger("libertybridge.traffic")
 
 
 def _window(cfg, stamp):
@@ -20,8 +34,11 @@ def _window(cfg, stamp):
 
 def _credit(db, window, stamp, devices):
     samples, estimates = [], []
+    charged = defaultdict(lambda: [0, 0])
     for (person, device), labels in devices.items():
         up, down = (sum(pair[index] for pair in labels.values()) for index in (0, 1))
+        charged[person][0] += up
+        charged[person][1] += down
         known = {key: tuple(pair) for key, pair in labels.items() if key != "unknown"}
         row = db.execute(
             "SELECT stamp FROM traffic_anchors WHERE device=? AND person=? AND window=?",
@@ -50,9 +67,46 @@ def _credit(db, window, stamp, devices):
             attribution.attach(db, sample.person, sample.device, stamp, known)
         db.execute("INSERT OR REPLACE INTO traffic_anchors VALUES(?,?,?,?)",
                    (sample.device, sample.person, window, stamp.isoformat()))
+    return charged
 
 
-def record(db, cfg, readings, networks, bypass, owners):
+def record_evidence(db, cfg, intervals, networks, bypass, owners, *, policy_match, same_patrol):
+    """Stage packet-derived labels and events. Only the controller bills bytes."""
+    # Only the optional domain rows need this additional eligibility check.
+    stable = {}
+    if owners and same_patrol and any(batch.sites for batch in intervals):
+        bindings = traffic.bindings(db, cfg, networks, bypass)
+        stable = {key: link for key, link in bindings.items() if key in owners
+                  and (link[0], link[1]["account"]) == (owners[key][0], owners[key][1]["account"])}
+    service_estimates.stage(db, cfg, intervals if same_patrol else (), owners=stable)
+    current_start = datetime.fromisoformat(cfg["start"])
+    if not intervals or intervals[-1].stamp < current_start:
+        intervals = (*intervals, Interval(cfg["as_of"]))
+    for batch in intervals:
+        # Never attach future-dated evidence to a personal account.
+        stamp = min(batch.stamp, cfg["as_of"])
+        verified = owners if same_patrol and stamp == batch.stamp else {}
+        current = stamp >= current_start
+        captured = dict(cfg, as_of=stamp)
+        if not current:
+            start, end = cycle_bounds(cfg["plan"], stamp)
+            captured.update(start=start.isoformat(), end=end.isoformat())
+        # Isolate optional evidence between intervals.
+        counts = batch.diagnostics.copy()
+        db.execute("SAVEPOINT traffic_alerts")
+        try:
+            events = ((*key, count) for key, count in batch.events.items()) if same_patrol else ()
+            policy_events.record(db, captured, events, verified, policy_match=policy_match)
+        except (ValueError, OverflowError, sqlite3.Error):
+            db.execute("ROLLBACK TO traffic_alerts")
+            counts["missed_events"] += len(batch.events)
+            LOG.warning("Policy event batch unavailable")
+        finally:
+            db.execute("RELEASE traffic_alerts")
+        diagnostics(db, captured, counts)
+
+
+def record(db, cfg, readings, networks, bypass, owners, *, index_unassigned=True, unattributed=(0, 0)):
     """Append a single interval once under the worker's exclusive writer lock.
 
     A new login cannot inherit bytes from earlier in the interval. Revocations
@@ -66,6 +120,8 @@ def record(db, cfg, readings, networks, bypass, owners):
     verified = traffic.bindings(db, cfg, networks, bypass) if owners else {}
     unmatched = []
     groups = defaultdict(lambda: [0, 0])
+    if any(unattributed):
+        groups["unassigned", "unknown"] = list(unattributed)
     devices = defaultdict(lambda: defaultdict(lambda: [0, 0]))
     for (vlan, mac, address, service), pair in readings.items():
         if not all(type(n) is int and 0 <= n < 2**63 for n in pair) or not any(pair):
@@ -91,7 +147,23 @@ def record(db, cfg, readings, networks, bypass, owners):
         group[0] += up
         group[1] += down
 
-    _credit(db, window, stamp, devices)
+    charged = _credit(db, window, stamp, devices)
+    infrastructure = [pair for (group, _), pair in groups.items() if group == "infrastructure"]
+    if infrastructure:
+        # Read the anchor before inserting labels. Multiple blocks can share
+        # a timestamp, especially after a backward clock adjustment.
+        anchor = db.execute("""SELECT stamp FROM traffic_hours AS h
+                               WHERE patrol=? AND window=? AND category='infrastructure'
+                                 AND EXISTS (SELECT 1 FROM infrastructure_patrols AS p
+                                             WHERE p.stamp=h.stamp AND p.patrol=h.patrol)
+                               LIMIT 1""", (patrol, window)).fetchone()
+        up, down = map(sum, zip(*infrastructure))
+        if anchor is None:
+            db.execute("INSERT INTO infrastructure_usage VALUES(?,?,?)", (stamp.isoformat(), up, down))
+            db.execute("INSERT INTO infrastructure_patrols VALUES(?,?)", (stamp.isoformat(), patrol))
+        else:
+            db.execute("""UPDATE infrastructure_usage SET uploaded=uploaded+?,downloaded=downloaded+?
+                          WHERE stamp=?""", (up, down, anchor[0]))
     for (category, service), pair in groups.items():
         db.execute(
             """INSERT INTO traffic_hours VALUES(?,?,?,?,?,?,?)
@@ -99,20 +171,11 @@ def record(db, cfg, readings, networks, bypass, owners):
                SET uploaded=uploaded+excluded.uploaded,downloaded=downloaded+excluded.downloaded""",
             (patrol, window, stamp.isoformat(), category, service, *pair),
         )
-    unassigned.record(db, cfg, window, stamp, unmatched)
-    infrastructure = [pair for (group, _), pair in groups.items() if group == "infrastructure"]
-    if infrastructure:
-        # All labels combined have one hourly anchor in the provider ledger.
-        first = db.execute("""SELECT min(stamp) FROM traffic_hours
-                              WHERE patrol=? AND window=? AND category='infrastructure'""",
-                           (patrol, window)).fetchone()[0]
-        up, down = map(sum, zip(*infrastructure))
-        if first == stamp.isoformat():
-            db.execute("INSERT INTO infrastructure_usage VALUES(?,?,?)", (first, up, down))
-            db.execute("INSERT INTO infrastructure_patrols VALUES(?,?)", (first, patrol))
-        else:
-            db.execute("""UPDATE infrastructure_usage SET uploaded=uploaded+?,downloaded=downloaded+?
-                          WHERE stamp=?""", (up, down, first))
+    if index_unassigned:
+        # Only the active cycle updates short-lived indexes. Late increments
+        # from a retired kernel bank still reach the main ledger above.
+        unassigned.record(db, cfg, window, stamp, unmatched)
+        recent_usage.record(db, cfg, charged)
 
 
 def diagnostics(db, cfg, counts):

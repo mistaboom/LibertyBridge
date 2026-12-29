@@ -1,14 +1,85 @@
 """Operator-only changes to the preview. No host networking operations."""
 
 import json
+import os
 from dataclasses import asdict
+from ipaddress import ip_address, ip_network
 
+from . import appliance, portal
 from .accounts import Problem, capacity, check, text
 from .billing import Plan
 from .ipconfig import IPConfig
 from .network import canonical_mac, canonical_network
 from .site import edit_services
 from .state import audit, now
+
+
+def _management(db):
+    """The loopback listener has no LAN environment. Keep the workers' last known IP."""
+    row = db.execute("SELECT * FROM traffic_state WHERE id=1").fetchone()
+    commissioned = bool(row["capture"] or row["controller"] or row["management_address"]
+                        or row["requested"] != "monitor" or row["mode"] != "monitor")
+    addresses = {row["management_address"], os.environ.get("LB_CREW_HOST")}
+    return commissioned, {ip_address(value) for value in addresses if portal.is_lan(value)}
+
+
+def _prefixes(db, *, excluding=None):
+    return [
+        ip_network(address)
+        for key, address in db.execute("SELECT id,address FROM policy WHERE category='network'")
+        if key != excluding
+    ]
+
+
+def check_management_target(db, draft):
+    """Check a reviewed static IP at apply time. A draft is not an installed address."""
+    if draft.mode != "static":
+        return
+    commissioned, addresses = _management(db)
+    if commissioned or addresses:
+        check(portal.is_lan(draft.address), "The LAN portal requires a private IPv4 address.", 409)
+    if commissioned:
+        check(
+            any(ip_address(draft.address) in net for net in _prefixes(db)),
+            "Add the new management network to Unmetered networks before applying this address.",
+            409,
+        )
+
+
+def _protect_management(db, row, replacement=None):
+    """Check the proposed policy before any write. Adding a recovery prefix is always possible."""
+    if row["category"] != "network":
+        return
+    old = ip_network(row["address"])
+    if old.version != 4:
+        return
+    remaining = _prefixes(db, excluding=row["id"])
+    if replacement:
+        remaining.append(ip_network(replacement))
+    if any(net.version == 4 and old.subnet_of(net) for net in remaining):
+        return
+    commissioned, addresses = _management(db)
+    check(
+        not commissioned or addresses,
+        "Cannot verify the bridge address. Check the traffic workers before narrowing a network.",
+        409,
+    )
+    if commissioned and os.environ.get("LB_ENABLE_NETWORK") == "1":
+        # The next boot can already be configured for a different static address.
+        try:
+            installed = appliance.inspect_host().config
+        except ValueError:
+            pass  # Custom layouts still have the worker and portal addresses above.
+        else:
+            if installed.mode == "static":
+                addresses.add(ip_address(installed.address))
+    for address in addresses:
+        if address in old:
+            check(
+                any(address in net for net in remaining),
+                f"Keep {address} in Unmetered networks. Add a replacement management network first.",
+                409,
+            )
 
 
 def _save_rule(db, operator, f):
@@ -31,6 +102,7 @@ def _save_rule(db, operator, f):
             409,
         )
         if action == "remove":
+            _protect_management(db, row)
             db.execute("DELETE FROM policy WHERE id=?", (row["id"],))
             audit(db, operator, f"Removed {row['category']} entry {row['address']}.")
             return
@@ -54,6 +126,8 @@ def _save_rule(db, operator, f):
         raise Problem(f"{address} is already listed under {duplicate['label']}.")
     if row:
         check((address, label) != (row["address"], row["label"]), "There are no changes to save.")
+        if address != row["address"]:
+            _protect_management(db, row, address)
         db.execute("UPDATE policy SET address=?,label=? WHERE id=?", (address, label, row["id"]))
         audit(
             db,

@@ -37,6 +37,7 @@ from . import (
     charts,
     guides,
     identity,
+    inbox,
     manual_devices,
     pace,
     patrols,
@@ -44,9 +45,12 @@ from . import (
     portal_settings,
     settings,
     state,
+    terms,
     traffic,
     unassigned,
     updates,
+    usage_ranking,
+    usage_warnings,
 )
 from . import health as appliance_health
 from .accounts import Problem, check
@@ -325,7 +329,7 @@ def review_filter(value):
 
 # Links and the mode control's return paths share one allowlist.
 ADMIN_GROUPS = {
-    "Activity": {"overview": "Overview", "alerts": "Policy alerts"},
+    "Activity": {"overview": "Overview", "inbox": "Inbox", "alerts": "Policy alerts"},
     "People": {"people": "Accounts", "administrators": "Administrators", "patrol": "Patrol"},
     "Settings": {
         "plan": "Data plan", "network": "Network", "site": "Vessel & services",
@@ -396,6 +400,13 @@ def admin_page(db, req, ctx, path):
             cycle=cycle,
             plot=charts.chart(cycle, cfg["plan"].zone),
         )
+    if section == "agreement":
+        current = cfg["terms"]["body"]
+        draft = terms.with_notice(current)
+        ctx.update(offer_notice=current != draft,
+                   draft_terms=draft if req.query_params.get("notice") == "1" else current)
+    if section == "inbox" and "warning_form" not in ctx:
+        ctx["warning_form"] = usage_warnings.read(db).form()
     if section == "alerts":
         ctx["catalog"] = catalog.status()
         ctx["alerts"] = policy_events.recent(db, cfg, limit=250)
@@ -421,7 +432,7 @@ def admin_page(db, req, ctx, path):
         dict(a)
         for a in db.execute(
             """SELECT id,full_name,username,person,name_key,created,status,is_sample,administrator,
-        quota_mode,custom_bytes,approved_at FROM accounts WHERE patrol=? ORDER BY created DESC,id DESC""",
+        quota_mode,custom_bytes,approved_at FROM crew_accounts WHERE patrol=? ORDER BY created DESC,id DESC""",
             (cfg["patrol"],),
         )
     ]
@@ -434,17 +445,22 @@ def admin_page(db, req, ctx, path):
         ctx.update(
             reviewing=reviewing,
             matches=matches,
-            expanded_account=req.query_params.get("account", ""),
+            expanded_account=ctx.get("delete_id", req.query_params.get("account", "")),
         )
         if reviewing:
             members.reverse()  # Oldest first, then lowest request number.
     if section == "overview":
+        accounts.populate_balances(db, cfg, members)
         ctx.update(
+            usage_ranking=usage_ranking.report(members, req.query_params.get("ranking")),
             history=db.execute(
                 "SELECT stamp,actor,event FROM audit ORDER BY id DESC LIMIT 10"
             ).fetchall()
         )
     if section == "patrol":
+        ctx["has_records"] = db.execute(
+            "SELECT 1 FROM accounts WHERE patrol=? LIMIT 1", (cfg["patrol"],)
+        ).fetchone() is not None
         ctx.update(archives=patrols.catalog(db), receipts=patrols.receipts(db, cfg["patrol"]))
     return page(
         "admin",
@@ -452,6 +468,7 @@ def admin_page(db, req, ctx, path):
         administrators=admins.directory(db) if section == "administrators" else [],
         members=members,
         pending=pending,
+        notices=inbox.notices(db, cfg, ctx["traffic"], len(pending), members),
         scope=section,
         groups=ADMIN_GROUPS,
         paths=MODE_PAGES,
@@ -575,6 +592,29 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             return admin_page(db, req, ctx, path)
         if path in {"admin/traffic-mode", "admin/earlier-usage", "admin/address-policy"}:
             verify_operator(db, op, form)
+        if path == "admin/inbox/settings":
+            try:
+                usage_warnings.save(db, op, form)
+            except Problem as exc:
+                if inline(req):
+                    raise
+                draft = {key: form.get(key, "") for key in usage_warnings.read(db).form()}
+                ctx.update(status_code=exc.status, warning_error=exc.message,
+                           warning_stale=exc.status == 409, warning_form=draft)
+                return admin_page(db, req, ctx, "admin/inbox")
+            return redirect("/admin/inbox?saved=1")
+        if path == "admin/inbox/review":
+            try:
+                if "kind" in form:
+                    usage_warnings.review(db, cfg, op, form)
+                else:
+                    inbox.review(db, op, form)
+            except Problem as exc:
+                if inline(req):
+                    raise
+                ctx.update(status_code=exc.status, review_error=exc.message)
+                return admin_page(db, req, ctx, "admin/inbox")
+            return redirect("/admin/inbox?saved=1")
         if path == "admin/updates":
             try:
                 request_update(db, op, form, ctx["traffic"])
@@ -593,7 +633,7 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                     raise
                 ctx.update(
                     status_code=exc.status, portal_error=exc.message, portal_stale=exc.status == 409,
-                    portal_mode=form.get("mode", ""), portal_mac=form.get("mac", "")[:32],
+                    portal_mode=form.get("mode", ""),
                 )
                 return admin_page(db, req, ctx, "admin/network")
             return redirect("/admin/network?saved=1&portal=1#captive-portal")
@@ -633,6 +673,13 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                 409,
             )
             try:
+                settings.check_management_target(db, draft)
+            except Problem as exc:
+                if inline(req):
+                    raise
+                ctx.update(status_code=exc.status, apply_error=exc.message)
+                return admin_page(db, req, ctx, "admin/network")
+            try:
                 changed = appliance.apply_saved(draft, form.get("revision", ""))
             except ValueError as exc:
                 raise Problem(str(exc), 409) from exc
@@ -660,11 +707,35 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                 return JSONResponse({"receipt": receipt, "location": "/admin/people"})
             return page("setup_code", **ctx, member=member, code=code)
         if path == "admin/review":
-            accounts.review(db, cfg, op, form)
+            deleting = form.get("action") == "delete"
+            try:
+                if deleting:
+                    verify_operator(db, op, form)
+                accounts.review(db, cfg, op, form)
+            except Problem as exc:
+                if not deleting or inline(req):
+                    raise
+                ctx.update(status_code=exc.status, delete_error=exc.message,
+                           delete_id=form.get("id", ""), delete_confirm=form.get("confirm", "")[:32])
+                return admin_page(db, req, ctx, "admin/people")
             queue = review_filter(form.get("return_status"))
             return redirect("/admin/people?saved=1" + (f"&status={queue}" if queue else ""))
         if path == "admin/settings":
-            return redirect("/admin/" + settings.save(db, cfg, op, form) + "?saved=1")
+            try:
+                destination = settings.save(db, cfg, op, form)
+            except Problem as exc:
+                action = form.get("action")
+                if inline(req) or action not in ("edit", "remove", "network", "infrastructure"):
+                    raise
+                # Rule validation precedes any writes. Restore only the visible
+                # fields and keep the database version for optimistic locking.
+                ctx.update(status_code=exc.status, rule_error=exc.message,
+                           rule_category=form.get("category", action),
+                           rule_id=form.get("id", ""),
+                           rule_fields={key: form.get(key, "")[:60] for key in ("label", "address")}
+                           if action != "remove" else {})
+                return admin_page(db, req, ctx, "admin/network")
+            return redirect("/admin/" + destination + "?saved=1")
         raise Problem("Unknown operation.", 404)
     if path == "setup":
         if not post:
@@ -801,7 +872,7 @@ def health():
     if not info["enabled"]:
         return {"status": "ok", "mode": "preview", "enforcement": False, "version": __version__}
     mode = info["mode"]
-    return {"status": "ok" if info["available"] and not info["error"] else "degraded",
+    return {"status": "ok" if info["healthy"] else "degraded",
             "mode": mode, "enforcement": mode in ("quota", "block"),
             "monitoring": info["available"], "version": __version__}
 

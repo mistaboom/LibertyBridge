@@ -22,7 +22,7 @@ class CoverageTests(unittest.TestCase):
         self.output = self.enterContext(redirect_stdout(StringIO()))
         self.errors = self.enterContext(redirect_stderr(StringIO()))
         with state.database(write=True) as db:
-            db.execute("UPDATE traffic_state SET capture=999, drops=5, unsupported=4")
+            db.execute("UPDATE traffic_state SET capture=999, controller=999, drops=5, unsupported=4")
             db.execute("INSERT INTO traffic_hours VALUES(1,'a',?,'unassigned','youtube',10,5000)",
                        (state.now(),))
 
@@ -30,7 +30,7 @@ class CoverageTests(unittest.TestCase):
         # This independent writer must be able to commit while the sampler waits.
         self.clock.time.return_value += seconds
         with state.database(write=True) as db:
-            db.execute("UPDATE traffic_state SET capture=1118, drops=7, unsupported=5")
+            db.execute("UPDATE traffic_state SET capture=1118, controller=1118, drops=7, unsupported=5")
             db.execute("UPDATE traffic_hours SET category='assigned'")
             db.executemany("INSERT INTO traffic_hours VALUES(1,'b',?,?,?,?,?)",
                            ((state.now(), *row) for row in rows))
@@ -102,11 +102,17 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(self.errors.getvalue().count("No recent capture"), 2)
         self.assertFalse(self.output.getvalue())
 
+    def test_capture_alone_cannot_certify_a_coverage_sample(self):
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET counter_fault=1")
+        with self.assertRaisesRegex(ValueError, "forwarding counters"):
+            traffic.capture_snapshot()
+
     def test_rejects_changed_period_and_counter_resets_even_if_total_grows(self):
         before = traffic.capture_snapshot()
         patrol, start, end = before["period"]
         for change in (dict(period=(patrol + 1, start, end)), dict(period=(patrol, end, end)),
-                       dict(capture=999), dict(drops=4), dict(unsupported=3), dict(services=[]),
+                       dict(capture=999), dict(counter_gaps=1), dict(drops=4), dict(unsupported=3), dict(services=[]),
                        dict(services=attribution.entries({"youtube": (9, 6000)}))):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 traffic.capture_delta(before, dict(before, capture=1118) | change)

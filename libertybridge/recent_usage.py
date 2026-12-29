@@ -1,0 +1,76 @@
+"""Short-lived, per-person minute totals for advisory usage warnings.
+
+Each delta belongs to the UTC minute of the kernel poll that billed it. Only
+assigned bytes are counted. No device, address or service details are needed.
+"""
+
+import logging
+import sqlite3
+from datetime import UTC, datetime, timedelta
+
+LOG = logging.getLogger("libertybridge.traffic")
+MAX_MINUTES = 1440
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+
+
+def _minute(cfg):
+    return (cfg["as_of"] - _EPOCH) // timedelta(minutes=1)
+
+
+def _update(db, cfg, deltas):
+    scope = cfg["patrol"], cfg["start"]
+    now = _minute(cfg)
+    # Two primary-key ranges also drop every other patrol and cycle, and
+    # future minutes after a backward clock correction. Run even when idle.
+    db.execute("DELETE FROM recent_usage WHERE (patrol,cycle,minute)<(?,?,?)",
+               (*scope, now - MAX_MINUTES + 1))
+    db.execute("DELETE FROM recent_usage WHERE (patrol,cycle,minute)>(?,?,?)", (*scope, now))
+    if deltas:
+        db.executemany(
+            """INSERT INTO recent_usage(patrol,cycle,minute,person,uploaded,downloaded) VALUES(?,?,?,?,?,?)
+               ON CONFLICT(patrol,cycle,minute,person) DO UPDATE SET
+               uploaded=uploaded+excluded.uploaded,downloaded=downloaded+excluded.downloaded""",
+            ((*scope, now, person, up, down) for person, (up, down) in deltas.items()),
+        )
+
+
+def record(db, cfg, deltas):
+    """Append the current poll's (upload, download) byte counts by person."""
+    if not db.in_transaction:
+        raise ValueError("An open transaction is required")
+    try:
+        db.execute("SAVEPOINT recent_usage")
+        try:
+            _update(db, cfg, deltas)
+        except (sqlite3.Error, OverflowError):
+            if db.in_transaction:
+                db.execute("ROLLBACK TO recent_usage")
+            raise
+        finally:
+            if db.in_transaction:
+                db.execute("RELEASE recent_usage")
+    except (sqlite3.Error, OverflowError):
+        # If SQLite aborted the whole transaction, the ledger is gone too.
+        # Never let the caller advance its kernel checkpoints in that case.
+        if not db.in_transaction:
+            raise
+        LOG.warning("Recent usage recording unavailable")
+
+
+def totals(db, cfg, minutes):
+    """Sum the requested number of minute buckets, including the current one."""
+    if type(minutes) is not int or not 1 <= minutes <= MAX_MINUTES:
+        raise ValueError(f"Expected an interval of 1 to {MAX_MINUTES} minutes")
+    now = _minute(cfg)
+    try:
+        rows = db.execute(
+            """SELECT person,SUM(uploaded),SUM(downloaded) FROM recent_usage
+               WHERE patrol=? AND cycle=? AND minute BETWEEN ? AND ? GROUP BY person""",
+            (cfg["patrol"], cfg["start"], now - minutes + 1, now),
+        )
+        # As in accounts.cycle_usage, valid directional sums may together
+        # exceed SQLite's signed 64-bit integer range.
+        return {person: up + down for person, up, down in rows}
+    except sqlite3.Error:
+        LOG.warning("Recent usage totals unavailable")
+        return {}

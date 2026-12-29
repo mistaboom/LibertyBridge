@@ -69,12 +69,12 @@ class MaintenanceTests(unittest.TestCase):
         cli.backup()  # A pre-migration backup must still work.
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 11)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 15)
             self.assertEqual(portal_settings.read(db), portal_settings.Settings())
             self.assertEqual(db.execute("SELECT mode FROM traffic_state").fetchone()[0], "quota")
             self.assertEqual(db.execute("SELECT hardware_only FROM traffic_settings").fetchone()[0], 0)
             mac = "00:00:5e:00:53:aa"
-            db.execute("UPDATE portal_settings SET mode='test',mac=?", (mac,))
+            db.execute("UPDATE portal_settings SET mode='on'")
             db.execute("INSERT INTO portal_peers VALUES('10.0.0.2',4321,0,?,123)", (mac,))
         state.init()
         with closing(sqlite3.connect(cli.backup())) as copy:
@@ -85,11 +85,66 @@ class MaintenanceTests(unittest.TestCase):
         with state.database() as db:
             self.assertEqual(tuple(db.execute("SELECT requested,mode FROM traffic_state").fetchone()),
                              ("quota", "quota"))
-            self.assertEqual(portal_settings.read(db), portal_settings.Settings("test", mac))
+            self.assertEqual(portal_settings.read(db), portal_settings.Settings("on"))
             self.assertIsNotNone(db.execute("SELECT * FROM portal_peers").fetchone())
+
+    def test_retired_single_device_prompt_never_expands_on_upgrade(self):
+        mac = "00:00:5e:00:53:ab"
+        for version in (11, 12):
+            for mode, expected in (("off", "off"), ("test", "off"), ("on", "on")):
+                with self.subTest(version=version, mode=mode):
+                    with state.database(write=True) as db:
+                        db.execute("DROP TABLE portal_settings")
+                        db.execute("""CREATE TABLE portal_settings (
+                            id INTEGER PRIMARY KEY CHECK(id=1),
+                            mode TEXT NOT NULL DEFAULT 'off' CHECK(mode IN ('off','test','on')),
+                            mac TEXT NOT NULL DEFAULT '',
+                            CHECK((mode='test' AND length(mac)=17) OR (mode<>'test' AND mac=''))
+                        )""")
+                        db.execute("INSERT INTO portal_settings VALUES(1,?,?)",
+                                   (mode, mac if mode == "test" else ""))
+                        db.execute("INSERT INTO portal_peers VALUES('10.0.0.2',4321,0,?,123)", (mac,))
+                        db.execute("UPDATE traffic_state SET mode='quota',requested='quota'")
+                        db.execute(f"PRAGMA user_version={version}")
+                    with closing(sqlite3.connect(cli.backup())) as copy:
+                        self.assertEqual(copy.execute("SELECT mode,mac FROM portal_settings").fetchone(),
+                                         ("off", ""))
+                    state.init()
+                    state.init()
+                    with state.database(write=True) as db:
+                        self.assertEqual(portal_settings.read(db), portal_settings.Settings(expected))
+                        self.assertEqual([r[1] for r in db.execute("PRAGMA table_info(portal_settings)")],
+                                         ["id", "mode"])
+                        self.assertIsNone(db.execute("SELECT * FROM portal_peers").fetchone())
+                        self.assertEqual(tuple(db.execute("SELECT requested,mode FROM traffic_state").fetchone()),
+                                         ("quota", "quota"))
+                        with self.assertRaises(sqlite3.IntegrityError):
+                            db.execute("UPDATE portal_settings SET mode='test'")
 
     def test_no_snapshot_of_missing_store(self):
         state.location().unlink()
         with self.assertRaises(FileNotFoundError):
             cli.backup()
         self.assertFalse(state.location().exists())
+
+    def test_snapshot_cannot_replay_live_kernel_counts_or_connection_labels(self):
+        from datetime import datetime
+
+        from libertybridge import kernel_meter, service_estimates
+        from libertybridge.kernel_counters import Snapshot
+        from libertybridge.observe import Interval
+
+        device = (3, "00:00:5e:00:53:ab", "10.0.0.1")
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            start = datetime.fromisoformat(cfg["start"])
+            for value in (10, 15):
+                snapshot = Snapshot("g", start, {device: (value, 0)})
+                kernel_meter.commit(db, cfg, [snapshot], (), ())
+            batch = Interval(cfg["as_of"], {(*device, "youtube"): (1, 5)})
+            service_estimates.stage(db, cfg, [batch])
+        with closing(sqlite3.connect(cli.backup())) as copy, state.database() as live:
+            for table in ("kernel_meter", "kernel_checkpoints", "service_estimates"):
+                self.assertIsNotNone(live.execute(f"SELECT 1 FROM {table}").fetchone())
+                self.assertIsNone(copy.execute(f"SELECT 1 FROM {table}").fetchone())
+            self.assertEqual(copy.execute("SELECT sum(uploaded) FROM traffic_hours").fetchone()[0], 5)

@@ -93,6 +93,35 @@ class TrafficRulesTests(unittest.TestCase):
         self.nft.return_value = "{}"
         self.assertEqual(gate.current(), "unknown")
 
+    def test_readback_checks_both_live_leases_and_exact_installed_permissions(self):
+        entries = {
+            "lease": [{"elem": {"val": port, "expires": 5}} for port in ("lan", "wan")],
+            "exempt": [MAC],
+            "native4": [{"concat": [MAC, "192.0.2.6"]}],
+            "native6": [],
+            "tagged4": [],
+            "tagged6": [{"concat": [2, MAC, "2001:db8::a"]}],
+        }
+
+        def verify(**overrides):
+            rows = [{"table": owned("quota")}]
+            rows.extend({"set": {"name": name, "elem": elements}}
+                        for name, elements in (entries | overrides).items())
+            self.nft.return_value = json.dumps({"nftables": rows})
+            gate.verify_grants("lan", "wan", GRANTS, [MAC])
+
+        verify()
+        for change in (
+            dict(lease=entries["lease"][:1]),
+            dict(lease=[{"elem": {"val": port, "expires": 0}} for port in ("lan", "wan")]),
+            dict(exempt=[]),
+            dict(native4=[{"concat": [MAC, "192.0.2.9"]}]),
+            dict(tagged6=[{"concat": [3, MAC, "2001:db8::a"]}]),
+            dict(tagged4=[{"concat": [3, MAC, "192.0.2.6"]}]),
+        ):
+            with self.subTest(change=change), self.assertRaises(RuntimeError):
+                verify(**change)
+
     def test_atomic_quota_replacement_is_scoped(self):
         self.nft.return_value = tables(owned("block"))
         data = self.apply("quota")
@@ -121,8 +150,8 @@ class TrafficRulesTests(unittest.TestCase):
         self.assertIn("ip saddr @local4 accept", data)
         self.assertIn("ether type vlan vlan type ip6 drop", data)
 
-    def test_only_quota_can_add_a_scoped_portal(self):
-        prompt = gate.Prompt("br-test", "10.0.0.1", "02:00:00:00:00:01", MAC)
+    def test_only_quota_can_enable_network_wide_prompts(self):
+        prompt = gate.Prompt("br-test", "10.0.0.1", "02:00:00:00:00:01")
         cases = dict(prompt=prompt, networks=[ip_network("10.0.0.0/24")])
         self.assertIsNone(self.apply("monitor", **cases))
         self.assertNotIn("prerouting", self.apply("block", **cases))
@@ -130,13 +159,13 @@ class TrafficRulesTests(unittest.TestCase):
         data = self.apply("quota", **cases)
         for line in ("iifname != @lease return", "ip daddr @local4 return",
                      "ether saddr @exempt return", "ether saddr . ip saddr @native4 return",
-                     f"ether saddr {MAC} ip saddr {{ 10.0.0.0/8", "dnat to 10.0.0.1:80",
+                     "ether type ip ip saddr { 10.0.0.0/8", "dnat to 10.0.0.1:80",
                      "vlan id . ether saddr . ip saddr @tagged4 return",
                      "vlan id set 0 accept", "create table netdev libertybridge_return"):
             self.assertIn(line, data)
         self.assertNotIn("443", data)
         for invalid in (gate.Prompt("br-test", "10.0.1.1", MAC),
-                        gate.Prompt("br-test", "10.0.0.1", MAC, "bad"),
+                        gate.Prompt("br-test", "10.0.0.1", "bad"),
                         gate.Prompt('br-test"', "10.0.0.1", MAC)):
             with self.assertRaises(ValueError):
                 self.apply("quota", **(cases | dict(prompt=invalid)))

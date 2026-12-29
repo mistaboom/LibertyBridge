@@ -2,8 +2,8 @@
 
 Only the privileged controller calls apply(). It owns the bridge gate and an
 optional local HTTP redirect. A quota grant is a short lease renewed from the
-latest balance. Accounting and DPI never require an nftables hook in monitor
-mode. A lease limits stale grants, but it is not a byte-exact kernel quota.
+latest balance. Passive accounting runs independently of access rules. A lease
+limits stale grants but cannot enforce a byte-exact quota.
 """
 
 import json
@@ -31,7 +31,6 @@ class Prompt:
     bridge: str
     address: str
     bridge_mac: str
-    test_mac: str = ""
 
 
 def _nft(*args, data=None):
@@ -83,6 +82,35 @@ def current():
         return _inspect()[0]
     except (RuntimeError, OSError, subprocess.SubprocessError, ValueError):
         return "unknown"
+
+
+def verify_grants(lan, router, allowed, bypass):
+    """Verify the kernel's actual grant sets and both leases before publishing counts.
+
+    Read one table snapshot. Never return device addresses to the portal or
+    include the raw response in an exception.
+    """
+    try:
+        rows = json.loads(_nft("-j", "list", "table", "bridge", TABLE))["nftables"]
+        tables = [r["table"] for r in rows if "table" in r]
+        if (len(tables) != 1 or tables[0]["name"] != TABLE or tables[0]["family"] != "bridge"
+                or tables[0]["comment"] != _OWNER + "quota"):
+            raise ValueError
+        sets = {r["set"]["name"]: r["set"].get("elem", []) for r in rows if "set" in r}
+        leases = {item["elem"]["val"] for item in sets["lease"] if item["elem"]["expires"] > 0}
+        if leases != {lan, router} or set(sets["exempt"]) != {m.lower() for m in bypass}:
+            raise ValueError
+        expected = {f"{scope}{v}": set() for scope in ("native", "tagged") for v in (4, 6)}
+        for vlan, mac, value in allowed:
+            address = ip_address(value)
+            scope = "tagged" if vlan else "native"
+            key = (mac.lower(), str(address))
+            expected[f"{scope}{address.version}"].add((vlan, *key) if vlan else key)
+        for name, keys in expected.items():
+            if {tuple(item["concat"]) for item in sets[name]} != keys:
+                raise ValueError
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise RuntimeError("Cannot verify the installed quota permissions") from None
 
 
 def _addresses(networks, version):
@@ -176,7 +204,6 @@ def _prompts(lan, networks, prompt):
     if not any(ip_address(address) in network for network in networks):
         raise ValueError("Portal outside onboard networks")
     mac = canonical_mac(prompt.bridge_mac).lower()
-    scope = f"ether saddr {canonical_mac(prompt.test_mac).lower()} " if prompt.test_mac else ""
     private = ", ".join(map(str, LAN_NETWORKS))
     marks = "{ " + ", ".join([_PROMPT_MARK, *(row[2] for row in portal_vlan.TAGS)]) + " }"
     match = f'iifname "{bridge}" meta mark {marks}'
@@ -198,7 +225,7 @@ def _prompts(lan, networks, prompt):
             f"{frame} ip daddr @local4 return",
             f"{frame} ip daddr {{ {private}, 0.0.0.0/8, 127.0.0.0/8, 224.0.0.0/3 }} return",
             f"{frame} {grant} return",
-            f"{frame} {scope}ip saddr {{ {private} }} tcp dport 80 "
+            f"{frame} ip saddr {{ {private} }} tcp dport 80 "
             f"meta mark set {mark} ether daddr set {mac} meta pkttype set host {strip}accept",
         ])
     ingress.append("}")

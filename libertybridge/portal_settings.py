@@ -1,62 +1,53 @@
-"""Administrator-selected prompt scope. This setting never changes internet access."""
+"""Network-wide sign-in prompts. This setting never changes internet access."""
 
 from dataclasses import dataclass
 
-from .network import canonical_mac
-
-MODES = {"off": "Off", "test": "Test one device", "on": "On for all devices"}
+MODES = {"off": "Off", "on": "On for all devices"}
 
 
 @dataclass(frozen=True, slots=True)
 class Settings:
     mode: str = "off"
-    mac: str = ""
 
     def active(self, status):
         return (
-            self.mode in ("test", "on")
+            self.mode == "on"
             and status.get("ready") is True
             and status.get("mode") == status.get("requested") == "quota"
         )
 
-    def includes(self, mac):
-        if self.mode != "test":
-            return self.mode == "on"
-        try:
-            return canonical_mac(mac).lower() == self.mac
-        except ValueError:
-            return False
+
+def migrate(db):
+    """Retire the single-device option without expanding it to the whole network."""
+    if any(row[1] == "mac" for row in db.execute("PRAGMA table_info(portal_settings)")):
+        enabled = db.execute("SELECT 1 FROM portal_settings WHERE id=1 AND mode='on'").fetchone()
+        db.execute("DROP TABLE portal_settings")
+        db.execute("""CREATE TABLE portal_settings (
+            id INTEGER PRIMARY KEY CHECK(id=1),
+            mode TEXT NOT NULL DEFAULT 'off' CHECK(mode IN ('off','on'))
+        )""")
+        db.execute("INSERT INTO portal_settings VALUES(1,?)", ("on" if enabled else "off",))
+        db.execute("DELETE FROM portal_peers")
 
 
 def read(db):
-    return Settings(*db.execute("SELECT mode,mac FROM portal_settings WHERE id=1").fetchone())
+    mode = db.execute("SELECT mode FROM portal_settings WHERE id=1").fetchone()[0]
+    return Settings(mode) if mode in MODES else Settings()
 
 
 def save(db, operator, form):
-    from . import state, traffic
-    from .identity import Problem, check
+    from . import state
+    from .identity import check
 
     current = read(db)
     check(
-        (form.get("previous"), form.get("previous_mac", "")) == (current.mode, current.mac),
+        form.get("previous") == current.mode,
         "Captive portal settings changed. Reload and review the saved settings first.",
         409,
     )
     mode = form.get("mode")
-    check(mode in MODES, "Choose who should receive captive portal prompts.")
-    mac = ""
-    if mode == "test":
-        try:
-            mac = canonical_mac(form.get("mac")).lower()
-        except ValueError as exc:
-            raise Problem("Enter the test device’s hardware MAC address.") from exc
-        check(
-            not traffic.local_address(mac),
-            "Use the device’s hardware MAC. Turn off private addressing on this network.",
-        )
-        _, bypass = traffic.policy(db)
-        check(mac not in bypass, "Choose a device outside the infrastructure bypass list.")
-    if Settings(mode, mac) != current:
-        db.execute("UPDATE portal_settings SET mode=?,mac=? WHERE id=1", (mode, mac))
+    check(mode in MODES, "Choose Off or On for all devices.")
+    if mode != current.mode:
+        db.execute("UPDATE portal_settings SET mode=? WHERE id=1", (mode,))
         db.execute("DELETE FROM portal_peers")
         state.audit(db, operator, f"Captive portal prompts · {MODES[mode]}")

@@ -6,9 +6,11 @@ umask 022
 cd "$(dirname "$(realpath "$0")")/.."
 [[ $EUID == 0 ]] || exit 2
 mode=monitor
+legacy=false
 case "$#:${1:-}" in
     0:) update=false ;;
     1:--update) update=true ;;
+    1:--update-legacy-frames) update=true; legacy=true ;;
     1:--quota-update) update=true; mode=quota ;;
     *) echo "Usage: sudo bash deploy/enable-monitor.sh [--update | --quota-update]" >&2; exit 2 ;;
 esac
@@ -49,7 +51,7 @@ install_ports_hook() (
 # Require agreement between the requested, confirmed and actual kernel modes.
 verify_mode() (
     cd "$base" || exit 1
-    runuser -u libertybridge -- env -i LIBERTYBRIDGE_DATA=/var/lib/libertybridge /usr/bin/python3 -B -s -E - "$1" "${2:-true}" <<'PY' || exit 1
+    runuser -u libertybridge -- env -i LIBERTYBRIDGE_DATA=/var/lib/libertybridge /usr/bin/python3 -B -s -E - "$1" "${2:-true}" "$legacy" <<'PY' || exit 1
 import sys
 from libertybridge import state, traffic
 with state.database() as db:
@@ -58,6 +60,15 @@ with state.database() as db:
         raise SystemExit("Check internet mode and local networks before maintenance.")
     if sys.argv[2] == "true" and not info["ready"]:
         raise SystemExit("Check the monitor and controller heartbeats before updating.")
+    if sys.argv[3] == "true":
+        # Pre-14 monitors reported even a single old frame as permanently degraded.
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        row = dict(db.execute("SELECT * FROM traffic_state WHERE id=1").fetchone())
+        if not (11 <= version < 14 and info["mode"] == "monitor" and row["unsupported"] > 0
+                and not row["fault"] and not row.get("counter_fault")
+                and info["error"] == "Some network frames were unsupported. Usage may be incomplete."):
+            raise SystemExit("Cannot confirm a legacy frame warning. Resolve bridge health before updating.")
+        print("Confirmed a legacy frame warning with live workers. Keeping cumulative counts.")
 PY
     /usr/bin/python3 -B -s -E - "$1" <<'PY'
 import sys
@@ -98,6 +109,7 @@ db=sqlite3.connect("file:/var/lib/libertybridge/libertybridge.sqlite3?mode=ro",u
 db.row_factory=sqlite3.Row
 row=db.execute("SELECT * FROM traffic_state WHERE id=1").fetchone()
 stamp=row[sys.argv[2]]
+if sys.argv[2]=="controller" and "counter_fault" in row.keys(): assert not row["counter_fault"]
 assert not sys.argv[3] or (row["mode"]==row["requested"]==sys.argv[3] and not row["fault"])
 assert int(sys.argv[1]) < stamp and 0 <= time.time()-stamp < 5' "$started" "$field" "${3:-}" 2>/dev/null; then
             systemctl is-active --quiet "$unit" || return 1
@@ -148,6 +160,7 @@ if "$update"; then
     /usr/local/sbin/libertybridge backup
     install_ports_hook
     verify_mode "$mode"
+    legacy=false
     if [[ $mode == quota ]]; then
         echo "Pausing external traffic while the quota workers update. Onboard services remain available."
         trap recover_block EXIT
@@ -202,7 +215,7 @@ if "$update"; then
 fi
 
 verify_mode monitor false
-install_ports_hook
+check_ports_hook
 if getent passwd libertybridge-catalog >/dev/null; then
     [[ "$(getent passwd libertybridge-catalog | cut -d: -f6-)" = /var/lib/libertybridge-catalog:/usr/sbin/nologin ]]
     [[ "$(id -gn libertybridge-catalog)" = libertybridge ]]
@@ -217,6 +230,11 @@ systemctl daemon-reload
 systemctl restart libertybridge-monitor.service
 wait_for_worker libertybridge-monitor.service capture
 systemctl restart libertybridge-controller.service
+wait_for_worker libertybridge-controller.service controller monitor
+verify_mode monitor
 systemctl enable "${units[@]}"
+# On first commissioning the boot block needs a working, enabled controller
+# to lift it. Never arm it on the strength of an unverified network list.
+install_ports_hook
 systemctl start libertybridge-catalog.timer
 systemctl start --no-block libertybridge-catalog.service

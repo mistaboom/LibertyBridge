@@ -214,12 +214,12 @@ class AccountingTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 11)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 15)
             self.assertEqual(db.execute("SELECT * FROM acceptance").fetchone(), receipt)
             self.assertEqual(list(traffic.allowed(db, state.config(db), *self.policy)), [DEVICE])
             self.assertFalse(manual_devices.watch(db))
 
-    def test_controller_never_installs_monitor_hooks(self):
+    def test_controller_never_installs_monitor_access_gate(self):
         gate = self.enterContext(patch.object(runtime, "traffic_rules"))
         gate.current.return_value = "monitor"
         runtime.reconcile(PORTS)
@@ -254,24 +254,195 @@ class AccountingTests(unittest.TestCase):
 
         gate = self.enterContext(patch.object(runtime, "traffic_rules"))
         gate.current.return_value = "quota"
-        start = int(time.time())
+        start = 12
         with state.database(write=True) as db:
-            db.execute("UPDATE traffic_state SET capture=?,requested='quota'", (start,))
+            db.execute("UPDATE traffic_state SET capture=unixepoch(),capture_seq=?,requested='quota'", (start,))
         runtime.reconcile(PORTS, started=start)
         self.assertEqual(gate.apply.call_args.args[4:], ((), ()))
+        with state.database() as db:
+            info = traffic.status(db, None)
+            self.assertFalse(info["healthy"])
+            self.assertEqual(info["grant_state"], "meter_wait")
+            self.assertEqual((info["granted_devices"], info["granted_infrastructure"]), (0, 0))
         stop = Event()
         stop.set()
         runtime.control(PORTS, stop)
         self.assertEqual(gate.apply.call_args.args[0], "block")
         self.assertEqual(gate.apply.call_args.args[4:], ((), ()))
 
+    def test_new_sample_after_clock_correction_and_expired_grant_report(self):
+        gate = self.enterContext(patch.object(runtime, "traffic_rules"))
+        gate.current.return_value = "quota"
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=unixepoch()+3600,capture_seq=9,requested='quota'")
+        runtime.reconcile(PORTS, started=9)
+        self.assertEqual(gate.apply.call_args.args[4:], ((), ()))
+        with state.database(write=True) as db:
+            self.assertEqual(traffic.status(db, None)["grant_state"], "meter_stale")
+            db.execute("UPDATE traffic_state SET capture=unixepoch(),capture_seq=capture_seq+1")
+        runtime.reconcile(PORTS, started=9)
+        gate.verify_grants.assert_called_with(PORTS.lan, PORTS.router, (DEVICE,), {SERVER[1]})
+        with state.database(write=True) as db:
+            info = traffic.status(db, None)
+            self.assertTrue(info["healthy"] and info["meter_healthy"] and info["controller_healthy"])
+            self.assertEqual((info["granted_devices"], info["granted_infrastructure"]), (1, 1))
+            self.assertEqual(db.execute("SELECT management_address FROM traffic_state").fetchone()[0],
+                             PORTS.address)
+            db.execute("UPDATE traffic_state SET controller=unixepoch()-7")
+            info = traffic.status(db, None)
+            self.assertFalse(info["healthy"] or info["controller_healthy"])
+            self.assertEqual(info["grant_state"], "controller_stale")
+            self.assertIsNone(info["granted_devices"])
+            self.assertIsNone(info["granted_infrastructure"])
+
+    def test_failed_readback_installs_block_and_suppresses_grant_counts(self):
+        gate = self.enterContext(patch.object(runtime, "traffic_rules"))
+        gate.current.side_effect = ["quota", "block"]
+        gate.verify_grants.side_effect = RuntimeError("incomplete snapshot")
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=unixepoch(),requested='quota'")
+            info = traffic.status(db, None)
+            self.assertFalse(info["healthy"] or info["controller_healthy"])
+            self.assertIsNone(info["controller_age"])
+            self.assertTrue(info["meter_healthy"])
+        runtime.reconcile(PORTS)
+        self.assertEqual(gate.apply.call_args.args[0], "block")
+        with state.database() as db:
+            info = traffic.status(db, None)
+            self.assertFalse(info["healthy"] or info["ready"])
+            self.assertEqual(info["grant_state"], "fault")
+            self.assertIsNone(info["granted_devices"])
+
+    def test_restored_database_and_stale_or_pending_modes_are_degraded(self):
+        with state.database(write=True) as db:
+            self.assertFalse(traffic.status(db, None)["enabled"])
+            for change in ("mode='block'", "mode='monitor',management_address='10.0.0.1'"):
+                db.execute(f"UPDATE traffic_state SET {change}")
+                info = traffic.status(db, None)
+                self.assertTrue(info["enabled"] and info["error"])
+                self.assertFalse(info["healthy"])
+            db.execute("UPDATE traffic_state SET controller=unixepoch()")
+            self.assertIn("meter", traffic.status(db, None)["error"])
+            db.execute("UPDATE traffic_state SET capture=unixepoch(),requested='quota'")
+            info = traffic.status(db, None)
+            self.assertIn("Waiting", info["error"])
+            self.assertFalse(info["healthy"])
+
+    def test_unsupported_timestamp_advances_only_on_new_copies(self):
+        from threading import Event
+        from unittest.mock import Mock
+
+        from libertybridge import catalog
+
+        stop = Event()
+        source = Mock(drops=0, unsupported=0, attachments=set())
+        source.peers.return_value = {}
+        clock = self.enterContext(patch.object(runtime, "time"))
+        clock.monotonic.return_value = 0
+        samples = iter([(1000, 0), (1001, 1), (1002, 1), (1003, 3), (1004, 3)])
+        reports = []
+
+        def poll(networks, delay):
+            clock.time.return_value, source.unsupported = next(samples)
+            with state.database() as db:
+                reports.append(tuple(db.execute("SELECT unsupported,last_unsupported FROM traffic_state").fetchone()))
+            if clock.time.return_value == 1004:
+                stop.set()
+            return ()
+
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET unsupported=2")
+        source.poll_billing.side_effect = poll
+        self.enterContext(patch.object(catalog, "Index"))
+        self.enterContext(patch.object(runtime.Ports, "load", return_value=PORTS))
+        self.enterContext(patch.object(runtime, "Observer", return_value=source))
+        runtime.observe(PORTS, stop)
+        self.assertEqual(reports, [(2, 0), (2, 0), (3, 1001), (3, 1001), (5, 1003)])
+        with state.database() as db:
+            row = db.execute("SELECT unsupported,last_unsupported,capture FROM traffic_state").fetchone()
+            self.assertEqual(tuple(row), (5, 1003, 1004))
+
+    def test_port_identity_includes_both_adapter_indices_and_bridge_index(self):
+        from pathlib import Path
+
+        work = Path(self.enterContext(TemporaryDirectory()))
+        interfaces = work / "links"
+        bridge = interfaces / "br-test"
+        (bridge / "brif").mkdir(parents=True)
+        (bridge / "ifalias").write_text("LibertyBridge")
+        (bridge / "address").write_text(SERVER[1])
+        (bridge / "ifindex").write_text("3")
+        for index, (role, mac) in enumerate((("lan", DEVICE[1]), ("router", SERVER[1])), 4):
+            (work / role).write_text(f"{role} {mac}")
+            adapter = interfaces / role
+            (adapter / "brport").mkdir(parents=True)
+            (adapter / "ifindex").write_text(str(index))
+            (adapter / "address").write_text(mac)
+            (bridge / "brif" / role).symlink_to(adapter / "brport")
+        self.enterContext(patch.dict(os.environ, CREDENTIALS_DIRECTORY=str(work),
+                                     LB_INTERFACE=bridge.name, LB_CREW_HOST=PORTS.address))
+        self.enterContext(patch.object(runtime, "Path",
+                                      side_effect=lambda path: interfaces if path == "/sys/class/net" else Path(path)))
+        before = runtime.Ports.load()
+        self.assertEqual(before.indices, (4, 5, 3))
+        (interfaces / "router" / "ifindex").write_text("6")
+        self.assertNotEqual(before, runtime.Ports.load())
+        (interfaces / "router" / "address").write_text(DEVICE[1])
+        with self.assertRaisesRegex(ValueError, "identity"):
+            runtime.Ports.load()
+
+    def test_reenumerated_adapter_reopens_sockets_without_billing_packet_copies(self):
+        from dataclasses import replace
+        from datetime import UTC, datetime
+        from threading import Event
+        from unittest.mock import Mock
+
+        from libertybridge import catalog
+        from libertybridge.observe import Interval
+
+        original = replace(PORTS, indices=(3, 4, 5))
+        restored = replace(PORTS, indices=(7, 4, 5))
+        stop = Event()
+        first = Mock(drops=2, unsupported=0, attachments=set())
+        second = Mock(drops=1, unsupported=0, attachments=set())
+        second.peers.return_value = {}
+        first.poll_billing.return_value = (Interval(datetime.now(UTC), {(*DEVICE, "unknown"): (84, 0)}),)
+
+        def recovered(networks, delay):
+            first.close.assert_called_once()
+            first.peers.assert_not_called()
+            with state.database() as db:
+                self.assertEqual(tuple(db.execute("SELECT capture,capture_seq FROM traffic_state").fetchone()),
+                                 (0, 8))
+            stop.set()
+            return (Interval(datetime.now(UTC), {(*DEVICE, "unknown"): (84, 84)}),)
+
+        second.poll_billing.side_effect = recovered
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=unixepoch(),capture_seq=8")
+        self.enterContext(patch.object(catalog, "Index"))
+        self.enterContext(patch.object(runtime.Ports, "load", return_value=restored))
+        factory = self.enterContext(patch.object(runtime, "Observer", side_effect=[first, second]))
+        with self.assertLogs(runtime.LOG, "WARNING"):
+            runtime.observe(original, stop)
+        self.assertEqual(factory.call_count, 2)
+        second.close.assert_called_once()
+        self.assertIn(DEVICE[1], second.watch_macs)
+        with state.database() as db:
+            cfg = state.config(db)
+            self.assertEqual(state.totals(db, cfg, 1), dict(up=0, down=0))
+            self.assertTrue(traffic.status(db, cfg)["meter_healthy"])
+            row = db.execute("SELECT drops,capture_seq,management_address FROM traffic_state").fetchone()
+            self.assertEqual(tuple(row), (3, 9, PORTS.address))
+
     def test_prompt_requires_live_quota_and_failure_blocks_external_access(self):
         ports = runtime.Ports("lan", "wan", (), "10.0.0.1", "br-test", "02:00:00:00:00:03")
         gate = runtime.traffic_rules
         mode = self.enterContext(patch.object(gate, "current", return_value="monitor"))
         apply = self.enterContext(patch.object(gate, "apply"))
+        self.enterContext(patch.object(gate, "verify_grants"))
         with state.database(write=True) as db:
-            db.execute("UPDATE portal_settings SET mode='test',mac=?", (DEVICE[1],))
+            db.execute("UPDATE portal_settings SET mode='on'")
             db.execute("UPDATE traffic_state SET capture=unixepoch()")
         runtime.reconcile(ports)
         apply.assert_not_called()
@@ -281,7 +452,7 @@ class AccountingTests(unittest.TestCase):
         apply.side_effect = [RuntimeError(), None, None]
         runtime.reconcile(ports)
         attempt, fallback = apply.call_args_list
-        self.assertEqual(attempt.kwargs["prompt"].test_mac, DEVICE[1])
+        self.assertEqual(attempt.kwargs["prompt"], gate.Prompt(ports.bridge, ports.address, ports.bridge_mac))
         self.assertEqual(attempt.args[4], (DEVICE,))
         self.assertEqual(fallback.args[0], "block")
         self.assertEqual(fallback.args[4:], ((), ()))
@@ -347,7 +518,7 @@ class AccountingTests(unittest.TestCase):
         state.init()
         with state.database(write=True) as db:
             cfg = state.config(db)
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 11)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 15)
             self.assertEqual(attribution.usage_month(db, cfg, 1)[0].key, "example.org")
             live_meter.record(db, cfg, {(*DEVICE, "site"): (3, 5)}, *self.policy, self.owners)
             live_meter.sites(db, cfg, {(DEVICE, "example.org"): (3, 5)}, self.owners)
@@ -370,3 +541,83 @@ class AccountingTests(unittest.TestCase):
             db.execute("UPDATE devices SET revoked=1")
             live_meter.sites(db, cfg, counts, self.owners)
             self.assertFalse(live_meter.site_report(db, cfg, 1))
+
+    def test_counter_transaction_recovery_capacity_and_lost_table(self):
+        from datetime import datetime
+
+        from libertybridge import kernel_meter
+        from libertybridge.kernel_counters import Snapshot
+
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            start = datetime.fromisoformat(cfg["start"])
+            # Existing counters at installation or restore are a baseline.
+            baseline = Snapshot("a", start, {DEVICE: (1000, 2000)})
+            self.assertTrue(kernel_meter.commit(db, cfg, (baseline,), *self.policy))
+            self.assertEqual(state.totals(db, cfg, 1), {"up": 0, "down": 0})
+
+        changed = Snapshot("a", start, {DEVICE: (1012, 2020), SERVER: (4, 6)})
+        with self.assertRaisesRegex(RuntimeError, "restart"):
+            with state.database(write=True) as db:
+                kernel_meter.commit(db, cfg, (changed,), *self.policy)
+                raise RuntimeError("restart")
+        with state.database(write=True) as db:
+            for _ in range(2):
+                self.assertTrue(kernel_meter.commit(db, cfg, (changed,), *self.policy))
+            self.assertEqual(state.totals(db, cfg, 1), {"up": 12, "down": 20})
+            self.assertEqual(traffic.status(db, cfg, totals=True)["observed"], 42)
+        for values in ({DEVICE: (1011, 2020), SERVER: (4, 6)}, {DEVICE: (1012, 2020)}):
+            with self.assertRaises(ValueError), state.database(write=True) as db:
+                kernel_meter.commit(db, cfg, (Snapshot("a", start, values),), *self.policy)
+        with state.database(write=True) as db:
+            full = Snapshot("a", start, changed.readings, overflow=True, unattributed=(5, 9))
+            following = Snapshot("b", start, {DEVICE: (7, 8)})
+            self.assertFalse(kernel_meter.commit(db, cfg, (full, following), *self.policy))
+            self.assertTrue(kernel_meter.commit(db, cfg, (full, following), *self.policy))
+            self.assertTrue(kernel_meter.commit(db, cfg, (following,), *self.policy))
+            info = traffic.status(db, cfg, totals=True)
+            self.assertEqual((info["observed"], info["assigned"], info["infrastructure"],
+                              info["unassigned"], info["counter_gaps"]), (71, 47, 10, 14, 1))
+            self.assertEqual(state.totals(db, cfg, 1), {"up": 19, "down": 28})
+            self.assertIsNone(db.execute("SELECT 1 FROM kernel_checkpoints WHERE generation='a'").fetchone())
+            replacement = Snapshot("c", start, {DEVICE: (2, 1)})
+            self.assertFalse(kernel_meter.commit(db, cfg, (replacement,), *self.policy))
+            self.assertEqual(traffic.status(db, cfg, totals=True)["observed"], 74)
+
+    def test_failed_counters_remove_all_grants_without_changing_monitor_policy(self):
+        gate = self.enterContext(patch.object(runtime, "traffic_rules"))
+        gate.current.return_value = "monitor"
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=unixepoch()")
+        runtime.reconcile(PORTS, counters_ok=False)
+        gate.apply.assert_not_called()
+        with state.database(write=True) as db:
+            info = traffic.status(db, state.config(db))
+            self.assertFalse(info["ready"] or info["healthy"])
+            self.assertEqual(info["grant_state"], "counter_fault")
+            db.execute("UPDATE traffic_state SET requested='quota'")
+        gate.current.return_value = "quota"
+        runtime.reconcile(PORTS, counters_ok=False)
+        gate.verify_grants.assert_called_once_with(PORTS.lan, PORTS.router, (), ())
+        runtime.reconcile(PORTS, counters_ok=True)
+        gate.verify_grants.assert_called_with(PORTS.lan, PORTS.router, (DEVICE,), {SERVER[1]})
+        with state.database() as db:
+            self.assertTrue(traffic.status(db, state.config(db))["healthy"])
+
+    def test_new_login_cannot_inherit_kernel_bytes_from_before_linking(self):
+        from datetime import datetime
+
+        from libertybridge import kernel_meter
+        from libertybridge.kernel_counters import Snapshot
+
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            start = datetime.fromisoformat(cfg["start"])
+            db.execute("DELETE FROM traffic_links")
+            kernel_meter.commit(db, cfg, (Snapshot("a", start, {}),), *self.policy)
+            db.execute("INSERT INTO traffic_links VALUES(3,?,?,?)", DEVICE)
+            for amount in (30, 40):
+                sample = Snapshot("a", start, {DEVICE: (amount, amount)})
+                kernel_meter.commit(db, cfg, (sample,), *self.policy)
+            self.assertEqual(state.totals(db, cfg, 1), {"up": 10, "down": 10})
+            self.assertEqual(traffic.status(db, cfg, totals=True)["unassigned"], 60)

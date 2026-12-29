@@ -36,8 +36,8 @@ class DatagramTests(unittest.TestCase):
         data = struct.pack("!BIB", header, version, 8) + bytes(10) + struct.pack("!H", 0x4000 | 1182) + bytes(1182)
         return self.send(down, data, now)
 
-    def send(self, down, data, now=0):
-        ports = (443,50001) if down else (50001,443)
+    def send(self, down, data, now=0, *, port=443):
+        ports = (port, 50001) if down else (50001, port)
         f = struct.pack("!HHHH",*ports,8+len(data),0) + data
         return self.flows.observe((7,"02:00:00:00:00:01","10.0.0.1"),"198.51.100.1",
                                   f,0,len(f),down,now,self.observer)
@@ -67,6 +67,25 @@ class DatagramTests(unittest.TestCase):
         self.assertEqual(self.packet(True, 0x40, 81), "unknown")
         self.assertFalse(self.flows.flows)
         self.observer.download.assert_not_called()
+
+    def test_late_dns_name_requires_a_fresh_initial_even_with_large_uploads(self):
+        self.observer.dns.site.return_value = ""
+        self.assertEqual(self.packet(False, 0xDF, version=V2), "proto_quic")
+        self.observer.dns.lookup.return_value = "drive"
+        for header in (0x40, 0x7F):
+            self.assertEqual(self.packet(False, header), "proto_quic")
+            self.assertEqual(self.packet(True, header), "proto_quic")
+        self.assertEqual(self.observer.dns.lookup.call_count, 1)
+        self.assertEqual(self.packet(False, 0xCF), "drive")
+
+    def test_stateless_header_filter_preserves_stun_and_ntp(self):
+        for kind in (1, 0x3FFF, 0x4001, 0x8001, 0xC001, 0):
+            packet = struct.pack("!HHI", kind, 0, 0x2112A442) + bytes(12)
+            self.assertEqual(self.send(True, packet) == "proto_stun", 0 < kind < 0x4000)
+        # NTP can set both leap indicator bits when unsynchronized.
+        reply = b"\xe4" + bytes(46) + b"\x01"
+        self.assertEqual(self.send(True, reply, port=123), "proto_ntp")
+        self.assertEqual(self.send(True, reply, port=443), "unknown")
 
     def test_exact_dns_service_outranks_shared_site_and_never_switches(self):
         self.observer.dns.site.return_value = "google.com"

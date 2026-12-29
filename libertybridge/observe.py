@@ -12,11 +12,13 @@ import struct
 import time
 from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
-from ipaddress import IPv4Address, ip_address
+from datetime import UTC, datetime
+from functools import lru_cache
+from ipaddress import IPv4Address, IPv6Address, ip_address
 
 from . import classify, domain_names, network, protocols
 from .dns_hints import DnsHints
-from .packet_ring import PacketRing
+from .packet_ring import PacketRing, drain_ready
 from .tls_records import RecordTracker
 from .transfers import DatagramDownloads, Download, StreamStart, dns_download
 
@@ -29,6 +31,8 @@ _VLAN_VALID = 1 << 4
 _ETH_P_ALL = 3
 _MAX_BUCKETS = 8192
 _MAX_FLOWS = 4096
+_IPV4 = struct.Struct("!BxH2xHxB2x4s4s")
+_ZERO_MAC = bytes(6)
 
 
 def _aux_vlan(controls):
@@ -50,14 +54,57 @@ def _unicast(address):
     )
 
 
-def _decode(frame, vlan, down):
+@dataclass(slots=True)
+class _Endpoints:
+    device: tuple
+    # Packed bytes are cheap, family-specific keys for TCP, UDP and DNS.
+    peer: bytes
+    origin: IPv4Address | IPv6Address
+    portal: bool
+    local: bool
+    _label: str | None = None
+    _protocol: int | None = None
+    _key: tuple | None = None
+
+    def bucket(self, label, protocol):
+        # The detectors still run on every packet. Only the final mapping
+        # from current evidence and routing origin to a bucket is reusable.
+        if label != self._label or protocol != self._protocol:
+            self._key = (*self.device, classify.estimate(label, self.origin, protocol))
+            self._label, self._protocol = label, protocol
+        return self._key
+
+
+def _resolver(networks, portal, local_macs):
+    """Resolve address pairs within one poll. Never hold a frame or payload."""
+    @lru_cache(maxsize=_MAX_FLOWS)
+    def attachment(vlan, mac, client):
+        # A single device can contact many different destinations in a poll.
+        address = ip_address(client)
+        physical = mac.hex(":")
+        if not _unicast(address) or address == portal or physical in local_macs:
+            return None
+        return vlan, physical, str(address)
+
+    @lru_cache(maxsize=_MAX_FLOWS)
+    def resolve(vlan, mac, client, remote):
+        device = attachment(vlan, mac, client)
+        peer = ip_address(remote)
+        if device is None or not _unicast(peer):
+            return None
+        return _Endpoints(device, remote, peer, peer == portal, network.local_peer(peer, networks))
+
+    return resolve
+
+
+def _decode(frame, vlan, down, resolve):
     """Identify the client and remote peer before looking at any TCP data."""
     if len(frame) < 14:
         raise ValueError
     if frame[0] & 1 or frame[6] & 1:
         return None
-    mac = frame[:6] if down else frame[6:12]
-    if mac == bytes(6):
+    mac = bytes(frame[:6] if down else frame[6:12])
+    if mac == _ZERO_MAC:
         return None
     ethertype = struct.unpack_from("!H", frame, 12)[0]
     offset = 14
@@ -71,14 +118,12 @@ def _decode(frame, vlan, down):
     if vlan == 4095:
         raise ValueError
     if ethertype == 0x0800:
-        if len(frame) < offset + 20 or frame[offset] >> 4 != 4:
+        version, length, fragment, protocol, src, dst = _IPV4.unpack_from(frame, offset)
+        header = (version & 15) * 4
+        if version >> 4 != 4 or header < 20 or length < header or offset + length > len(frame):
             raise ValueError
-        header = (frame[offset] & 15) * 4
-        length, _, fragment = struct.unpack_from("!HHH", frame, offset + 2)
-        if header < 20 or length < header or offset + length > len(frame):
-            raise ValueError
-        src, dst = struct.unpack_from("!4s4s", frame, offset + 12)
-        protocol = frame[offset + 9] if not fragment & 0x3FFF else 0
+        if fragment & 0x3FFF:
+            protocol = 0
     elif ethertype == 0x86DD:
         header = 40
         if len(frame) < offset + header or frame[offset] >> 4 != 6:
@@ -110,11 +155,10 @@ def _decode(frame, vlan, down):
     else:
         return None
     client, remote = (dst, src) if down else (src, dst)
-    address, peer = ip_address(client), ip_address(remote)
-    if not _unicast(address) or not _unicast(peer):
+    endpoints = resolve(vlan or 0, mac, client, remote)
+    if endpoints is None:
         return None
-    device = (vlan or 0, mac.hex(":"), str(address))
-    return device, peer, length, protocol, offset + header, offset + length
+    return endpoints, length, protocol, offset + header, offset + length
 
 
 @dataclass(slots=True)
@@ -194,10 +238,10 @@ class _Hints:
         if flow and now - flow.seen > 180:
             del self.flows[key]
             flow = None
-        if not flags & 6 and (flow is None or (not flow.prefix and flow.label == "unknown")):
-            if self.records.observe(key, frame, start + header, end, seq, down, now):
-                service = self.observer.dns.transfer(device, peer, now, length)
-                return classify.with_protocol(service, "proto_tls_likely")
+        if (not flags & 6 and (flow is None or (not flow.prefix and flow.label == "unknown"))
+                and self.records.observe(key, frame, start + header, end, seq, down, now)):
+            service = self.observer.dns.transfer(device, peer, now, length)
+            return classify.with_protocol(service, "proto_tls_likely")
         if flow is None:
             return "unknown"
         pending = flow.prefix is not None
@@ -249,6 +293,17 @@ def _account_start(starts, totals, key, packet, length, down):
             totals[key][i] += count
         if not any(totals[old]):
             del totals[old]
+
+
+@dataclass(slots=True)
+class Interval:
+    """Aggregates for one poll within one UTC minute, never individual frames."""
+
+    stamp: datetime
+    readings: dict = field(default_factory=dict)
+    events: dict = field(default_factory=dict)
+    sites: dict = field(default_factory=dict)
+    diagnostics: Counter = field(default_factory=Counter)
 
 
 class Observer:
@@ -387,7 +442,7 @@ class Observer:
         return {key: value for key, (stamp, value) in self._peers.items()
                 if value is not None and now - stamp <= max_age}
 
-    def _record(self, totals, networks, frame, controls, flags, sender, now):
+    def _record(self, totals, resolve, frame, controls, flags, sender, now):
         if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
             self.drops += 1
             return
@@ -397,9 +452,9 @@ class Observer:
             self.unsupported += 1
             return
         side, _, kind = sender[:3]
-        self._frame(totals, networks, side, kind, frame, vlan, now)
+        self._frame(totals, resolve, side, kind, frame, vlan, now)
 
-    def _frame(self, totals, networks, side, kind, frame, vlan, now):
+    def _frame(self, totals, resolve, side, kind, frame, vlan, now):
         outgoing = kind == socket.PACKET_OUTGOING
         if side == self.interface:
             if not outgoing and kind not in (socket.PACKET_HOST, socket.PACKET_OTHERHOST):
@@ -414,25 +469,24 @@ class Observer:
         else:
             return
         try:
-            packet = _decode(frame, vlan, down)
+            packet = _decode(frame, vlan, down, resolve)
         except (ValueError, struct.error):
             self.unsupported += 1
             return
         if packet is None:
             return
-        device, peer, length, protocol, start, end = packet
-        if device[1] in self.local_macs or device[2] == str(self.portal):
-            return
+        endpoints, length, protocol, start, end = packet
+        device, peer = endpoints.device, endpoints.peer
         # A client without a browser must be visible even if the forwarding
         # gate drops its first attempt. Never account ingress as forwarded bytes.
-        if not outgoing and device[1] in self.watch_macs and peer.version == 4:
+        if not outgoing and device[1] in self.watch_macs and len(peer) == 4:
             if len(self.attachments) < _MAX_FLOWS:
                 self.attachments.add(device)
             else:
                 # Discard an incomplete batch rather than infer uniqueness.
                 self.attachments.clear()
                 self.watch_macs = frozenset()
-        if peer == self.portal:
+        if endpoints.portal:
             if not outgoing and protocol == 6:
                 self._remember(device, frame, start, end, now)
             return
@@ -441,7 +495,7 @@ class Observer:
         # Observe local DNS before excluding onboard bytes. With a two-port
         # bridge only the forwarded client leg of a routed exchange qualifies.
         dns = self._inspect_dns(protocol, device, peer, frame, start, end, down, now)
-        if network.local_peer(peer, networks):
+        if endpoints.local:
             return
         if dns:
             label = "proto_dns"
@@ -460,20 +514,23 @@ class Observer:
         if isinstance(label, Download):
             site = label.site
             label = "site"
-        label = classify.estimate(label, peer, protocol)
-        key = (*device, label)
-        if key not in totals:
+        key = endpoints.bucket(label, protocol)
+        counts = totals.get(key)
+        if counts is None:
             if len(totals) >= _MAX_BUCKETS:
                 self.drops += 1
                 return
-            totals[key] = [0, 0]
-        totals[key][down] += length
+            counts = totals[key] = [0, 0]
+        counts[down] += length
         if pending:
             _account_start(self._starts, totals, key, pending, length, down)
         if site:
             site_key = device, site
-            if site_key in self.sites or len(self.sites) < _MAX_BUCKETS:
-                self.sites.setdefault(site_key, [0, 0])[down] += length
+            counts = self.sites.get(site_key)
+            if counts is None and len(self.sites) < _MAX_BUCKETS:
+                counts = self.sites[site_key] = [0, 0]
+            if counts is not None:
+                counts[down] += length
         self.packets += 1
 
     def poll(self, networks, timeout: float):
@@ -482,41 +539,79 @@ class Observer:
         Pass a tuple of local ipaddress networks. VLAN zero denotes untagged
         or priority-only traffic. Packet and drop counters are cumulative.
         """
+        batch, = self._poll(networks, timeout, split=False)
+        return {key: tuple(pair) for key, pair in batch.readings.items()}
+
+    def poll_billing(self, networks, timeout: float) -> tuple[Interval, ...]:
+        """Partition by kernel capture time, even for late or interleaved blocks.
+
+        Plan cutoffs have minute precision. Keeping each UTC minute separate
+        also permits a new reset schedule to take effect at commit. Only the
+        buffered live worker has a capture timestamp for every frame.
+        """
+        if not self._rings:
+            raise ValueError("Billing requires timestamped packet rings")
+        return self._poll(networks, timeout, split=True)
+
+    def _poll(self, networks, timeout, *, split):
         if not math.isfinite(timeout) or timeout < 0:
             raise ValueError("Expected a finite nonnegative timeout")
-        totals = {}
         self.attachments.clear()
         self._starts.clear()
-        self.events.clear()
-        self.sites.clear()
-        self.diagnostics.clear()
+        resolve = _resolver(networks, self.portal, self.local_macs)
+        batches = {}
+        active = Interval(datetime.now(UTC))
+        self.events, self.sites, self.diagnostics = active.events, active.sites, active.diagnostics
+        minute = None
         queries, responses, answers = self.dns.queries, self.dns.responses, self.dns.matches
         dns_bytes = self.dns.matched_bytes
 
-        def visit(side, kind, frame, vlan):
-            self._frame(totals, networks, side, kind, frame, vlan, time.monotonic())
+        def finish():
+            nonlocal queries, responses, answers, dns_bytes
+            # The next block may come from the other ring, on either side of
+            # reset. Never move a stream's earlier bytes into a later bucket.
+            self._starts.clear()
+            active.diagnostics.update(
+                queries=self.dns.queries-queries, replies=self.dns.responses-responses,
+                matches=self.dns.matches-answers, dns_bytes=self.dns.matched_bytes-dns_bytes,
+            )
+            queries, responses, answers = self.dns.queries, self.dns.responses, self.dns.matches
+            dns_bytes = self.dns.matched_bytes
+
+        def visit(side, kind, frame, vlan, seconds, nanos):
+            nonlocal active, minute
+            if split and seconds // 60 != minute:
+                finish()
+                minute = seconds // 60
+                if minute not in batches:
+                    # Floor the subseconds. A float conversion can round the
+                    # final nanosecond of a month into the following month.
+                    stamp = datetime.fromtimestamp(seconds, UTC).replace(microsecond=nanos // 1000)
+                    batches[minute] = Interval(stamp)
+                active = batches[minute]
+                self.events, self.sites, self.diagnostics = active.events, active.sites, active.diagnostics
+            self._frame(active.readings, resolve, side, kind, frame, vlan, time.monotonic())
 
         deadline = time.monotonic() + timeout
         while (now := time.monotonic()) < deadline:
-            for sock in select.select(self._sockets, [], [], deadline - now)[0]:
-                if sock in self._rings:
-                    self.drops += self._rings[sock].drain(visit)
-                    continue
+            ready = select.select(self._sockets, [], [], deadline - now)[0]
+            if self._rings:
+                self.drops += drain_ready([self._rings[sock] for sock in ready], visit)
+                continue
+            for sock in ready:
                 for _ in range(64):
                     try:
                         message = sock.recvmsg(65600, socket.CMSG_SPACE(_AUX.size))
                     except BlockingIOError:
                         break
-                    self._record(totals, networks, *message, time.monotonic())
+                    self._record(active.readings, resolve, *message, time.monotonic())
                     del message
-        self._starts.clear()
+        finish()
         self._hints.expire(time.monotonic())
         self.dns.expire(time.monotonic())
         self._udp.expire(time.monotonic())
-        self.diagnostics.update(queries=self.dns.queries-queries, replies=self.dns.responses-responses,
-                                matches=self.dns.matches-answers, dns_bytes=self.dns.matched_bytes-dns_bytes)
         # Linux resets each packet socket's counts when read.
         for sock in self._sockets:
             stats = sock.getsockopt(_SOL_PACKET, _PACKET_STATISTICS, 8)
             self.drops += struct.unpack("=II", stats)[1]
-        return {key: tuple(pair) for key, pair in totals.items()}
+        return tuple(batches[k] for k in sorted(batches)) if split else (active,)

@@ -9,7 +9,7 @@
 <h1>{{user.full_name}}</h1>
 {% if monitoring and traffic.mode == 'block' %}
 <p class="notice">Internet access is off. Onboard services are still available.</p>
-{% elif monitoring and not traffic.available %}
+{% elif monitoring and (not traffic.available or not traffic.controller_healthy) %}
 <p class="notice">Usage may be out of date.</p>
 {% endif %}
 {% if monitoring and session.device and not user.is_sample %}{% include "device_address.html" %}{% endif %}

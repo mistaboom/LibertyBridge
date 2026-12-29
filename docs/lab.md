@@ -26,6 +26,25 @@ phone   laptop   second member   guest   infrastructure
 
 Both TCP targets are on the far side of the bridge for testing routed local services. The illustration represents two addresses on one test server. Same-segment traffic that never reaches the bridge needs no forwarding decision.
 
+## Production traffic workers
+
+Run `bash tools/test-kernel-counters.sh` to check local exclusions, native and tagged IPv4 and IPv6, access rules, a live timed rollover and recovery when the counter set fills. This test uses a private network namespace and a short simulated billing cycle.
+
+Run `bash tools/test-traffic-workers.sh` as a regular user with the Debian packages above. This separate integration test runs the production monitor and controller as individual processes in disposable namespaces, with only their respective raw packet or network administration capability. The lab mounts a private, read-only sysfs view for virtual ports and a temporary state directory. It uses a synthetic approved account and a prelinked virtual device. It leaves host interfaces, services and databases alone.
+
+The lab stops the packet observer in Monitor only, waits until its last heartbeat expires and sends native and tagged IPv4 traffic through the bridge. It compares kernel accounting with the personal ledger and vessel totals in both directions. It also stops the controller, sends another packet and checks that a restart collects only the outstanding bytes. It then restarts the observer, switches to quotas, confirms the linked device can use its remaining balance and verifies that both the unlinked and exhausted devices are denied internet while local traffic stays available. Each successful echo exchange contributes exactly 84 bytes in each direction for the simulated internet endpoint. Local and denied traffic must add zero.
+
+This test uses Linux virtual ports and the real worker entry points. Check systemd startup, power loss, physical port recovery, client registration and provider reconciliation separately before relying on the appliance inline.
+
+## Classifier load tests
+
+Run these commands as an ordinary user in a development checkout with the same packages and namespace support as the worker tests.
+
+- `bash tools/test-classifier-load.sh` sends synthetic UDP traffic over VLAN 2 with quota enforcement active. Three rounds each cover 1,500-byte downloads at about 100 Mbps and 288-byte packets at 50,000 packets per second in each direction separately. Half the packets have advancing RTP sequence numbers and half are deliberately unidentified. Check the actual packet rate, received count, capture drops, service totals and CPU seconds for each four-second trial. CPU time includes draining queued copies. This test excludes database writes.
+- `bash tools/test-traffic-workers.sh --classifier` runs both workers with a temporary database in Monitor only. It sends 360,000 packets in 18 seconds. Compare the dashboard's vessel total with 103,680,000 IP bytes. The reported `rtp_coverage_pct` is the percentage of the 51,840,000 known RTP bytes that retained the protocol label after reconciliation. It can fall below 100% even with zero capture drops, especially when a transfer begins or ends between worker polls.
+
+These tests exercise the virtual bridge and classifier. Physical adapters, user traffic patterns and CPU load can change the results. To assess a commissioned system, compare the [two-minute coverage sample](monitoring.md) and the provider's counters during ordinary use. Never run synthetic load through the live uplink.
+
 ## Performance tests
 
 Use the same isolation checks for the optional [performance runs](performance.md). The launcher accepts one mode at a time. `--sustain` targets 10 Gb/s simultaneously in each direction for 30 seconds. `--packets` limits virtual TCP segmentation and repeats the test with a small maximum segment size. `--throughput` includes free local transfers, paced and unpaced transfers, a larger roster and the segment-size trials. The 280 and 1,120 entries are policies for the entire roster. Four devices actively transfer data. The software bridge reports TCP payload rate separately from metered IP bytes.
@@ -58,7 +77,7 @@ The simulated phone sends a fixed HTTP request containing a synthetic service na
 
 The offline [classifier](../libertybridge/classify.py) accepts an initial HTTP/1 request header or a complete TLS ClientHello with visible server name. Unit tests use locally generated TLS handshakes. Its small catalog covers Instagram, Facebook, WhatsApp, YouTube and Netflix. Client-supplied names do not prove app activity. Shared domains, hidden names, unsupported protocols, opaque tunnels and incomplete headers may leave substantial traffic unclassified. There is no live capture, decryption or stored hostname, URL or packet content. Each estimate references an existing usage record. Summed uploads and downloads must each fit the corresponding recorded direction.
 
-The [captive portal API](https://www.rfc-editor.org/rfc/rfc8908.html) is exercised in process against verified test bindings. A capped, admitted attachment in this simulation receives its remaining shared bytes. The [installed portal](operations.md#captive-portal) omits balances and requires a recent direct LAN observation. Run `bash tools/test-traffic-rules.sh` to exercise the live gate in isolated networks, including test-device scope, original HTTP destinations, lease expiry, TLS isolation and zero billed portal bytes.
+The [captive portal API](https://www.rfc-editor.org/rfc/rfc8908.html) is exercised in process against verified test bindings. A capped, admitted attachment in this simulation receives its remaining shared bytes. The [installed portal](operations.md#captive-portal) omits balances and requires a recent direct LAN observation. Run `bash tools/test-traffic-rules.sh` to exercise the live gate in isolated networks, including network-wide prompts, original HTTP destinations, lease expiry, TLS isolation and zero billed portal bytes.
 
 The separate scale fixture runs 168 hourly readings for each of 280 devices in a temporary database. It measures data storage and page rendering.
 

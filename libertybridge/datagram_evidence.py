@@ -25,29 +25,33 @@ def turn_channel(frame, start, end):
 class Evidence:
     """One bidirectional transport tuple. Each sequence belongs to just one side."""
 
-    __slots__ = ("seen", "down", "state", "_streams", "start")
+    __slots__ = ("_streams", "down", "seen", "start", "state")
 
     def __init__(self):
         self.seen = 0
         self.down = False
         self.state = {}
-        self._streams = {}
+        self._streams = None
         self.start = None
 
     def advance(self, label, stream_id, sequence, bits=32, required=3, gap=128):
         """Require distinct, advancing values. Ignore duplicates and modest reordering."""
         key = label, self.down, stream_id
         streams = self._streams
+        if streams is None:
+            streams = self._streams = {}
         old = streams.get(key)
         count, token = 1, None
         if old is not None:
             last, run, previous = old
-            modulus = 1 << bits
-            step = (sequence - last) % modulus
-            if step == 0 or step >= modulus - gap:
-                return run >= required
+            step = sequence - last
+            if not 0 < step <= gap:
+                modulus = 1 << bits
+                step %= modulus
+                if step == 0 or step >= modulus - gap:
+                    return run >= required
             if step <= gap:
-                count = min(run + 1, required)
+                count = run + 1 if run < required else required
                 token = previous
             del streams[key]
         elif len(streams) >= _MAX_STREAMS:

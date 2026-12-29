@@ -44,7 +44,9 @@ cat > /tmp/bin/curl <<'CMD'
 if [[ ${!#} == *health ]]; then
     enforced=false
     if [[ ${MODE-monitor} == quota ]]; then enforced=true; fi
-    echo "{\"status\":\"ok\",\"mode\":\"${MODE-monitor}\",\"enforcement\":${ENFORCE-$enforced},\"monitoring\":${LIVE-true}}"
+    status=ok
+    if [[ -f /tmp/degraded ]]; then status=degraded; fi
+    echo "{\"status\":\"$status\",\"mode\":\"${MODE-monitor}\",\"enforcement\":${ENFORCE-$enforced},\"monitoring\":${LIVE-true}}"
 else
     cat /opt/libertybridge/current/libertybridge/static/app.css
 fi
@@ -115,12 +117,12 @@ if [[ $1 == stop && $2 == libertybridge-controller.service ]]; then
 elif [[ $1 == stop && ${MODE-} == quota && $2 == libertybridge-monitor.service ]]; then
     [[ -f /tmp/controller-stopped && $(cat /tmp/gate) == block ]] || touch /tmp/unsafe
 fi
-if [[ $1 == start || $1 == try-restart ]]; then
+if [[ $1 == start || $1 == try-restart || $1 == restart ]]; then
     if [[ $2 == libertybridge-controller.service ]]; then
         if [[ -e /tmp/controller-stopped ]]; then rm /tmp/controller-stopped; fi
         exec /tmp/bin/heartbeat controller
     fi
-    exec /tmp/bin/heartbeat capture
+    if [[ $2 == libertybridge-monitor.service ]]; then exec /tmp/bin/heartbeat capture; fi
 fi
 CMD
 cat > deploy/install.sh <<'CMD'
@@ -143,6 +145,10 @@ PY
 fi
 [[ ! -e /tmp/fail-install ]] || exit 1
 /usr/bin/python3 -B -s -E -c 'from libertybridge import state; state.init()'
+if [[ -e /tmp/degraded ]]; then
+    ln -sfn /checkout /opt/libertybridge/current
+    rm /tmp/degraded
+fi
 CMD
 chmod +x /tmp/bin/* /usr/sbin/*
 export LIBERTYBRIDGE_DATA=/var/lib/libertybridge
@@ -241,6 +247,45 @@ grep -qx 'install --app-only' /tmp/actions
 test "$(wc -l </tmp/actions)" = 1
 echo "PASS  Update and verify running workers only on explicit request"
 reset_state monitor
+touch /tmp/degraded
+if refresh || bash tools/upload-portal.sh || quota_refresh; then exit 2; fi
+test ! -s /tmp/actions
+# Reproduce the exact status returned by a schema 13 meter, only until install.
+mkdir /tmp/old
+cp -r libertybridge /tmp/old/
+cat >> /tmp/old/libertybridge/traffic.py <<'PY'
+
+new_status = status
+def status(db, cfg, **kwargs):
+    info = new_status(db, cfg, **kwargs)
+    if info["unsupported"] and not info["error"]:
+        info.update(healthy=False, error="Some network frames were unsupported. Usage may be incomplete.")
+    return info
+PY
+ln -sfn /tmp/old /opt/libertybridge/current
+/usr/bin/python3 -B -s -E - <<'PY'
+from libertybridge import state
+with state.database(write=True) as db:
+    db.execute("PRAGMA user_version=13")
+    db.execute("UPDATE traffic_state SET unsupported=2, counter_fault=1")
+PY
+if refresh; then exit 2; fi
+test ! -s /tmp/actions
+/usr/bin/python3 -B -s -E - <<'PY'
+from libertybridge import state
+with state.database(write=True) as db:
+    db.execute("UPDATE traffic_state SET counter_fault=0,capture=unixepoch(),controller=unixepoch()")
+PY
+refresh
+grep -qx "install --app-only" /tmp/actions
+/usr/bin/python3 -B -s -E - <<'PY'
+from libertybridge import state, traffic
+with state.database() as db:
+    info = traffic.status(db, state.config(db))
+    assert info["healthy"] and info["unsupported"] == 2 and not info["classification_warning"]
+PY
+echo "PASS  Only the verified legacy monitor warning permits migration from degraded health"
+reset_state monitor
 sed -i '/^ExecStart=/d' "$redirect"
 echo 'ExecStart=/usr/bin/python3 -B -s -E -m uvicorn libertybridge.redirect:app --host ${LB_CREW_HOST} --port 80 --no-proxy-headers --no-access-log --no-server-header --ws none' >> "$redirect"
 if bash tools/upload-portal.sh --coverage; then exit 2; fi
@@ -310,4 +355,19 @@ cmp deploy/release-signing.pub /etc/libertybridge-updates/release-signing.pub
 cmp deploy/libertybridge-update@.service "$updater"
 cmp deploy/libertybridge-update.socket /etc/systemd/system/libertybridge-update.socket
 echo "PASS  Verified local release refuses unsafe stages, customized units and mode changes, then adopts a quota bridge"
+
+# New installation, no guard installed yet. The fake service manager and
+# fake packet filter are the only traffic components in this namespace.
+reset_state monitor
+rm /etc/libertybridge-ports/guard-enabled
+ln -s /usr/bin/true /usr/sbin/useradd
+if STALE=controller bash deploy/enable-monitor.sh; then exit 2; fi
+test ! -e /etc/libertybridge-ports/guard-enabled
+grep -qx 'restart libertybridge-controller.service' /tmp/actions
+if grep -q '^enable ' /tmp/actions; then exit 2; fi
+reset_state monitor
+bash deploy/enable-monitor.sh
+test -f /etc/libertybridge-ports/guard-enabled
+grep -q '^enable .*libertybridge-controller.service' /tmp/actions
+echo "PASS  Commissioning arms the startup guard only after both workers report"
 LAB

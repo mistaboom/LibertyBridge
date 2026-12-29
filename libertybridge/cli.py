@@ -2,17 +2,20 @@
 
 import argparse
 import getpass
+import json
 import os
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import time
 from contextlib import closing
 from datetime import UTC, datetime
+from ipaddress import ip_address
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import __version__, attribution, health, state, traffic
+from . import __version__, attribution, health, portal, state, traffic
 
 
 def backup():
@@ -41,8 +44,29 @@ def backup():
                 restored = "monitor" if requested == mode == "monitor" and not fault else "block"
                 copy.execute("UPDATE traffic_state SET controller=0, capture=0, requested=?, mode=?",
                              (restored, restored))
+                # Old releases also use this command before applying migrations.
+                columns = {row[1] for row in copy.execute("PRAGMA table_info(traffic_state)")}
+                resets = {
+                    "capture_seq": 0,
+                    "last_unsupported": 0,
+                    "granted_devices": 0,
+                    "granted_infrastructure": 0,
+                    "grant_state": "unknown",
+                }
+                for column, value in resets.items():
+                    if column in columns:
+                        copy.execute(f"UPDATE traffic_state SET {column}=?", (value,))
+            for table in ("device_conflicts", "recent_usage", "usage_reviews"):
+                if copy.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
+                    copy.execute(f"DELETE FROM {table}")
+            if copy.execute("SELECT 1 FROM sqlite_master WHERE name='kernel_meter'").fetchone():
+                from . import kernel_meter
+
+                kernel_meter.clear(copy)
+                copy.execute("UPDATE traffic_state SET counter_fault=0, counter_gaps=0")
             if copy.execute("SELECT 1 FROM sqlite_master WHERE name='portal_settings'").fetchone():
-                copy.execute("UPDATE portal_settings SET mode='off',mac=''")
+                # The default row clears legacy device selections too.
+                copy.execute("INSERT OR REPLACE INTO portal_settings(id) VALUES(1)")
                 copy.execute("DELETE FROM portal_peers")
             if copy.execute("SELECT 1 FROM sqlite_master WHERE name='policy_events'").fetchone():
                 from . import policy_events, unassigned
@@ -65,15 +89,100 @@ def backup():
     return target
 
 
+def _bridge_address():
+    """Read the live address, including DHCP, without trusting old worker state or a draft."""
+    try:
+        bridges = [
+            path.parent.name for path in Path("/sys/class/net").glob("*/bridge")
+            if (path.parent / "ifalias").read_text().strip() == "LibertyBridge"
+        ]
+        if len(bridges) != 1:
+            raise ValueError("Expected one managed LibertyBridge bridge. Check the port profile.")
+        interfaces = json.loads(
+            subprocess.check_output(
+                ["/usr/bin/ip", "-j", "-4", "addr", "show", "scope", "global"],
+                timeout=3,
+                stderr=subprocess.DEVNULL,
+            )
+        )
+        return portal.interface_address(interfaces, bridges[0])
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, json.JSONDecodeError) as exc:
+        raise ValueError(
+            "Cannot verify the live management address. Check the bridge at the console."
+        ) from exc
+
+
+def repair_management():
+    """Restore just the portal's host exemption, with an explicit local confirmation."""
+    from . import settings
+
+    if not sys.stdin.isatty():
+        raise ValueError("Run management recovery at an interactive terminal.")
+
+    def review(db):
+        if traffic.worker_update_active():
+            raise ValueError("A traffic worker update is in progress. Try again after it finishes.")
+        address = _bridge_address()
+        if any(ip_address(address) in net for net in traffic.policy(db)[0]):
+            return None
+        requested = db.execute("SELECT requested FROM traffic_state WHERE id=1").fetchone()[0]
+        return f"{address}/32", requested
+
+    with state.database() as db:
+        pending = review(db)
+    if not pending:
+        print("The active management address is already covered. No change made.")
+        return
+    prefix, requested = pending
+    print(f"Add {prefix} to Unmetered networks for management access only.")
+    print(f"Workers may resume the requested mode immediately ({traffic.MODES[requested]}).")
+    print("Monitor only allows internet access for everyone. IP, DHCP, DNS and TLS stay unchanged.")
+    try:
+        confirmation = input("Type the displayed host prefix to confirm or press Enter to cancel > ")
+    except EOFError:
+        confirmation = ""
+    if confirmation.strip() != prefix:
+        print("Cancelled. No change made.")
+        return
+    # Never hold a transaction while waiting for the operator.
+    with state.database(write=True) as db:
+        if review(db) != pending:
+            raise ValueError("The address, network policy or requested mode changed. Review again.")
+        settings.save(
+            db, state.config(db), "Local console",
+            dict(action="network", label="Management recovery", address=prefix),
+        )
+    print("Saved the host prefix. Verify both workers, internet mode and routed local networks.")
+
+
 def status():
     with state.database() as db:
         cfg = state.config(db)
         count = db.execute(
-            "SELECT count(*) FROM accounts WHERE patrol=?", (cfg["patrol"],)
+            "SELECT count(*) FROM accounts WHERE patrol=? AND status IN ('pending','active','suspended')",
+            (cfg["patrol"],)
         ).fetchone()[0]
         info = traffic.status(db, cfg)
         mode = info["mode"] if info["enabled"] else "preview"
         print(f"LibertyBridge {__version__} | {mode} | monitoring {info['available']}")
+        if info["enabled"]:
+            print(f"Requested mode {traffic.MODES[info['requested']]} · "
+                  f"traffic controls {'healthy' if info['healthy'] else 'unconfirmed'}")
+            for worker in ("meter", "controller"):
+                age = info[f"{worker}_age"]
+                print(worker.capitalize(), "heartbeat", f"{age}s ago" if age is not None else "unknown")
+            if info["error"]:
+                print(info["error"])
+            print(info["grant_message"])
+            if info["granted_devices"] is not None:
+                print(f"Permissions · {info['granted_devices']} personal · "
+                      f"{info['granted_infrastructure']} infrastructure")
+            if info["counter_gaps"]:
+                print(f"Possible forwarding counter gaps {info['counter_gaps']}. Compare provider usage.")
+            print(f"Capture drops {info['drops']}")
+            print(info["unsupported_summary"])
+            if info["classification_warning"]:
+                print(info["classification_warning"])
         print(f"Current patrol · {count} account(s) · agreement v{cfg['terms']['version']}")
         print(
             f"Standard {state.gigabytes(cfg['plan'].allowance_bytes)} GB · next reset {cfg['end']}"
@@ -133,6 +242,7 @@ def main():
             "status",
             "coverage",
             "backup",
+            "repair-management",
             "bootstrap-admin",
             "export-agreements",
             "add-test-crew",
@@ -151,6 +261,11 @@ def main():
             parser.error(str(exc))
     elif args.command == "backup":
         print(backup())
+    elif args.command == "repair-management":
+        try:
+            repair_management()
+        except (ValueError, sqlite3.Error) as exc:
+            parser.error(str(exc))
     elif args.command == "bootstrap-admin":
         from . import admins, identity
 

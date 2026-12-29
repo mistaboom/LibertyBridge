@@ -104,10 +104,8 @@ def _probe(client, host, last):
         if not peer:
             if not last:
                 return None
-            return Response(status_code=404) if settings.mode == "test" else _unavailable()
+            return _unavailable()
         vlan, mac, address = peer
-        if not settings.includes(mac):
-            return Response(status_code=404)
         networks, bypass = traffic.policy(db)
         if not 0 <= vlan <= 4094 or not traffic.client_address(address, networks):
             return _unavailable()

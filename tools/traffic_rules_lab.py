@@ -70,10 +70,12 @@ def captive(lab, networks):
     lab.ip("meter", "route", "add", "default", "via", gateway)
     mac = run("ip", "link", "show", "br-test").stdout.split("link/ether ")[1].split()[0]
     networks = [*networks, ip_network("10.99.0.0/24")]
-    scope = gate.Prompt("br-test", portal, mac, MAC)
+    prompts = gate.Prompt("br-test", portal, mac)
 
-    def install(prompt=scope, *, grants=(), bypass=(), mode="quota"):
+    def install(prompt=prompts, *, grants=(), bypass=(), mode="quota"):
         gate.apply(mode, "lan", "router", networks, grants, bypass, prompt=prompt)
+        if mode == "quota":
+            gate.verify_grants("lan", "router", grants, bypass)
         if gate.current() != mode:
             raise RuntimeError("Failed to verify the portal gate")
 
@@ -107,8 +109,6 @@ with socket.socket() as s:
         listener.listen()
         install(None)
         attempt("blocked")
-        install(gate.Prompt("br-test", portal, mac, "02:00:00:00:01:11"))
-        attempt("blocked")
         install()
         observer = Observer("lan", portal, router="router", local_macs=(mac,), buffered=True)
         try:
@@ -124,7 +124,7 @@ with socket.socket() as s:
         attempt("forwarded")
         install(bypass=[MAC])
         attempt("forwarded")
-        install(gate.Prompt("br-test", portal, mac))
+        install()
         attempt("prompt")
         # Add networks after installation. No new IP ranges are listed and
         # the router cannot forward a reply from the native interface.
@@ -164,7 +164,7 @@ with socket.socket() as s:
             raise RuntimeError("VLAN reply filters remain in Monitor only")
         attempt("forwarded")
         attempt("direct", portal)
-    print("PASS  Local HTTP discovery, test scope, grants, expiry, TLS isolation and zero billed bytes",
+    print("PASS  Local HTTP discovery, grants, expiry, TLS isolation and zero billed bytes",
           flush=True)
 
 
@@ -178,6 +178,8 @@ def test(lab):
     def install(mode, pairs=(), bypass=()):
         grants = [(tag, MAC, addr(tag, ver, 1)) for tag, ver in pairs]
         gate.apply(mode, "lan", "router", networks, grants, bypass)
+        if mode == "quota":
+            gate.verify_grants("lan", "router", grants, bypass)
         if gate.current() != mode:
             raise RuntimeError("Mode mismatch")
         run("nft", "list", "table", "bridge", "other")
@@ -252,6 +254,12 @@ def test(lab):
     check(lab, all_pairs)
     time.sleep(gate.LEASE_SECONDS + 0.2)
     check(lab, set())
+    try:
+        gate.verify_grants("lan", "router", (), [MAC])
+    except RuntimeError:
+        pass
+    else:
+        raise RuntimeError("Expired grants were reported as current")
     print("PASS  Infrastructure grant, lease expiry and local service continuity", flush=True)
     install("monitor")
     check(lab, all_pairs)

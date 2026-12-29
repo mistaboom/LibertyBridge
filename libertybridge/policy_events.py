@@ -164,9 +164,9 @@ def recent(db, cfg, limit=100):
     lower = (cfg["as_of"].astimezone(UTC) - _RETENTION).isoformat()
     return [dict(row) for row in db.execute(
         """SELECT e.first,e.last,e.count,e.category,e.evidence,e.downloaded,e.site,e.vlan,e.address,
-                  e.account,e.device,a.username,a.full_name,d.name
+                  e.account,e.device,a.record_username AS username,a.full_name,d.name
            FROM policy_events e
-           LEFT JOIN accounts a ON a.id=e.account AND a.patrol=?1
+           LEFT JOIN account_records a ON a.id=e.account AND a.patrol=?1
            LEFT JOIN devices d ON d.id=e.device AND d.account=a.id
            WHERE e.first>=?2 AND EXISTS (SELECT 1 FROM policy_event_scope WHERE patrol=?1)
            ORDER BY e.last DESC,e.id DESC LIMIT ?3""",

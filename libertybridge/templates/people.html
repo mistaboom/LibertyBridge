@@ -1,5 +1,5 @@
 {% from 'sections.html' import disclosure %}
-{% from "account_actions.html" import account_actions, controls with context %}
+{% from "account_actions.html" import account_actions, controls, deletion_feedback with context %}
 {% from "table.html" import search, column, expand, details %}
 {% set duplicates_only = reviewing == 'duplicates' %}
 {% set shown = matches|length if duplicates_only else pending|length if reviewing else members|length %}
@@ -14,12 +14,19 @@
 
 {% if monitoring and earlier_usage %}{% include "earlier_usage.html" %}{% endif %}
 <section class="panel directory" data-table data-search-fields="name username" aria-label="Current patrol accounts">
+  {# Another administrator may have removed the account while this form was open. #}
+  {% if delete_error is defined %}
+    {% set target = members|selectattr('id', 'equalto', delete_id|int)|first %}
+    {% if target is undefined or target.administrator or target.status not in ('active','suspended') %}
+      {{deletion_feedback()}}
+    {% endif %}
+  {% endif %}
   <div class="table-tools" hidden>
     {{search("Search accounts", "Name or username")}}
     <label>Status
       <select name="status" data-filter autocomplete="off">
         <option value="">All statuses</option>
-        {% for status in ('pending','active','suspended','denied') %}
+        {% for status in ('pending','active','suspended') %}
         <option value="{{status}}" {% if status=='pending' %}data-empty-text="No requests waiting for review."{% endif %} {% if reviewing==status %}selected{% endif %}>{{status|capitalize}}</option>
         {% if status=='pending' %}
         <option value="duplicates" data-field="review" data-empty-text="{{no_matches}}" {% if duplicates_only %}selected{% endif %}>Flagged</option>
@@ -74,7 +81,7 @@
         <td class="username" id="user-{{a.id}}">{{a.username}}</td>
         <td class="state">
           <span class="tag">{{a.status|capitalize}}</span>
-          {% if not a.signed and a.status!='denied' %}<small class="warning">Signature needed</small>{% endif %}
+          {% if not a.signed %}<small class="warning">Signature needed</small>{% endif %}
         </td>
         <td class="numeric used">{{a.balance.used|volume}}</td>
         <td class="numeric allowance">{{'Unlimited' if a.balance.limit is none else a.balance.limit|gb ~ ' GB'}}
@@ -82,7 +89,7 @@
         </td>
         <td class="created"><time datetime="{{a.created}}" title="{{a.created|date(plan.zone)}}">{{a.created|date(plan.zone,short=true)}}</time></td>
         <td class="record-controls">
-          {{expand('Review' if a.status=='pending' else 'Details' if a.status=='denied' else 'Manage',
+          {{expand('Review' if a.status=='pending' else 'Manage',
                    'details-' ~ a.id, 'user-' ~ a.id, primary=a.status=='pending')}}
         </td>
       </tr>

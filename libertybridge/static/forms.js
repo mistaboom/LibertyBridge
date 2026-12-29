@@ -79,7 +79,7 @@
 
     // Only replace named regions from a fresh, same-origin GET. Leave drafts in
     // other panels alone and give complex controls a chance to restore their state.
-    async function refresh(form, target, signal) {
+    async function refresh(form, target, signal, background = false) {
         const region = form.closest("[data-refresh]");
         if (form.hasAttribute("data-navigate") || !region || target.pathname !== location.pathname) {
             location.assign(target);
@@ -87,7 +87,7 @@
         }
         const response = await fetch(target, {signal, mode: "same-origin", cache: "no-store"});
         if (response.redirected) {
-            location.assign(response.url);
+            if (!background) location.assign(response.url);
             return;
         }
         if (!response.ok) throw Error("Refresh failed");
@@ -97,10 +97,14 @@
             switching,
             previous: document.getElementById(id), current: doc.getElementById(id)
         }));
+        // A newer save can finish before an older background response arrives.
+        if (background && (!region.isConnected || saving || document.hidden ||
+            replacements.some(({previous}) => previous?.contains(document.activeElement) ||
+                previous?.querySelector(".form-result, [aria-busy], :active")))) return;
         if (doc.querySelector("[name=csrf]")?.value !== document.querySelector("[name=csrf]")?.value ||
             replacements.some(({previous, current}) => !previous || !current)) {
             // A changed session or agreement can replace the dashboard itself.
-            location.assign(target);
+            if (!background) location.assign(target);
             return;
         }
 
@@ -109,10 +113,12 @@
         const hadFocus = form.contains(document.activeElement);
         for (const detail of replacements) {
             const {previous, current} = detail;
+            if (background && previous.isEqualNode(current)) continue;
             if (previous.matches("details[open]")) current.open = true;
             previous.replaceWith(current);
             document.dispatchEvent(new CustomEvent("lb:updated", {detail}));
         }
+        if (background) return;
         if (switching) history.replaceState(null, "", target);
         document.querySelector("[data-saved-banner]")?.remove();
         if (form.isConnected && form.hasAttribute("data-reset-on-save")) form.reset();
@@ -126,6 +132,33 @@
             }
         }
     }
+
+    // Shared queues can change in another administrator's session. Refresh
+    // only the named read-only regions, never the settings draft alongside.
+    if (document.querySelector("[data-poll]")) {
+        setInterval(async () => {
+            const region = document.querySelector("[data-poll]");
+            if (document.hidden || saving || !region) return;
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 8000);
+            try {
+                await refresh(region, new URL(location.href), controller.signal, true);
+            } catch {
+                // Keep the last view and the manual refresh link until the next poll.
+            } finally {
+                clearTimeout(timer);
+            }
+        }, 15000);
+    }
+
+    function clearPasswords(region) {
+        region.querySelectorAll('form[data-clear-password] input[type=password]').forEach(input => {
+            input.value = "";
+        });
+    }
+    document.addEventListener("toggle", event => {
+        if (event.target.matches("details:not([open])")) clearPasswords(event.target);
+    }, true);
 
     function edited(event) {
         const form = event.target.form;
@@ -149,6 +182,7 @@
             return;
         }
         const body = new URLSearchParams(new FormData(form));
+        if (form.hasAttribute("data-clear-password")) clearPasswords(form);
         if (event.submitter?.name) body.append(event.submitter.name, event.submitter.value);
         const controller = new AbortController();
         const {signal} = controller;

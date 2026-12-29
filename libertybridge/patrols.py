@@ -21,9 +21,9 @@ def catalog(db):
 
 def receipts(db, patrol):
     return db.execute(
-        """SELECT a.id,a.username,a.full_name,a.is_sample,s.version,s.accepted_at
-         FROM accounts a JOIN acceptance s ON s.account=a.id
-         WHERE a.patrol=? AND a.status!='archived'
+        """SELECT a.id,a.record_username AS username,a.record_status,a.full_name,a.is_sample,s.version,s.accepted_at
+         FROM account_records a JOIN acceptance s ON s.account=a.id
+         WHERE a.patrol=? AND a.record_status!='archived'
          ORDER BY a.last_name,a.first_name,a.id,s.version DESC""",
         (patrol,),
     ).fetchall()
@@ -118,6 +118,14 @@ def close(db, cfg, operator, form):
 
         unassigned.clear(db)
         policy_events.clear(db)
+        db.execute("DELETE FROM device_conflicts")
+        db.execute("DELETE FROM recent_usage")
+        db.execute("DELETE FROM usage_reviews")
+        # Preserve only the anonymous counter positions across a patrol
+        # transition. The next interval cannot carry an owner forward.
+        db.execute("UPDATE kernel_meter SET owners='[]'")
+        db.execute("DELETE FROM site_estimates")
+        db.execute("DELETE FROM service_estimates")
         db.execute("DELETE FROM personal_sites")
         db.execute("DELETE FROM traffic_requests")
         db.execute("DELETE FROM portal_peers")

@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from libertybridge import accounts, samples, state, web
+from libertybridge import accounts, samples, state, traffic, web
 
 
 class DirectoryTests(unittest.TestCase):
@@ -33,6 +33,7 @@ class DirectoryTests(unittest.TestCase):
     def page(self, **query):
         context = dict(
             cfg=self.cfg,
+            traffic=traffic.status(self.db, self.cfg),
             terms=self.cfg["terms"],
             plan=self.cfg["plan"],
             user=None,

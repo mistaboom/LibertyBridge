@@ -1,6 +1,21 @@
 """Editable model text for personal internet access. See docs/agreement.md."""
 
-DEFAULT_TERMS = """Purpose and equipment
+MONITORING_NOTICE = """Traffic monitoring and review
+While monitoring is on, LibertyBridge counts internet uploads and downloads, including before sign-in. It uses network addresses, visible connection information and DNS responses to estimate services and sites. It does not decrypt connections or save packet contents. I can ask an administrator to review a device match or an estimate.
+
+My dashboard may show estimated domain usage for this patrol and billing cycle. Administrators can see vessel totals, device conflicts and alerts about substantial transfers associated with listed adult or gambling domains. Alerts may include the domain, time, download size, local address and a linked device and account. A match may come from background activity and cannot establish what anyone viewed.
+
+The live system keeps policy alerts for up to 30 days and device conflict warnings for up to seven days. Both clear when the patrol closes. Detailed personal site totals clear at the next billing reset or patrol closure. Billing and identity records can outlast a patrol. Restricted backups and patrol archives can retain signed agreements, usage and broad service categories under local retention rules."""
+
+
+def with_notice(body):
+    """Prepare an editable draft while retaining the site's published text."""
+    if MONITORING_NOTICE in body:
+        return body
+    return body.rstrip() + "\n\n" + MONITORING_NOTICE
+
+
+DEFAULT_TERMS = f"""Purpose and equipment
 I request personal internet access on the cutter’s morale network. I will connect only personal devices. Coast Guard-owned equipment is prohibited. This agreement gives me no authority to access government systems.
 
 Account security
@@ -17,6 +32,8 @@ Internet uploads and downloads on all my devices draw from one allowance. Local 
 
 Records and accountability
 I understand that administrators verify my identity in person and keep my name, username, signed agreements, approval history, device registrations and usage totals to manage access. If enabled, estimated data use by service may appear on my dashboard and in restricted patrol archives. Connections that cannot be identified still count toward my allowance. I can decline to sign and continue using local services without a LibertyBridge internet account.
+
+{MONITORING_NOTICE}
 
 Acknowledgment
 I have read and understand these terms. I accept responsibility for activity under my account. Violations may result in suspension or loss of internet access. My signature records my agreement to this version."""
