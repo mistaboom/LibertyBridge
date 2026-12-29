@@ -32,7 +32,7 @@
   {% endif %}
   <nav aria-label="Portal">
     <a href="/tips">Data tips</a>
-    {% if operator or user %}<form method="post" action="/logout">{{csrf()}}<button class="link">Sign out</button></form>{% endif %}
+    {% if operator or user %}<form method="post" action="/logout">{{csrf()}}<button class="link"{% if session.device|default(none) %} title="Remove this device from your account and sign out across its browsers"{% endif %}>Sign out</button></form>{% endif %}
   </nav>
 </div></header>
 <main class="wrap">{% block body %}{% endblock %}</main>

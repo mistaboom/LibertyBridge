@@ -20,6 +20,16 @@ Start Debian 13 with DHCP on the management interface. A DHCP reservation keeps 
 
 New databases use the fictional vessel **Cutter Harbor Star** and an empty service directory. In **Vessel & services**, set the vessel name and add only the links intended for public access. Review **Data plan** and **Agreement** before inviting crew. Software upgrades preserve existing names, links, network drafts, agreement versions and signatures.
 
+## Shared devices and signing out
+
+Before handing over a borrowed device, select **Sign out**. This removes it from **My usage → Your devices** and ends your sessions in all browsers the bridge has matched to that device. You can also select **Remove** from another signed-in device. Your other devices stay connected. Closing a tab or letting the portal session expire leaves the registration in place.
+
+Each account can have multiple devices. Each device has one owner at a time. Several browsers signed in to the same account share one entry, name and pause setting. When someone else signs in, the bridge transfers the registration after verifying the new connection. The former owner's browser sessions on that device end. Both accounts keep their own earlier usage. Approval, agreement, address and allowance checks still apply to the new owner.
+
+In **Enforce quotas**, allow a few seconds for the controller to withdraw internet access. **Monitor only** leaves internet access open after sign-out. Onboard services remain available. If the connection check fails, verify the device list from your own phone or computer and remove any remaining entry before handing the device over.
+
+The bridge matches browsers by the network and MAC address observed on the onboard LAN. A different adapter, VLAN or private address can appear as a separate device. A shared proxy or address translator can make separate computers appear to be one. Use the direct HTTPS portal and see [matching and limitations](monitoring.md#matching-and-limitations).
+
 ## Devices without a browser
 
 Crew and administrators use the same **My usage → Your devices → Add a device by MAC address** form. Sign the current agreement first. Crew also need approval.
@@ -73,7 +83,9 @@ The rapid-use window includes the current UTC minute and the preceding whole min
 
 Conflict warnings cover registered and manually requested MACs and infrastructure bypasses. They flag simultaneous IPv4 address or VLAN conflicts during one observation interval, a personal sign-in on an infrastructure address, or reassignment of a registered MAC to another account. A shared device, a server with several addresses or a lease change can explain a warning. An identical cloned connection may be indistinguishable. Verify the device and switch or access point before taking action.
 
-**Mark reviewed** clears the incident for all administrators. The same condition reappears if it recurs after more than 15 minutes of quiet. This does not change privileges, registration or billing. The bridge retains at most 512 conflict groups for up to seven days after their last observation, clears them at patrol closure and omits them from snapshots and patrol exports.
+**Inbox** shows the previous and new account numbers when the same device appears under another account, even after sign-out. Each verified handoff appears in the audit trail and reopens the warning. A normal handoff on a shared laptop can also trigger it. Compare the account numbers and device with the crew before acting.
+
+**Mark reviewed** clears the incident for all administrators. Other conflict types reappear after more than 15 minutes of quiet. This does not change privileges, registration or billing. The bridge retains at most 512 conflict groups for up to seven days after their last observation, clears them at patrol closure and omits them from snapshots and patrol exports.
 
 ## Captive portal
 
@@ -160,6 +172,8 @@ Schema 13 keeps existing **On for all devices** and **Off** settings. An older s
 Schema 14 adds shared [usage warnings](#usage-warning-settings) and the time of the latest new unsupported frame report. Use the portal and worker update together. During a Monitor only update from schemas 11 through 13, an old cumulative frame warning can cause degraded health. The uploader proceeds only if the appliance confirms that exact warning, live workers and the expected network mode. Other failures still require investigation. The updated portal must report healthy status over HTTPS.
 
 Schema 15 removes previously denied requests from the current directory and releases their usernames. Their signed copies and audit records remain available. Existing active and suspended accounts keep their access settings. Closed patrol ZIPs remain unchanged.
+
+Schema 16 preserves verified links, existing usage, signatures, and settings. Install the portal and workers together. Older browser registrations without a verified link can only be grouped once the bridge sees the connection. Check **Your devices** for obsolete entries after upgrading. The bridge retains the last verified owner per network and MAC until patrol closure to detect handoffs and reject delayed requests. Backups omit released ownership records and pending sign-outs.
 
 For a portal-only update on a configured workstation, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 
@@ -252,7 +266,7 @@ These actions sign out the account, cancel setup codes and release device regist
 
 The web portal no longer creates, switches to or clears test accounts. It also omits the policy simulator and sample charts. Upgrading preserves existing records. Simulated accounts are marked in the directory and any saved readings still contribute to the billing graph. Before live enrollment, review those records and take a backup. If you intend to remove all marked test accounts from the current patrol, use `sudo /usr/local/sbin/libertybridge remove-test-crew` at the console. Keep synthetic trials in an isolated lab.
 
-All accounts sign in through the main portal. The dashboard is the landing page. **Administration** in the top bar opens the console for enabled administrators. **My usage** returns to the dashboard without a new sign-in. Ordinary accounts receive an access-denied message from the server if they try to enter the console. Public registration can only create ordinary accounts. The first dashboard visit per patrol links the administrator to a personal account with an unlimited allowance. The agreement is required for personal internet use. Change the allowance under Accounts. Administrator password changes end all their sessions. Disabling an administrator revokes personal devices too. After upgrading, sign in again if you previously used a crew-only session with an administrator username.
+All accounts sign in through the main portal. The dashboard is the landing page. **Administration** in the top bar opens the console for enabled administrators. **My usage** returns to the dashboard without a new sign-in. Ordinary accounts receive an access-denied message from the server if they try to enter the console. Public registration can only create ordinary accounts. The first LAN sign-in or personal dashboard visit per patrol links the administrator to a personal account with an unlimited allowance. The agreement is required for personal internet use. Change the allowance under Accounts. Administrator password changes end all their sessions. Disabling an administrator revokes personal devices too. After upgrading, sign in again if you previously used a crew-only session with an administrator username.
 
 ## Patrol archives
 

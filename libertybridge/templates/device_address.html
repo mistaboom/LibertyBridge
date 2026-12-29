@@ -1,9 +1,8 @@
-<div id="device-address" data-state="{{address_state|default('waiting')}}" aria-live="polite">
-{% if traffic.hardware_only %}
+<div id="device-address" data-device="{{session.device}}" data-state="{{address_state|default('waiting')}}" aria-live="polite">
   {% if address_state|default('waiting') == 'waiting' %}
-    <small>Checking this connection’s Wi-Fi address…</small>
+    <small>Checking this device’s network connection…</small>
     <noscript><a href="/dashboard">Refresh address check</a></noscript>
-  {% elif address_state == 'private' %}
+  {% elif traffic.hardware_only and address_state == 'private' %}
     <section class="panel stack">
       <h2>Private or locally assigned address detected</h2>
       {% if traffic.mode == 'quota' %}
@@ -24,5 +23,4 @@
       <small>If that option is unavailable or you use a wired adapter, contact an administrator.</small>
     </section>
   {% endif %}
-{% endif %}
 </div>

@@ -206,6 +206,18 @@ def init():
 
             accounts.migrate_denials(db)
             db.execute("PRAGMA user_version=15")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 16:
+            columns = {row[1] for row in db.execute("PRAGMA table_info(device_conflicts)")}
+            for column in ("previous_account", "new_account"):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE device_conflicts ADD COLUMN {column} INTEGER")
+            # Keep every verified registration and its sessions. Older unmatched
+            # browsers have no proven attachment or sign-in order.
+            db.execute("""INSERT OR IGNORE INTO device_signins(device)
+                          SELECT device FROM traffic_links""")
+            db.execute("""INSERT OR IGNORE INTO device_owners(vlan,mac,device,seq)
+                          SELECT vlan,mac,device,seq FROM traffic_links JOIN device_signins USING(device)""")
+            db.execute("PRAGMA user_version=16")
         if legacy:
             from .patrols import migrate_archives
 

@@ -21,7 +21,7 @@ REASONS = {
     "addresses": "One MAC used multiple IPv4 addresses on this network.",
     "networks": "One MAC was active on multiple networks.",
     "shared": "Multiple watched MACs used the same IPv4 address.",
-    "owner": "A portal sign-in matched a MAC registered to another account.",
+    "owner": "This MAC address appeared on more than one account.",
     "bypass": "A personal sign-in matched an infrastructure bypass.",
 }
 
@@ -31,7 +31,7 @@ def watch_macs(db, manual, bypass):
     return frozenset(manual).union(bypass, (r[0] for r in db.execute("SELECT mac FROM traffic_links")))
 
 
-def _record(db, conflicts):
+def _record(db, conflicts, *, owners=(None, None)):
     stamp = state.now()
     now = datetime.fromisoformat(stamp)
     try:
@@ -39,16 +39,20 @@ def _record(db, conflicts):
         try:
             db.execute("DELETE FROM device_conflicts WHERE last_seen < ?", ((now - RETENTION).isoformat(),))
             if conflicts:
-                # Keep a continuous incident together. Acknowledging it clears
-                # the shared queue until the same condition returns after a gap.
+                # Keep a continuous observation together. Each ownership change
+                # reopens the warning with a fresh review ID, even within the
+                # same second, so a stale form cannot hide another handoff.
                 db.executemany(
-                    """INSERT INTO device_conflicts(kind,vlan,mac,first_seen,last_seen,occurrences)
-                       VALUES(?1,?2,?3,?4,?4,1)
+                    """INSERT INTO device_conflicts(kind,vlan,mac,first_seen,last_seen,occurrences,
+                                                   previous_account,new_account)
+                       VALUES(?1,?2,?3,?4,?4,1,?6,?7)
                        ON CONFLICT(kind,vlan,mac) DO UPDATE SET last_seen=?4,
+                           id=CASE WHEN kind='owner' THEN excluded.id ELSE id END,
+                           previous_account=excluded.previous_account,new_account=excluded.new_account,
                            first_seen=CASE WHEN last_seen<?5 THEN ?4 ELSE first_seen END,
                            occurrences=CASE WHEN last_seen<?5 THEN 1 ELSE occurrences+1 END,
-                           reviewed=CASE WHEN last_seen<?5 THEN 0 ELSE reviewed END""",
-                    ((kind, vlan, mac, stamp, (now - QUIET).isoformat())
+                           reviewed=CASE WHEN kind='owner' OR last_seen<?5 THEN 0 ELSE reviewed END""",
+                    ((kind, vlan, mac, stamp, (now - QUIET).isoformat(), *owners)
                      for kind, vlan, mac in sorted(conflicts)[:MAX_CONFLICTS]),
                 )
                 db.execute("""DELETE FROM device_conflicts WHERE id IN
@@ -80,19 +84,32 @@ def observe(db, attachments, watched, networks):
 
 
 def check_owner(db, device, vlan, mac, bypass):
-    """Call before a direct authenticated observation supersedes any earlier link."""
+    """Compare a verified attachment with its previous owner before replacing it."""
     if mac in bypass:
         _record(db, {("bypass", vlan, mac)})
         return
-    previous = db.execute(
-        """SELECT 1 FROM devices old JOIN devices new ON new.id=?
-           WHERE old.account<>new.account AND old.revoked=0 AND old.id IN (
-             SELECT device FROM traffic_links WHERE mac=? AND vlan=?
-             UNION ALL SELECT device FROM manual_devices WHERE mac=?) LIMIT 1""",
-        (device, mac, vlan, mac),
+    # A sign-out releases the active link. The last verified owner still
+    # identifies a handoff, even when the prior registration is revoked.
+    change = db.execute(
+        """WITH matches(device,priority) AS (
+               SELECT device,1 FROM traffic_links WHERE mac=?1 AND vlan=?2
+               UNION ALL SELECT device,2 FROM manual_devices WHERE mac=?1
+               UNION ALL SELECT device,3 FROM device_owners WHERE mac=?1 AND vlan=?2)
+           SELECT old.account,new.account FROM matches m
+           JOIN devices old ON old.id=m.device JOIN devices new ON new.id=?3
+           WHERE old.account<>new.account AND (old.revoked=0 OR m.priority=3)
+           ORDER BY m.priority LIMIT 1""",
+        (mac, vlan, device),
     ).fetchone()
-    if previous:
-        _record(db, {("owner", vlan, mac)})
+    if change:
+        owner_change(db, vlan, mac, *change)
+
+
+def owner_change(db, vlan, mac, previous, current, *, late=False):
+    """A late observation can reveal sharing without changing the current owner."""
+    _record(db, {("owner", vlan, mac)}, owners=(previous, current))
+    event = "Late device match, sign-in changed" if late else "Device ownership changed"
+    state.audit(db, "bridge", f"{event} from account #{previous} to account #{current}")
 
 
 def review(db, operator, form):
@@ -135,12 +152,17 @@ def _conflicts(db, cfg, info, pending, members):
            WHERE c.reviewed=0 AND c.last_seen>=? ORDER BY c.last_seen DESC, c.id DESC""",
         ((cfg["as_of"] - RETENTION).isoformat(),),
     )
-    issues = tuple(dict(row, reason=REASONS[row["kind"]]) for row in rows)
+    issues = []
+    for row in rows:
+        reason = REASONS[row["kind"]]
+        if row["kind"] == "owner" and row["previous_account"] is not None:
+            reason += f" Latest change from account #{row['previous_account']} to account #{row['new_account']}."
+        issues.append(dict(row, reason=reason))
     if issues:
         return Notice(f"{len(issues)} device conflict{'s' if len(issues) != 1 else ''}",
                       "Check the network and registration before acting. Shared adapters, servers and "
                       "address changes can produce these warnings. Review leaves access unchanged.",
-                      "/admin/network", "Review network", conflicts=issues)
+                      "/admin/network", "Review network", conflicts=tuple(issues))
 
 
 def _usage(db, cfg, members):

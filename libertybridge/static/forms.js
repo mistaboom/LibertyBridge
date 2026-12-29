@@ -133,6 +133,13 @@
         }
     }
 
+    // A newly verified browser can join an existing device while the dashboard is open.
+    document.addEventListener("lb:refresh", event => {
+        const region = event.target.closest("[data-refresh]");
+        if (!region || region.querySelector("details[open]")) return;
+        refresh(region, new URL(location.href), undefined, true).catch(() => {});
+    });
+
     // Shared queues can change in another administrator's session. Refresh
     // only the named read-only regions, never the settings draft alongside.
     if (document.querySelector("[data-poll]")) {

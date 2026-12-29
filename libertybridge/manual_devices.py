@@ -4,7 +4,7 @@ import secrets
 from collections import Counter, defaultdict
 from ipaddress import ip_address
 
-from . import state, traffic, unassigned
+from . import device_ownership, state, traffic, unassigned
 from .identity import Problem, check, text
 from .network import canonical_mac
 
@@ -36,7 +36,9 @@ def register(db, account, browser, address, form):
           "wait a few seconds and try again.")
     reserved = db.execute(
         """SELECT 1 FROM manual_devices WHERE mac=?
-           UNION ALL SELECT 1 FROM traffic_links WHERE mac=?""", (mac, mac)
+           UNION ALL SELECT 1 FROM traffic_links WHERE mac=?
+           UNION ALL SELECT 1 FROM device_owners WHERE vlan=? AND mac=? AND released<seq""",
+        (mac, mac, peer["vlan"], mac)
     ).fetchone()
     check(not reserved and mac not in bypass,
           "This address is already registered or reserved. Check the MAC or ask an administrator.")
@@ -85,5 +87,6 @@ def match(db, previous, attachments, networks, bypass):
         inserted = db.execute("INSERT OR IGNORE INTO traffic_links VALUES(?,?,?,?)",
                               (device, vlan, mac, address))
         if inserted.rowcount:
+            device_ownership.manual_match(db, device, vlan, mac, bypass)
             unassigned.linked(db, device, vlan, mac)
     return current

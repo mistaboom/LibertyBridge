@@ -140,7 +140,7 @@ class UpgradeTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 15)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 16)
             self.assertIsNone(accounts.login_record(db, cfg, CREW))
             self.assertEqual(db.execute("SELECT count(*) FROM account_removals").fetchone()[0], 1)
             self.assertTrue(accounts.document(db, old["id"], 1).startswith(b"%PDF-"))

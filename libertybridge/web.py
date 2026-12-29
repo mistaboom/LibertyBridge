@@ -35,6 +35,7 @@ from . import (
     captive,
     catalog,
     charts,
+    device_ownership,
     guides,
     identity,
     inbox,
@@ -265,11 +266,11 @@ def remember_browser(resp, key):
     return resp
 
 
-def sign_in(db, req, a):
+def sign_in(db, req, a, *, operator=None):
     key, name = browser_identity(req)
-    device = accounts.bind_browser(db, a["id"], digest(key), name)
+    device = accounts.bind_browser(db, a["id"], digest(key), name, verify_attachment=bool(CREW_HOST))
     resp = redirect("/dashboard")
-    rotate(db, req, resp, uid=a["id"], device=device)
+    rotate(db, req, resp, uid=None if operator else a["id"], device=device, operator=operator)
     if CREW_HOST:
         traffic.queue_peer(db, device, req.client)
     return remember_browser(resp, key)
@@ -320,6 +321,15 @@ def login(db, req, cfg, form, verified):
     if CREW_ONLY:
         return sign_in(db, req, admins.crew_account(db, cfg, username))
     state.audit(db, username, "Signed in with administrator access")
+    if CREW_HOST:
+        # Establish LAN ownership at authentication, even if the browser goes
+        # straight to Administration. Personal suspension must not block management.
+        try:
+            personal = admins.crew_account(db, cfg, username)
+        except Problem:
+            pass
+        else:
+            return sign_in(db, req, personal, operator=username)
     resp = redirect("/dashboard")
     rotate(db, req, resp, operator=username)
     return resp
@@ -506,12 +516,17 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
         check(not path.startswith(("admin", "operator")), "Page not found.", 404)
     s = require_session(db, req, form) if post else session(db, req.cookies.get(session_cookie, ""))
     check(not (CREW_ONLY and s and s["operator"]), "Page not found.", 404)
-    if post:
-        if path == "logout":
-            db.execute("DELETE FROM sessions WHERE session_hash=?", (s["session_hash"],))
-            resp = redirect("/")
-            resp.delete_cookie(session_cookie, secure=bool(CREW_HOST))
-            return resp
+    if post and path == "logout":
+        if s["device"] is not None:
+            if CREW_HOST:
+                # Supply a fresh observed endpoint even if the initial login
+                # request expired while waiting for the meter.
+                traffic.queue_peer(db, s["device"], req.client, authenticated=False)
+            device_ownership.remove(db, s["device"])
+        db.execute("DELETE FROM sessions WHERE session_hash=?", (s["session_hash"],))
+        resp = redirect("/")
+        resp.delete_cookie(session_cookie, secure=bool(CREW_HOST))
+        return resp
     if readonly and (not s or (s["operator"] and path == "dashboard" and s["device"] is None)):
         raise NeedsWrite
     if not s:
@@ -536,14 +551,14 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
         return redirect("/dashboard")
     if op and path == "dashboard" and not post:
         # Operator access survives a patrol change or a personal quota suspension.
-        # Register a personal device only on an actual visit to My usage.
+        # A new patrol or a recovery session may still need a personal device.
         try:
             a = admins.crew_account(db, cfg, op)
         except Problem as exc:
             return page("usage_unavailable", **ctx, message=exc.message)
         if s["device"] is None:
             key, name = browser_identity(req)
-            device = accounts.bind_browser(db, a["id"], digest(key), name)
+            device = accounts.bind_browser(db, a["id"], digest(key), name, verify_attachment=bool(CREW_HOST))
             db.execute(
                 "UPDATE sessions SET device=? WHERE session_hash=?", (device, s["session_hash"])
             )
@@ -559,7 +574,7 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                           (s["device"], req.client.host, s["device"], time.time()-traffic.PEER_SECONDS)).fetchone():
             if readonly:
                 raise NeedsWrite
-            traffic.queue_peer(db, s["device"], req.client)
+            traffic.queue_peer(db, s["device"], req.client, authenticated=False)
     if path in ("dashboard", "device-address", "accept", "device") and s and s["device"]:
         ctx["address_state"] = traffic.device_status(db, s["device"], req.client.host if req.client else "")
     if path == "device-address" and not post:
@@ -819,12 +834,11 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             return redirect("/dashboard?devices=1#devices")
         device = db.execute(
             "SELECT * FROM devices WHERE id=? AND account=? AND revoked=0",
-            (form.get("id"), a["id"]),
+            (s["device"] if form.get("id") == "current" else form.get("id"), a["id"]),
         ).fetchone()
         check(device, "Unknown device.", 404)
         if action == "forget":
-            db.execute("UPDATE devices SET revoked=1 WHERE id=?", (device["id"],))
-            db.execute("DELETE FROM sessions WHERE device=?", (device["id"],))
+            device_ownership.remove(db, device["id"])
         elif action == "name":
             db.execute(
                 "UPDATE devices SET name=? WHERE id=?",

@@ -130,6 +130,37 @@ CREATE TABLE IF NOT EXISTS traffic_links (
     vlan INTEGER NOT NULL, mac TEXT NOT NULL, address TEXT NOT NULL,
     UNIQUE(vlan,mac), UNIQUE(vlan,address)
 );
+-- Order authenticated sign-ins independently of clock changes and delayed
+-- observations. Dashboard refreshes reuse the last sign-in's sequence.
+CREATE TABLE IF NOT EXISTS device_signins (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    device INTEGER NOT NULL UNIQUE REFERENCES devices ON DELETE CASCADE
+);
+-- Retain the last verified owner per attachment for this patrol, even when
+-- the address is released. Only traffic_links can supply an internet grant.
+CREATE TABLE IF NOT EXISTS device_owners (
+    vlan INTEGER NOT NULL, mac TEXT NOT NULL,
+    device INTEGER NOT NULL REFERENCES devices ON DELETE CASCADE,
+    seq INTEGER NOT NULL, released INTEGER NOT NULL DEFAULT -1,
+    PRIMARY KEY(vlan,mac)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS owner_registration ON device_owners(device);
+-- A sign-out can arrive before the observer has matched a new browser.
+-- This short-lived request can only release a registration, never grant one.
+CREATE TABLE IF NOT EXISTS device_signouts (
+    device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
+    address TEXT NOT NULL, port INTEGER NOT NULL, created INTEGER NOT NULL,
+    seq INTEGER NOT NULL, released INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS sessions_by_device ON sessions(device);
+CREATE TRIGGER IF NOT EXISTS revoke_browser_sessions
+AFTER UPDATE OF revoked ON devices WHEN NEW.revoked=1 AND OLD.revoked=0
+BEGIN
+    DELETE FROM sessions WHERE device=NEW.id;
+    DELETE FROM traffic_requests WHERE device=NEW.id;
+    UPDATE device_owners SET released=max(seq,coalesce((SELECT max(seq) FROM device_signins),0))
+        WHERE device=NEW.id AND released<seq;
+END;
 -- An owner requests a MAC. Only the meter can establish its traffic link.
 CREATE TABLE IF NOT EXISTS manual_devices (
     device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
@@ -195,7 +226,8 @@ CREATE TABLE IF NOT EXISTS device_conflicts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL, vlan INTEGER NOT NULL, mac TEXT NOT NULL,
     first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, occurrences INTEGER NOT NULL,
-    reviewed INTEGER NOT NULL DEFAULT 0, UNIQUE(kind,vlan,mac)
+    reviewed INTEGER NOT NULL DEFAULT 0, previous_account INTEGER, new_account INTEGER,
+    UNIQUE(kind,vlan,mac)
 );
 CREATE INDEX IF NOT EXISTS conflicts_by_time ON device_conflicts(last_seen);
 

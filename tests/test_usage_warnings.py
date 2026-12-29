@@ -133,7 +133,7 @@ class WarningUpgradeTests(unittest.TestCase):
         cli.backup()
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 15)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 16)
             self.assertEqual(tuple(db.execute("SELECT unsupported,last_unsupported FROM traffic_state").fetchone()),
                              (2, 0))
             usage_warnings.save(db, "editor", usage_warnings.read(db).form() | {"percent": "67"})

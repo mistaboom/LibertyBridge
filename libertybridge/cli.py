@@ -56,7 +56,9 @@ def backup():
                 for column, value in resets.items():
                     if column in columns:
                         copy.execute(f"UPDATE traffic_state SET {column}=?", (value,))
-            for table in ("device_conflicts", "recent_usage", "usage_reviews"):
+            if copy.execute("SELECT 1 FROM sqlite_master WHERE name='device_owners'").fetchone():
+                copy.execute("DELETE FROM device_owners WHERE released>=seq")
+            for table in ("device_signouts", "device_conflicts", "recent_usage", "usage_reviews"):
                 if copy.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
                     copy.execute(f"DELETE FROM {table}")
             if copy.execute("SELECT 1 FROM sqlite_master WHERE name='kernel_meter'").fetchone():

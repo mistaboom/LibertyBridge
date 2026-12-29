@@ -119,6 +119,9 @@ def close(db, cfg, operator, form):
         unassigned.clear(db)
         policy_events.clear(db)
         db.execute("DELETE FROM device_conflicts")
+        db.execute("DELETE FROM device_signouts")
+        db.execute("DELETE FROM device_owners")
+        db.execute("DELETE FROM device_signins")
         db.execute("DELETE FROM recent_usage")
         db.execute("DELETE FROM usage_reviews")
         # Preserve only the anonymous counter positions across a patrol

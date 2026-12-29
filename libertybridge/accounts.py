@@ -169,7 +169,13 @@ def require_available(user):
     return user
 
 
-def bind_browser(db, uid, browser, name):
+def bind_browser(db, uid, browser, name, *, verify_attachment=False):
+    if verify_attachment:
+        # The same cookie can return after expiry while a handoff is pending.
+        # Keep this new session separate until the observer verifies its owner.
+        db.execute("""UPDATE devices SET browser_key='verified:'||id
+                      WHERE account=? AND browser_key=? AND id IN
+                      (SELECT device FROM device_owners WHERE released<seq)""", (uid, browser))
     db.execute(
         """INSERT INTO devices(account,browser_key,name,last_login) VALUES(?,?,?,?)
             ON CONFLICT(account,browser_key) DO UPDATE SET last_login=excluded.last_login, revoked=0""",

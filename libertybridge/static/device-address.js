@@ -10,6 +10,11 @@
                 const doc = new DOMParser().parseFromString(await response.text(), "text/html");
                 const next = doc.getElementById("device-address");
                 if (next && next.dataset.state !== "waiting") {
+                    if (next.dataset.device !== notice.dataset.device) {
+                        document.getElementById("devices")?.dispatchEvent(
+                            new CustomEvent("lb:refresh", {bubbles: true})
+                        );
+                    }
                     notice.replaceWith(next);
                     return;
                 }

@@ -1,7 +1,11 @@
 """Exercise the portal end to end with independent in-process browser sessions."""
 
 import asyncio
+import importlib.util
+import itertools
 import os
+import re
+import time
 import unittest
 from collections import deque
 from datetime import UTC, datetime
@@ -10,7 +14,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from libertybridge import __version__, admins, samples, state, web
+from libertybridge import __version__, admins, live_meter, samples, state, traffic, web
 from libertybridge.billing import GB, TB, Plan
 
 ORIGIN = "http://127.0.0.1:8787"
@@ -73,12 +77,15 @@ class AdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(web.attempts)
 
 
-class PortalTests(unittest.TestCase):
+class PortalCase(unittest.TestCase):
+    portal = web
+    origin = ORIGIN
+
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=directory))
-        self.enterContext(patch.object(web, "attempts", deque()))
-        self.enterContext(patch.object(web, "enrollments", deque()))
+        self.enterContext(patch.object(self.portal, "attempts", deque()))
+        self.enterContext(patch.object(self.portal, "enrollments", deque()))
         # Hold the billing cycle fixed across requests, independent of the host clock.
         clock = self.enterContext(patch.object(state, "datetime", wraps=datetime))
         clock.now.return_value = datetime(2026, 1, 15, tzinfo=UTC)
@@ -93,14 +100,16 @@ class PortalTests(unittest.TestCase):
         self.member = self.browser()
 
     def browser(self, start="/", **options):
-        client = self.enterContext(TestClient(web.app, base_url=ORIGIN, follow_redirects=False, **options))
+        client = self.enterContext(
+            TestClient(self.portal.app, base_url=self.origin, follow_redirects=False, **options)
+        )
         page = self.get(client, start)
         self.assertIn(self.session(client)["csrf"], page.text)
         return client
 
     def session(self, client):
         with state.database() as db:
-            return web.session(db, client.cookies["lb"])
+            return self.portal.session(db, client.cookies[self.portal.session_cookie])
 
     def row(self, query, *args):
         with state.database() as db:
@@ -135,8 +144,9 @@ class PortalTests(unittest.TestCase):
         )
         return self.row("SELECT * FROM accounts WHERE id=?", uid)["person"]
 
+
+class PortalTests(PortalCase):
     def test_internet_switch_requires_password_for_every_change(self):
-        import time
         with state.database(write=True) as db:
             db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),)*2)
             db.execute("INSERT INTO policy VALUES(1,'network','10.0.0.0/24','Lab')")
@@ -157,7 +167,6 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(self.row("SELECT count(*) FROM audit WHERE event LIKE 'Requested internet mode%'")[0], 3)
 
     def test_captive_portal_toggle_and_live_status_do_not_change_internet_mode(self):
-        import time
         from libertybridge import portal_settings
 
         url = "/admin/captive-portal"
@@ -217,8 +226,6 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(self.row("SELECT mode FROM portal_settings")[0], "off")
 
     def test_signed_profile_receives_only_verified_live_service_usage(self):
-        import time
-        from libertybridge import traffic, live_meter
         uid = self.join(self.member)
         self.approve(uid)
         device = self.session(self.member)["device"]
@@ -251,8 +258,8 @@ class PortalTests(unittest.TestCase):
         self.assertIn("assigned,steam,101,202", self.get(self.admin, "/admin/traffic.csv").text)
 
     def test_personal_domains_and_admin_review_are_isolated(self):
-        import time
-        from libertybridge import traffic,live_meter,policy_events
+        from libertybridge import policy_events
+
         uid = self.join(self.member)
         self.approve(uid)
         device = self.session(self.member)["device"]
@@ -613,8 +620,6 @@ class PortalTests(unittest.TestCase):
         self.assertNotIn("over allowance", self.get(self.admin, path).text)
 
     def test_shared_warning_workflow_with_two_administrators(self):
-        import re
-
         from libertybridge import recent_usage
 
         path = "/admin/inbox"
@@ -812,8 +817,6 @@ class PortalTests(unittest.TestCase):
         self.assertEqual(self.get(self.admin, f"/record/{uid}/1.pdf").content, pdf)
 
     def linked_crew(self, peer=("192.168.3.12", 2345), mac="00:00:5e:00:53:01", **profile):
-        from libertybridge import traffic
-
         client = self.browser(client=peer)
         self.approve(self.join(client, **profile))
         device = self.session(client)["device"]
@@ -824,7 +827,7 @@ class PortalTests(unittest.TestCase):
         return client
 
     def test_manual_admin_device_uses_personal_account_and_same_form(self):
-        from libertybridge import manual_devices, traffic
+        from libertybridge import manual_devices
 
         peer = ("192.168.3.14", 2347)
         client = self.browser(client=peer)
@@ -1581,7 +1584,6 @@ class PortalTests(unittest.TestCase):
         self.get(self.member, "/dashboard")
 
     def test_management_header_and_shared_personal_dashboard(self):
-        import time
         with state.database(write=True) as db:
             db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),)*2)
         public = self.get(self.member, "/").text
@@ -1654,3 +1656,256 @@ class PortalTests(unittest.TestCase):
         # Re-enabling administration requires a new sign-in for this user.
         self.assertIsNone(self.session(self.member))
         self.get(self.member, "/admin", "/")
+
+
+class DeviceOwnershipTests(PortalCase):
+    """Independent HTTPS browsers, with LAN observations supplied by the test."""
+
+    host = "192.168.3.2"
+    origin = f"https://{host}"
+    console = (4, "00:00:5e:00:53:01", "192.168.3.10")
+    phone = (4, "00:00:5e:00:53:02", "192.168.3.11")
+    tablet = (4, "00:00:5e:00:53:03", "192.168.3.12")
+    laptop = (4, "00:00:5e:00:53:04", "192.168.3.13")
+
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, LB_CREW_HOST=self.host, LB_WEB_ADMIN="1"))
+        spec = importlib.util.spec_from_file_location("libertybridge.lan_test", web.__file__)
+        self.portal = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.portal)
+        self.peers = {}
+        self.ports = itertools.count(41000)
+        # PortalCase opens the administrator and first crew browser, in that order.
+        self.initial_devices = iter((self.console, self.phone))
+        super().setUp()
+        with state.database(write=True) as db:
+            db.execute("INSERT INTO policy VALUES(1,'network','192.168.3.0/24','Lab')")
+            db.execute("UPDATE traffic_state SET mode='quota',requested='quota',capture=?,controller=?",
+                       (int(time.time()),) * 2)
+        self.approve(self.join(self.member))
+        self.observe()
+
+    def browser(self, device=None):
+        vlan, mac, address = device or next(self.initial_devices)
+        client = (address, next(self.ports))
+        self.peers[client] = vlan, mac
+        return super().browser(client=client)
+
+    def observe(self):
+        with state.database(write=True) as db:
+            traffic.match_peers(db, self.peers, *traffic.policy(db))
+
+    def sign_in(self, username, client=None):
+        client = client or self.browser(self.laptop)
+        self.post(client, "/login", "/dashboard", username=username, password=PASSWORD)
+        self.get(client, "/dashboard")
+        self.observe()
+        return client
+
+    def check_access(self, expected):
+        expected_accounts = {key: self.session(client)["account"] for key, client in expected.items()}
+        with state.database() as db:
+            cfg, policy = state.config(db), traffic.policy(db)
+            self.assertEqual(set(traffic.allowed(db, cfg, *policy)), set(expected))
+            owners = traffic.bindings(db, cfg, *policy)
+            self.assertEqual({key: account["account"] for key, (_, account) in owners.items()},
+                             expected_accounts)
+
+    def download(self, amount):
+        with state.database(write=True) as db:
+            cfg, policy = state.config(db), traffic.policy(db)
+            owners = traffic.bindings(db, cfg, *policy)
+            live_meter.record(db, cfg, {(*self.laptop, "steam"): (0, amount)}, *policy, owners)
+
+    def check_dashboard(self, client, count, downloaded):
+        page = self.get(client, "/dashboard").text
+        self.assertEqual(len(re.findall(r'id="device-\d+"', page)), count)
+        self.assertIn("This device", page)
+        self.assertIn(f"Downloads <b>{state.volume(downloaded)}</b>", page)
+        return page
+
+    def test_sign_out_ends_every_browser_on_only_the_shared_device(self):
+        first = self.sign_in("morgan")
+        device = self.session(first)["device"]
+        self.post(first, "/device", "/dashboard", action="name", id=device, name="Shared laptop")
+        self.download(5 * GB)
+        self.post(first, "/device", "/dashboard", action="pause", id=device)
+        second = self.sign_in("morgan")
+        self.check_access({self.phone: self.member})
+        self.assertNotEqual(first.cookies[self.portal.device_cookie],
+                            second.cookies[self.portal.device_cookie])
+        for browser in (first, second):
+            page = self.check_dashboard(browser, 2, 5 * GB)
+            self.assertIn("Shared laptop", page)
+            self.assertIn("5.00 GB this cycle", page)
+        self.assertNotIn(self.laptop[1].upper(), self.get(self.admin, "/admin/inbox").text)
+        self.post(second, "/device", "/dashboard", action="resume", id=device)
+        self.check_access({self.phone: self.member, self.laptop: first})
+        self.post(second, "/logout", "/")
+        for browser in (first, second):
+            self.get(browser, "/dashboard", "/")
+        self.observe()
+        self.check_access({self.phone: self.member})
+        self.assertNotIn("Shared laptop", self.check_dashboard(self.member, 1, 5 * GB))
+
+    def test_transfer_ends_old_sessions_preserves_both_histories_and_notifies(self):
+        tablet = self.browser(self.tablet)
+        self.approve(self.join(tablet, username="tom", first_name="Tom",
+                               last_name="Rivers", typed="Tom Rivers"))
+        first = self.sign_in("morgan")
+        second = self.sign_in("morgan")
+        self.download(5 * GB)
+        stale = {"csrf": self.session(first)["csrf"]}
+        other = self.browser(self.laptop)
+        self.post(other, "/login", 401, username="tom", password="")
+        self.observe()
+        other_devices = {self.phone: self.member, self.tablet: tablet}
+        self.check_access({**other_devices, self.laptop: first})
+        self.sign_in("tom", other)
+        self.check_response(first.post("/logout", data=stale), 403)
+        for browser in (first, second):
+            self.get(browser, "/dashboard", "/")
+        self.observe()
+        self.check_access({**other_devices, self.laptop: other})
+        self.assertIn(self.laptop[1].upper(), self.get(self.admin, "/admin/inbox").text)
+        self.download(2 * GB)
+        self.check_dashboard(self.member, 1, 5 * GB)
+        self.check_dashboard(tablet, 2, 2 * GB)
+        # Reusing the original browser cookie requires a fresh sign-in.
+        self.sign_in("morgan", first)
+        self.get(other, "/dashboard", "/")
+        self.check_access({**other_devices, self.laptop: first})
+        self.check_dashboard(first, 2, 5 * GB)
+        self.check_dashboard(tablet, 1, 2 * GB)
+
+    def test_sign_out_before_second_browser_match_releases_the_verified_owner(self):
+        first = self.sign_in("morgan")
+        second = self.browser(self.laptop)
+        self.post(second, "/login", "/dashboard", username="morgan", password=PASSWORD)
+        self.post(second, "/logout", "/")
+        self.observe()
+        self.get(first, "/dashboard", "/")
+        self.check_access({self.phone: self.member})
+        self.sign_in("morgan", first)
+        self.check_access({self.phone: self.member, self.laptop: first})
+
+    def test_late_observation_cannot_undo_sign_out_from_the_verified_browser(self):
+        first = self.sign_in("morgan")
+        second = self.browser(self.laptop)
+        self.post(second, "/login", "/dashboard", username="morgan", password=PASSWORD)
+        self.post(first, "/logout", "/")
+        self.observe()
+        self.get(second, "/dashboard", "/")
+        self.check_access({self.phone: self.member})
+
+    def test_session_expiry_keeps_network_access_until_explicit_removal(self):
+        browser = self.sign_in("morgan")
+        session = self.session(browser)
+        with state.database(write=True) as db:
+            db.execute("UPDATE sessions SET expires=0 WHERE session_hash=?", (session["session_hash"],))
+        self.get(browser, "/dashboard", "/")
+        self.check_access({self.phone: self.member, self.laptop: self.member})
+        self.post(self.member, "/device", "/dashboard", action="forget", id=session["device"])
+        self.check_access({self.phone: self.member})
+
+    def test_pending_new_owner_cannot_use_the_previous_owners_allowance(self):
+        first = self.sign_in("morgan")
+        applicant = self.browser(self.laptop)
+        uid = self.join(applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.observe()
+        self.get(first, "/dashboard", "/")
+        self.assertIn("Pending approval", self.get(applicant, "/dashboard").text)
+        self.check_access({self.phone: self.member})
+        self.approve(uid)
+        self.check_access({self.phone: self.member, self.laptop: applicant})
+
+    def test_administrator_sign_out_keeps_other_management_devices(self):
+        self.get(self.admin, "/dashboard")
+        self.post(self.admin, "/accept", "/dashboard", version="1", agree="yes",
+                  method="typed", typed="Test Operator")
+        # The first browser opens Administration directly without visiting My usage.
+        first = self.browser(self.laptop)
+        self.post(first, "/login", "/dashboard", **self.admin_login)
+        self.get(first, "/admin")
+        self.observe()
+        second = self.sign_in(self.admin_login["username"])
+        self.post(second, "/logout", "/")
+        self.get(first, "/admin", "/")
+        self.get(self.admin, "/admin")
+        self.check_access({self.phone: self.member, self.console: self.admin})
+
+    def test_reauthentication_wins_over_an_earlier_queued_handoff(self):
+        returning = self.sign_in("morgan")
+        original = self.session(returning)
+        with state.database(write=True) as db:
+            db.execute("UPDATE sessions SET expires=0 WHERE session_hash=?", (original["session_hash"],))
+        self.get(returning, "/")
+        intervening = self.browser(self.laptop)
+        self.join(intervening, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.sign_in("morgan", returning)
+        self.get(intervening, "/dashboard", "/")
+        self.check_access({self.phone: self.member, self.laptop: returning})
+        self.assertNotEqual(self.session(returning)["device"], original["device"])
+        self.assertEqual(self.row("SELECT occurrences FROM device_conflicts WHERE kind='owner'")[0], 2)
+
+    def test_delayed_browser_cannot_undo_a_newer_login_even_after_a_refresh(self):
+        older = self.browser(self.laptop)
+        self.join(older, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        endpoint, attachment = self.peers.popitem()
+        newer = self.sign_in("morgan")
+        with state.database(write=True) as db:
+            db.execute("DELETE FROM traffic_requests")
+        self.peers[endpoint] = attachment
+        self.get(older, "/dashboard")
+        self.observe()
+        self.get(older, "/dashboard", "/")
+        self.check_access({self.phone: self.member, self.laptop: newer})
+        self.assertIn(self.laptop[1].upper(), self.get(self.admin, "/admin/inbox").text)
+
+    def test_old_signout_observed_after_new_login_cannot_disconnect_the_new_owner(self):
+        first = self.browser(self.laptop)
+        self.join(first, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.post(first, "/logout", "/")
+        endpoint, attachment = self.peers.popitem()
+        newer = self.sign_in("morgan")
+        self.peers[endpoint] = attachment
+        self.observe()
+        self.check_access({self.phone: self.member, self.laptop: newer})
+
+    def test_this_device_form_still_works_after_the_observer_merges_browsers(self):
+        first = self.sign_in("morgan")
+        second = self.browser(self.laptop)
+        self.post(second, "/login", "/dashboard", username="morgan", password=PASSWORD)
+        page = self.get(second, "/dashboard").text
+        self.assertIn('name="id" value="current"', page)
+        self.observe()
+        self.post(second, "/device", "/dashboard", action="name", id="current", name="Test laptop")
+        self.assertIn("Test laptop", self.check_dashboard(first, 2, 0))
+        self.post(second, "/device", "/dashboard", action="forget", id="current")
+        for browser in (first, second):
+            self.get(browser, "/dashboard", "/")
+        self.check_access({self.phone: self.member})
+
+    def test_one_account_can_keep_several_devices_and_remove_one_remotely(self):
+        tablet = self.sign_in("morgan", self.browser(self.tablet))
+        laptop = self.sign_in("morgan")
+        extra_browser = self.sign_in("morgan")
+        self.check_access({self.phone: self.member, self.tablet: tablet, self.laptop: laptop})
+        self.check_dashboard(self.member, 3, 0)
+        self.post(tablet, "/device", "/dashboard", action="forget", id=self.session(laptop)["device"])
+        for browser in (laptop, extra_browser):
+            self.get(browser, "/dashboard", "/")
+        self.check_access({self.phone: self.member, self.tablet: tablet})
+        self.check_dashboard(tablet, 2, 0)
+
+    def test_reused_ip_does_not_merge_unrelated_devices_or_end_their_sessions(self):
+        laptop = self.sign_in("morgan")
+        other = self.browser((*self.tablet[:2], self.laptop[2]))
+        self.join(other, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.observe()
+        self.assertIsNotNone(self.session(laptop))
+        self.assertIsNone(self.row("SELECT 1 FROM device_conflicts WHERE kind='owner'"))
+        self.post(other, "/logout", "/")
+        self.get(laptop, "/dashboard")
+        self.observe()
+        self.check_access({self.phone: self.member, self.laptop: laptop})
