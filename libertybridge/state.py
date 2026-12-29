@@ -82,7 +82,6 @@ def init():
                     db.execute(f"ALTER TABLE {table} ADD COLUMN {col} TEXT NOT NULL DEFAULT ''")
             db.execute("ALTER TABLE settings ADD COLUMN services TEXT NOT NULL DEFAULT '[]'")
             db.execute("ALTER TABLE settings ADD COLUMN ipconfig TEXT")
-            db.execute("UPDATE settings SET services=?", (site.DEFAULT_SERVICES,))
             db.execute("DELETE FROM sessions WHERE operator IS NOT NULL")
             db.execute("DROP TABLE IF EXISTS tickets")
             current = db.execute("SELECT * FROM terms ORDER BY version DESC LIMIT 1").fetchone()
@@ -178,10 +177,11 @@ def init():
 
             migrate_archives(db)
         if not db.execute("SELECT 1 FROM settings").fetchone():
-            vessel = "Crew network"
+            # Defaults apply only when there is no installation to preserve.
+            vessel = site.DEFAULT_VESSEL
             db.execute(
-                "INSERT INTO settings(id,vessel,plan,services,patrol_started) VALUES(1,?,?,?,?)",
-                (vessel, json.dumps(asdict(Plan())), "[]", now()),
+                "INSERT INTO settings(id,vessel,plan,patrol_started) VALUES(1,?,?,?)",
+                (vessel, json.dumps(asdict(Plan())), now()),
             )
             db.execute("INSERT INTO terms VALUES(1,?,?,?)", (vessel, DEFAULT_TERMS, now()))
 

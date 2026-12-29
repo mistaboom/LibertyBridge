@@ -1,8 +1,8 @@
-# Dell capacity test · 28 December 2026
+# Debian 13 capacity test · 28 December 2026
 
-**Keep the current Dell for the 140-person cutter trial.** The portal and accounting work fit comfortably on this machine. The most noticeable delay is when everyone signs in at once. The forwarding limit depends heavily on packet size. Test both physical ports off the ship's network before putting this machine inline.
+The benchmark host supported the simulated 140-person workload. The most noticeable delay came when everyone signed in at once. Forwarding performance depends heavily on packet size. Test both physical ports in isolation before putting an appliance inline.
 
-The test host was the Debian 13 Dell OptiPlex Tower 7010 with an i5-13500, 14 cores, 20 hardware threads, 15,685 MiB of usable RAM and NVMe storage. The original application was commit `01e0fce`. The comparison runs used successive 0.11 builds. A normal user ran all loads against synthetic data on the SSD. The test portal listened only on loopback. Isolated Linux network namespaces provided the virtual switch, router, bridge and endpoints.
+The Debian 13 test host had an i5-13500, 14 cores, 20 hardware threads, 15,685 MiB of usable RAM and NVMe storage. The original application was commit `01e0fce`. The comparison runs used successive 0.11 builds. A normal user ran all loads against synthetic data on the SSD. The test portal listened only on loopback. Isolated Linux network namespaces provided the virtual switch, router, bridge and endpoints.
 
 ## What the crew would notice
 

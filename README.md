@@ -2,11 +2,11 @@
 
 LibertyBridge 0.15 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
 
-[Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Dell stress tests](docs/performance.md) · [Inline deployment plan](docs/inline.md)
+[Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Stress tests](docs/performance.md) · [Inline deployment plan](docs/inline.md)
 
 ## Using the onboard portal
 
-Open [LibertyBridge](https://172.16.0.4/) from the onboard LAN. Everyone uses the same sign-in form. Verify the [onboard certificate](docs/tls.md) first. On the prepared Debian laptop, this command opens a fresh Firefox ESR window with that issuer trusted only inside the disposable profile.
+Open the appliance’s HTTPS address from the onboard LAN. Find the address with `ip -br -4 address` at the Debian console and [verify the onboard certificate](docs/tls.md) before signing in. On a workstation with a [local Firefox trust profile](docs/tls.md#device-trust), you can use the optional launcher.
 
 ```sh
 bash tools/open-onboard.sh
@@ -20,19 +20,19 @@ bash tools/open-onboard.sh
 6. Under **Network**, review all routed local prefixes and the infrastructure bypass list. Edits affect live measurement when the monitor is enabled.
 7. [Captive portal prompts](docs/operations.md#captive-portal) are optional. Set the scope under **Network → Captive portal**. They run on untagged and single-tag private IPv4 networks during **Enforce quotas**, including new VLANs. Direct HTTPS access works in every mode.
 
-The prepared laptop stores the SSH target under `local/ssh-target`. The optional, untracked `tools/local-known-hosts` pins this Dell's public key on the setup laptop. For another installation pass `user@host` as the first argument and verify the SSH host key. Never put the Debian password in the crew portal.
+For SSH recovery, pass `user@host` to `bash tools/open-preview.sh` or save the destination in `local/ssh-target`. Verify the SSH host key. The optional, untracked `tools/local-known-hosts` pins it for the saved destination. Keep the Debian password out of the crew portal.
 
 ### Crew data guides
 
-[Data tips](https://172.16.0.4/tips) works before sign-in, with no internet connection. Choose a device, game launcher or media app. Each guide labels the settings that follow you across networks and lists what to restore ashore. The optional sources open external sites.
+**Data tips** works before sign-in, with no internet connection. Choose a device, game launcher or media app. Each guide labels the settings that follow you across networks and lists what to restore ashore. The optional sources open external sites.
 
 ### Understanding usage
 
 - **My usage** shows your balance, uploads, downloads and next reset. Expand **Usage stats** for your own billing graph and one ranked list for the cycle. [Internet traffic estimates](docs/monitoring.md#how-service-and-site-estimates-work) show separate shares for apps and sites, network owners, protocols and unclassified traffic. Local traffic stays out of usage. **Your devices** contains device controls. **Onboard services** opens by default when links are configured.
-- [Overview](https://172.16.0.4/admin) compares recorded vessel usage with even pace across the ISP plan. Hover, tap, use the arrow keys or expand **Daily figures**. **Live traffic this cycle** includes aggregate estimates and an hourly CSV. See [how attribution works](docs/monitoring.md#reading-the-dashboard).
+- **Overview** compares recorded vessel usage with even pace across the ISP plan. Hover, tap, use the arrow keys or expand **Daily figures**. **Live traffic this cycle** includes aggregate estimates and an hourly CSV. See [how attribution works](docs/monitoring.md#reading-the-dashboard).
 - In **Accounts**, [review earlier unassigned usage](docs/operations.md#assigning-earlier-usage) before attributing it to anyone. It already counts toward the vessel total. Signing in never moves earlier usage automatically.
 - [Policy alerts](docs/monitoring.md#policy-alerts) shows administrators substantial transfers associated with listed adult or gambling domains. These estimates require human review. A separate weekly job refreshes the [domain catalog](docs/domain-sources.md) automatically.
-- [Network → Infrastructure bypass list](https://172.16.0.4/admin/network#bypass) maintains labeled server and container MACs. Management IP and DNS changes remain separate.
+- **Network → Infrastructure bypass list** maintains labeled server and container MACs. Management IP and DNS changes remain separate.
 - **Appliance health** shows the provider clock, synchronization status, latest snapshot, disk space and database usage.
 
 ## Data plan
@@ -55,7 +55,7 @@ The billing clock uses UTC timestamps converted to the provider’s time zone, i
 
 ## Accounts and agreements
 
-- Only people requesting internet access need accounts. Configure the vessel name and public onboard links in **Vessel & services**. The current directory includes Jellyfin and ship information. New installations start with a blank directory. Existing DNS, TLS and service permissions still apply.
+- Only people requesting internet access need accounts. Configure the vessel name and public onboard links in **Vessel & services**. New installations use the fictional name **Cutter Harbor Star** and an empty directory. Set the name before enrollment. Upgrades retain saved names, links and signed agreements. Existing DNS, TLS and service permissions still apply.
 - First and last names are required. Middle names are optional and appear on signatures and approval records. Duplicate review uses the first and last names, even if the applicant leaves the middle name blank. Compare the full name with the ID in person. The system has no ID image or number field. Names with similar spelling, aliases or name changes can evade automatic matching. An operator must confirm identity. Select a separate identity only for a genuine namesake.
 - Manual addition and forgotten passwords use a ten-minute setup code issued after an ID check. Successful redemption signs out other devices and keeps the original usage. Manual creation still requires a signature and approval. Suspend access to revoke a member's sessions and device registrations.
 - Review the [draft agreement and its references](docs/agreement.md) before operational use. Typed names or pointer strokes are stored with the terms version, acceptance time and approval record. PDF receipts contain a hash of the terms. Publishing new terms requires signatures again. The signature is a record of acceptance without a signing certificate.

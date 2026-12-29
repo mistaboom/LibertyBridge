@@ -1,6 +1,6 @@
 # Internet controls and traffic monitoring
 
-Open [Administration](https://172.16.0.4/admin). The **Internet mode** menu in the administrator’s top bar shows the last confirmed mode. Expand it, select a different mode and confirm with **your current administrator password**, including when returning to Monitor only. A request is distinct from a confirmed change. Wait for the updated status. If the worker is offline, verify at the console.
+Open **Administration** on the [verified portal](tls.md). The **Internet mode** menu in the administrator’s top bar shows the last confirmed mode. Expand it, select a different mode and confirm with **your current administrator password**, including when returning to Monitor only. A request is distinct from a confirmed change. Wait for the updated status. If the worker is offline, verify at the console.
 
 | Mode | Effect on forwarded internet traffic |
 | --- | --- |
@@ -8,7 +8,7 @@ Open [Administration](https://172.16.0.4/admin). The **Internet mode** menu in t
 | **Enforce quotas** | Permit configured infrastructure and matched, active devices with current signed terms and a positive shared balance or an unlimited allowance. Count both upload and download. |
 | **Block all internet** | Stop external IP traffic on both bridge ports, including administrator devices, unlimited accounts and infrastructure. |
 
-The local network list determines what remains local. The router and switches enforce existing isolation. Keep every routed local prefix in **Network → Unmetered networks**, including management and local IPv6 ranges. Check native and tagged access after any topology change. Never create a second path around the bridge. The [one-cable recovery procedure](inline.md#emergency-bypass-with-one-cable) can restore connectivity independently of the Dell.
+The local network list determines what remains local. The router and switches enforce existing isolation. Keep every routed local prefix in **Network → Unmetered networks**, including management and local IPv6 ranges. Check native and tagged access after any topology change. Never create a second path around the bridge. The [one-cable recovery procedure](inline.md#emergency-bypass-with-one-cable) can restore connectivity even if the appliance loses power.
 
 ## Reading the dashboard
 
@@ -54,11 +54,11 @@ Run `sudo /usr/local/sbin/libertybridge coverage` on the appliance for a two-min
 
 **Recorded protocol evidence** combines each protocol across networks, including rows outside the top ten. These subtotals already count toward network and protocol usage. Adding them to the four groups would count those bytes twice. App and site rows retain only the more specific label, so the subtotals can understate total use of a protocol.
 
-On the prepared laptop, `bash tools/upload-portal.sh --monitor-update --coverage` runs this check after an authorized [monitor update](operations.md#portal-updates-and-the-test-lab). It keeps the terminal open during the sample. Judge coverage over several periods of normal use. Connections already open at restart may have missed their original handshake.
+On a configured workstation, `bash tools/upload-portal.sh --monitor-update --coverage` runs this check after an authorized [monitor update](operations.md#portal-updates-and-the-test-lab). It keeps the terminal open during the sample. Judge coverage over several periods of normal use. Connections already open at restart may have missed their original handshake.
 
 ## Policy alerts
 
-Open [Policy alerts](https://172.16.0.4/admin/alerts) as an administrator. A listed adult or gambling domain requires at least **64 KiB downloaded on one connection** before an alert appears. A DNS lookup, blocked DNS response or handshake alone creates no entry. HTTP needs a successful 200 or 206 response. TLS needs a visible server name and subsequent data exchange. UDP relies on a recent matching DNS answer and two-way traffic resembling QUIC, which is less certain.
+Open **Administration → Policy alerts**. A listed adult or gambling domain requires at least **64 KiB downloaded on one connection** before an alert appears. A DNS lookup, blocked DNS response or handshake alone creates no entry. HTTP needs a successful 200 or 206 response. TLS needs a visible server name and subsequent data exchange. UDP relies on a recent matching DNS answer and two-way traffic resembling QUIC, which is less certain.
 
 The page shows the latest 250 groups in 15-minute windows, including the domain, evidence type, download volume, VLAN and matched account and device or unmatched local IP. Groups expire after 30 days or at patrol closure, whichever comes first. The oldest can expire sooner at the 20,000-group limit. An embedded resource, background process or shared address can produce a misleading result. A transfer does not establish intent or what anyone viewed. Review the notice and crew agreement before enrollment.
 

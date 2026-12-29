@@ -1,10 +1,22 @@
 """Reusable portal directory validation and form round trips."""
 
 import json
+import os
 import unittest
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from libertybridge.site import DEFAULT_SERVICES, edit_services, load_services
+from libertybridge import state
+from libertybridge.ipconfig import IPConfig
+from libertybridge.site import edit_services, load_services
+
+SAMPLE_SERVICES = json.dumps(
+    [
+        {"title": "Media", "url": "https://media.example.test/", "icon": "play"},
+        {"title": "Library", "url": "https://library.example.test/", "icon": "info"},
+    ]
+)
 
 
 def modify(items, operation, index=0, **fields):
@@ -16,9 +28,72 @@ def modify(items, operation, index=0, **fields):
     return load_services(edit_services(items, form))
 
 
+class SiteInstallationTests(unittest.TestCase):
+    def setUp(self):
+        work = self.enterContext(TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=work))
+
+    def test_fresh_site_has_no_links_or_pending_network_change(self):
+        state.init()
+        with state.database() as db:
+            cfg = state.config(db)
+            self.assertEqual(cfg["vessel"], "Cutter Harbor Star")
+            self.assertEqual(cfg["terms"]["vessel"], cfg["vessel"])
+            self.assertEqual(cfg["services"], [])
+            self.assertIsNone(cfg["ipconfig"])
+            self.assertIsNone(db.execute("SELECT 1 FROM policy").fetchone())
+
+    def test_pre_directory_upgrade_does_not_inject_links(self):
+        with state.database(write=True) as db:
+            db.executescript((state.HERE / "schema.sql").read_text())
+            db.execute("INSERT INTO settings(id,vessel,plan) VALUES(1,'Test Cutter','{}')")
+            db.execute("INSERT INTO terms VALUES(1,'Test Cutter','Custom terms',?)", (state.now(),))
+            db.execute("PRAGMA user_version=1")
+        state.init()
+        with state.database() as db:
+            cfg = state.config(db)
+            self.assertEqual(cfg["vessel"], "Test Cutter")
+            self.assertEqual(cfg["terms"]["body"], "Custom terms")
+            self.assertEqual(cfg["services"], [])
+            self.assertIsNone(cfg["ipconfig"])
+
+    def test_upgrade_and_restart_preserve_configuration_and_signed_records(self):
+        state.init()
+        draft = IPConfig(mode="static", address="192.0.2.8", prefix=24, dns1="192.0.2.53")
+        with state.database(write=True) as db:
+            db.execute(
+                "UPDATE settings SET vessel='Test Cutter', services=?, ipconfig=?, plan=?",
+                (SAMPLE_SERVICES, draft.to_json(), json.dumps({"users": 80})),
+            )
+            db.execute("UPDATE terms SET vessel='Test Cutter', body='Custom terms'")
+            db.execute(
+                """INSERT INTO accounts(
+                       id,patrol,username,name_key,full_name,first_name,last_name,status,created
+                   ) VALUES(1,1,'casey','casey test','Casey Test','Casey','Test','active',?)""",
+                (state.now(),),
+            )
+            db.execute(
+                "INSERT INTO acceptance VALUES(1,1,?,'typed','Casey Test',?)",
+                (state.now(), b"synthetic document"),
+            )
+            before = db.execute("SELECT * FROM acceptance").fetchall()
+            db.execute("PRAGMA user_version=10")
+        state.init()
+        state.init()
+        with state.database() as db:
+            cfg = state.config(db)
+            self.assertEqual(cfg["vessel"], "Test Cutter")
+            self.assertEqual(cfg["terms"]["body"], "Custom terms")
+            self.assertEqual(cfg["terms"]["version"], 1)
+            self.assertEqual(cfg["services"], load_services(SAMPLE_SERVICES))
+            self.assertEqual(cfg["ipconfig"], draft)
+            self.assertEqual(cfg["plan"].users, 80)
+            self.assertEqual(db.execute("SELECT * FROM acceptance").fetchall(), before)
+
+
 class ServiceTests(unittest.TestCase):
     def setUp(self):
-        self.items = load_services(DEFAULT_SERVICES)
+        self.items = load_services(SAMPLE_SERVICES)
 
     def test_paths_and_display_hosts_round_trip(self):
         items = modify(
@@ -120,7 +195,7 @@ class ServiceTemplateTests(unittest.TestCase):
         self.assertIn('name="previous_title" value="&lt;b&gt;Library&lt;/b&gt;"', editor)
         self.assertNotIn('value="down"', editor)
         self.assertNotIn('value="up"', editor)
-        cfg["services"] = load_services(DEFAULT_SERVICES)
+        cfg["services"] = load_services(SAMPLE_SERVICES)
         editor = env.get_template("site.html").render(
             cfg=cfg, terms={"version": 2}, action=lambda name: name
         )

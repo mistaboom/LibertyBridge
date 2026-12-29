@@ -5,12 +5,7 @@ import re
 from ipaddress import ip_address, ip_network
 from urllib.parse import urlsplit, urlunsplit
 
-DEFAULT_SERVICES = json.dumps(
-    [
-        {"title": "Jellyfin", "url": "https://jellyfin.waesche.net/", "icon": "play"},
-        {"title": "Ship information", "url": "https://info.waesche.net/", "icon": "info"},
-    ]
-)
+DEFAULT_VESSEL = "Cutter Harbor Star"
 
 _LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _LAN_RANGES = tuple(map(ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7")))

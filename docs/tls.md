@@ -1,10 +1,10 @@
 # Direct LAN HTTPS
 
-The appliance serves the [crew portal](https://172.16.0.4/) and [admin console](https://172.16.0.4/admin) on the current Dell. Another installation uses the IPv4 address of its chosen LAN interface. No public name, external proxy, DNS rewrite or internet connection is needed.
+Use `https://<LAN-IP>/` for the crew portal. When LAN administration is enabled, use `https://<LAN-IP>/admin`. Replace `<LAN-IP>` with the address of the selected interface. No public name, external proxy, DNS rewrite or internet connection is needed.
 
 ## Setup
 
-Install the application and bootstrap the administrator as described in the [README](../README.md). Use a stable management address. Confirm the correct adapter and check that TCP ports 80 and 443 are free. Substitute the LAN interface name on this appliance.
+Install the application and bootstrap the administrator as described in the [README](../README.md). Use a DHCP reservation for a stable address on a new Debian installation, or keep an existing static configuration. Confirm the correct adapter and check that TCP ports 80 and 443 are free. Substitute the LAN interface name on this appliance.
 
 ```sh
 ip -br -4 address
@@ -27,7 +27,7 @@ sudo openssl x509 -in /etc/libertybridge-crew/current/root.crt -noout -dates -fi
 sudo cat /etc/libertybridge-crew/current/root.crt
 ```
 
-The prepared laptop has the public certificate in `local/libertybridge-root.crt` and the DER equivalent in `local/libertybridge-root.cer`. From the project folder, `bash tools/open-onboard.sh` launches the admin page with a disposable Firefox ESR profile seeded with this public issuer. This leaves system and everyday browser trust settings alone. The laptop-specific profile, URL and SSH target stay outside the source archive.
+For an optional Firefox ESR launcher, place a copy of a dedicated NSS certificate database (`cert9.db`) trusting the verified public issuer in `local/onboard-nss.db`. Put the appliance’s HTTPS URL in `local/admin-url`. From the project folder, `bash tools/open-onboard.sh` opens it with a disposable profile. The launcher leaves system and everyday browser trust settings alone. Keep all installation-specific files outside version control.
 
 ## Renewal and recovery
 

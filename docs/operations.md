@@ -1,6 +1,6 @@
 # Operating LibertyBridge
 
-Use [HTTPS administration](https://172.16.0.4/admin) on the LAN after [verifying the certificate](tls.md). The standalone local listener on `127.0.0.1:8787` is also available through the SSH recovery tunnel. Both endpoints use the same persistent administrator accounts.
+Open **Administration** on the LAN portal after [verifying the certificate](tls.md). The standalone local listener on `127.0.0.1:8787` is also available through the SSH recovery tunnel. Both endpoints use the same persistent administrator accounts.
 
 ## Finding your way around
 
@@ -13,6 +13,12 @@ Administrators can open **Administration** from the top bar and return with **My
 | Activity | Overview, Policy alerts |
 | People | Accounts, Administrators, Patrol |
 | Settings | Data plan, Network, Vessel & services, Agreement |
+
+## First installation
+
+Start Debian 13 with DHCP on the management interface. A DHCP reservation keeps the HTTPS address stable. LibertyBridge leaves Debian networking in place, including any existing static address and resolver. On the **Network** page, the form shows a saved draft first, then the installed settings when the host supports inspection. Otherwise it starts at DHCP with blank address and DNS fields. This fallback does not create a draft or apply network changes.
+
+New databases use the fictional vessel **Cutter Harbor Star** and an empty service directory. In **Vessel & services**, set the vessel name and add only the links intended for public access. Review **Data plan** and **Agreement** before inviting crew. Software upgrades preserve existing names, links, network drafts, agreement versions and signatures.
 
 ## Devices without a browser
 
@@ -35,33 +41,35 @@ Review **Network → Device addresses** before enforcement. The default warns us
 
 ## Captive portal
 
-The manual entry point is [https://172.16.0.4/](https://172.16.0.4/) on this Dell. Use the configured LAN address on another appliance. It works without internet access, including when an allowance is exhausted. Verify [device trust](tls.md#device-trust) before signing in. A device that cannot verify the certificate may suppress the sign-in window. Never enter credentials through a certificate warning.
+For manual sign-in, enter the appliance’s HTTPS address in a browser. It works without internet access, including when an allowance is exhausted. Verify [device trust](tls.md#device-trust) before signing in. A device that cannot verify the certificate may suppress the sign-in window. Never enter credentials through a certificate warning.
 
 Open **Administration → Network → Captive portal**. Choose **Off**, **Test one device** or **On for all devices** and confirm with your administrator password. This setting controls prompts independently of internet access. **Monitor only** and **Block all internet** keep prompts inactive. In **Enforce quotas**, only devices without a current grant or infrastructure exception are prompted. Allow a few seconds for a change to reach the bridge.
 
 ### Testing a prompt
 
 1. Leave UniFi Hotspot, External Portal Server and RADIUS off. Keep the existing DHCP service and onboard DNS. Check direct HTTPS from the crew Wi-Fi and confirm that the crew internet path crosses the bridge. Keep separate management access available.
-2. Use a downstream phone without a current grant on Default, Admin or another private IPv4 VLAN. Turn off cellular data during the test. For **Test one device**, turn off fixed and rotating private addresses, use the built-in hardware MAC and enter that MAC in the test field. The scope limits prompts only. **Enforce quotas affects every device aboard**, including devices outside that test.
+2. Use a downstream phone without a current grant on an intended private IPv4 network. Turn off cellular data during the test. For **Test one device**, turn off fixed and rotating private addresses, use the built-in hardware MAC and enter that MAC in the test field. The scope limits prompts only. **Enforce quotas affects every device aboard**, including devices outside that test.
 3. During a supervised test, switch **Internet mode → Enforce quotas** and wait for confirmation. Reconnect the phone to Wi-Fi. If no sign-in window appears, try `http://192.0.2.1/` in a browser that permits plain HTTP. This documentation address tests the redirect without DNS. Expect an empty redirect to the configured HTTPS address. The HTTPS portal also works directly. Some systems suppress prompts or require a working DNS answer for their connectivity check.
 4. Sign in, satisfy any agreement and approval requirements, and visit **My usage**. Wait a few seconds for the LAN match and grant. Verify internet access and the absence of further redirects. A prompt cannot approve an account, replenish an allowance or bypass a hardware address check.
 5. Return to **Monitor only** to restore unrestricted forwarding. Choosing **Off** under Captive portal stops discovery while leaving the current internet policy intact.
 
 ### Adding a VLAN
 
-Every single VLAN tag on the downstream trunk follows the same prompt and enforcement policy. Keep the VLAN on the path through the bridge. Use nonoverlapping private IPv4 subnets, provide local DNS and allow the new VLAN to reach the portal on TCP 443. No LibertyBridge VLAN list or management IP per VLAN is needed. Add the subnet to **Unmetered networks** when other routed clients should have pre-login access to services hosted on it. UniFi continues to enforce VLAN isolation.
+Every single VLAN tag on the downstream trunk follows the same prompt and enforcement policy. Keep the VLAN on the path through the bridge. Use nonoverlapping private IPv4 subnets, provide local DNS and allow the new VLAN to reach the portal on TCP 443. No LibertyBridge VLAN list or management IP per VLAN is needed. Add the subnet to **Unmetered networks** when other routed clients should have pre-login access to services hosted on it. The router and switches still enforce VLAN isolation.
 
 ### Optional DHCP discovery
 
-The bridge handles HTTP checks locally with no UniFi changes. For clients that trust the private issuer and support [captive portal discovery](https://www.rfc-editor.org/rfc/rfc8910.html#section-2.1), a DHCP server can also advertise the local [HTTPS API](https://www.rfc-editor.org/rfc/rfc8908.html). Some clients require a hostname or a publicly trusted certificate and will ignore a private IP endpoint.
+The bridge handles HTTP checks locally without changing the router configuration. For clients that trust the private issuer and support [captive portal discovery](https://www.rfc-editor.org/rfc/rfc8910.html#section-2.1), a DHCP server can also advertise the local [HTTPS API](https://www.rfc-editor.org/rfc/rfc8908.html). Some clients require a hostname or a publicly trusted certificate and will ignore a private IP endpoint.
 
-In **UniFi Network → Settings → Networks**, select the crew network (Default on this Dell). Under DHCP service management, add a [custom DHCP option](https://help.ui.com/hc/en-us/articles/360012097513-UniFi-DHCP-Server) with code **114**, type **String** and value `https://172.16.0.4/captive-portal/api`. Use the exact API address shown on the Network page for this installation. Apply it only to the intended network, then renew the test device's DHCP lease. The option advertises the API to all clients on that network. Leave it unset during Monitor only or remove it when ending the test. Keep UniFi's [external portal](https://help.ui.com/hc/en-us/articles/45781275306519-Authorize-Hotspot-Guests-from-an-External-Portal) off to avoid a separate sign-in and authorization step.
+On the DHCP server for the crew network, add option **114** as a string. Copy the exact HTTPS API URL from **Administration → Network → Captive portal**. Apply it only to the intended network, then renew the test device’s lease. The option advertises the API to all clients on that network. Leave it unset during Monitor only or remove it when ending the test.
+
+For example, in **UniFi Network → Settings → Networks**, select the crew network and add the [custom DHCP option](https://help.ui.com/hc/en-us/articles/360012097513-UniFi-DHCP-Server) under DHCP service management. Keep UniFi's [external portal](https://help.ui.com/hc/en-us/articles/45781275306519-Authorize-Hotspot-Guests-from-an-External-Portal) off to avoid a separate sign-in and authorization step.
 
 ## Crew data guides
 
-Share [Data tips](https://172.16.0.4/tips) before crew members sign in. The guide loads entirely from the appliance. Only the optional **Sources** links need internet access. The page also preserves the provider reset time and your configured onboard services.
+Share the **Data tips** link (`/tips`) on the LAN portal before crew members sign in. The guide loads entirely from the appliance. Only the optional **Sources** links need internet access. The page also preserves the provider reset time and your configured onboard services.
 
-Direct links open the [iPhone and iPad](https://172.16.0.4/tips#iphone), [Android](https://172.16.0.4/tips#android), [Windows](https://172.16.0.4/tips#windows), [Mac](https://172.16.0.4/tips#mac), [PC games](https://172.16.0.4/tips#games), [consoles](https://172.16.0.4/tips#consoles) and [video and chat](https://172.16.0.4/tips#media) instructions. Select **Expand all** to review a guide in full. Without scripting the links move to the corresponding article in a continuous page.
+To link directly to a guide, append `#iphone`, `#android`, `#windows`, `#mac`, `#games`, `#consoles` or `#media` to the Data tips URL. Select **Expand all** to review a guide in full. Without scripting the links move to the corresponding article in a continuous page.
 
 The iPhone checklist covers Low Data Mode and the separate device-wide iCloud Backup switch. Remind crew that disabling backups puts new changes at risk and that removing cloud files can cause data loss. Review **Back ashore** to restore backups, sync and automatic updates. The guide does not change settings on anyone’s device.
 
@@ -99,11 +107,17 @@ This helper supports a single ifupdown management stanza with ordinary resolver 
 
 ## Portal updates and the test lab
 
+For a published release, use **Administration → Overview → Software updates**. Review the version and expected interruption before confirming. Keep independent management access and a verified backup. After the portal restarts, return to Overview to check the result. For an existing installation without the updater, follow the [verified release installation guide](release-install.md).
+
+### Manual maintenance from source
+
+Use the following tools only from a trusted, authenticated checkout. These developer commands run code from the local checkout and bypass the release download and signature checks.
+
 Schema 11 adds captive portal settings and temporary discovery observations. Upgrades start with prompts off. Existing browser links, manual registrations, allowances and signatures remain in place. Backups omit discovery observations and reset prompts to Off on the copy. Use the **portal and monitor update** below on a commissioned appliance.
 
-For a portal-only update on the prepared laptop, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
+For a portal-only update on a configured workstation, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 
-For a **portal and monitor update** on an already commissioned bridge, coordinate a maintenance window in **Monitor only**. Keep a separate backup before a schema change. Leave the internet mode unchanged until the command finishes. From the prepared laptop, run
+For a **portal and monitor update** on an already commissioned bridge, coordinate a maintenance window in **Monitor only**. Keep a separate backup before a schema change. Leave the internet mode unchanged until the command finishes. From the workstation, run
 
 ```sh
 bash tools/upload-portal.sh --monitor-update
@@ -113,7 +127,7 @@ This Monitor only update requires healthy HTTPS, active workers, matching servic
 
 For updates during **Enforce quotas**, keep that mode selected and use `bash tools/upload-portal.sh --quota-update`. The bridge first saves and verifies **Block all internet** across all VLANs, including infrastructure. Onboard management remains available. Only then can workers stop. The installer verifies both workers, the portal services and the kernel block before restoring quota enforcement. A failed upgrade can leave the bridge in Block all internet. Resolve the fault, verify worker health and explicitly restore enforcement from Administration.
 
-Both local commands work from a tested checkout without a GitHub release. The [on-appliance installer for verified release bundles](release-install.md) uses the same mode checks and maintenance lock. A future release client is responsible for downloading and authenticating the bundle. Neither path changes UniFi settings.
+The [verified release installer](release-install.md) uses the same mode checks and maintenance lock as the worker update commands. Both leave the router configuration alone.
 
 If interrupted, check both workers and the portal using [Routine checks](#routine-checks). A failed update can leave the new release installed. Verify the release and schema before any rollback. Use the [full maintenance procedure](#updates-and-stopping-services) when service definitions change and the [commissioning procedure](monitoring.md#installation-and-recovery) for an inactive or new bridge.
 
@@ -127,7 +141,7 @@ Run the [virtual lab](lab.md) separately as an ordinary user. Its account and us
 
 ```sh
 sudo /usr/local/sbin/libertybridge status
-systemctl is-active libertybridge.service libertybridge-backup.timer libertybridge-network.socket libertybridge-crew.service libertybridge-redirect.service libertybridge-tls.timer
+systemctl is-active libertybridge.service libertybridge-backup.timer libertybridge-network.socket libertybridge-update.socket libertybridge-crew.service libertybridge-redirect.service libertybridge-tls.timer
 systemctl list-timers libertybridge-backup.timer libertybridge-tls.timer libertybridge-catalog.timer --no-pager
 timedatectl show -p Timezone -p NTPSynchronized
 sudo journalctl -u libertybridge.service -u libertybridge-backup.service -n 40 --no-pager
@@ -198,7 +212,7 @@ Open **Patrol archives** and download the ZIP to a protected location. Compare i
 
 ## Export current signed agreements
 
-The console export contains one PDF per current signed version and an `index.csv` with acceptance and approval data and SHA-256 hashes. It includes pending, denied and approved records from the open patrol. Use a private directory on the Dell for a manual export. The archive is **unencrypted**. This example uses a unique output directory and only publishes the ZIP after success.
+The console export contains one PDF per current signed version and an `index.csv` with acceptance and approval data and SHA-256 hashes. It includes pending, denied and approved records from the open patrol. Use a private directory on the appliance for a manual export. The archive is **unencrypted**. This example uses a unique output directory and only publishes the ZIP after success.
 
 ```sh
 (
@@ -216,8 +230,8 @@ Automatic archival to an Unraid share is not connected. Configure a restricted s
 
 ## Updates and stopping services
 
-Run the tests from the new checkout, make a private snapshot and retain a separate copy before any schema change. Run `sudo bash deploy/install.sh` from a trusted checkout. It preserves the database and retains the previous release via `/opt/libertybridge/previous`. A code rollback may also require restoring a matching database.
+For manual maintenance from an authenticated checkout, run the tests, make a private snapshot and retain a separate copy before any schema change. Run `sudo bash deploy/install.sh` from a trusted checkout. It preserves the database and retains the previous release via `/opt/libertybridge/previous`. A code rollback may also require restoring a matching database.
 
-On a commissioned bridge, first follow [the maintenance procedure](monitoring.md#installation-and-recovery). Stop both traffic workers and the catalog timer. Check for an active catalog update and let it finish. Stop the portal with `sudo systemctl disable --now libertybridge-tls.timer libertybridge-crew.service libertybridge.service libertybridge-backup.timer libertybridge-network.socket`. To resume this configured installation run `sudo systemctl enable --now libertybridge-tls.timer libertybridge-network.socket libertybridge.service libertybridge-crew.service libertybridge-backup.timer`. Data stays in place. Use the [LAN setup command](tls.md) on a new installation. On an inline bridge, run the commissioning step again to restore the workers and timer.
+On a commissioned bridge, first follow [the maintenance procedure](monitoring.md#installation-and-recovery). Stop both traffic workers and the catalog timer. Check for an active catalog update and let it finish. Wait for any active software update to finish. Stop the portal with `sudo systemctl disable --now libertybridge-tls.timer libertybridge-crew.service libertybridge.service libertybridge-backup.timer libertybridge-network.socket libertybridge-update.socket`. To resume this configured installation run `sudo systemctl enable --now libertybridge-tls.timer libertybridge-network.socket libertybridge-update.socket libertybridge.service libertybridge-crew.service libertybridge-backup.timer`. Data stays in place. Use the [LAN setup command](tls.md) on a new installation. On an inline bridge, run the commissioning step again to restore the workers and timer.
 
 The portal uses twelve-hour crew web sessions and four-hour administrator sessions. Each portal process has 35 shared slots per rolling minute for failed or in-progress sign-ins, registrations and protected actions. Successful sign-ins, registrations and setup-code redemptions release their slots after commit. Most password-confirmed administrative changes still count for the full minute. New registrations also have a separate ceiling of 180 submissions per minute, including successes. This accommodates an initial 140-person enrollment with room for retries. A burst of errors can delay other users for up to a minute. Review [the load tests](performance.md) when sizing another installation. Administrator accounts survive crew patrol changes. Use the Administrators page to disable former operators.
