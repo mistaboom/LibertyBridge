@@ -1,8 +1,14 @@
 # LibertyBridge
 
-LibertyBridge 0.15 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
+LibertyBridge 0.16 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
 
 [Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Stress tests](docs/performance.md) · [Inline deployment plan](docs/inline.md)
+
+## Install and update
+
+Use a dedicated Debian 13 machine set up for DHCP. Download [the installer](https://github.com/mistaboom/LibertyBridge/releases/latest/download/libertybridge-install.py) from the [latest signed release](https://github.com/mistaboom/LibertyBridge/releases/latest) and follow the [installation guide](docs/release-install.md). It covers first setup, offline installation and upgrading an older appliance. Setup leaves the host network in place and keeps bridge commissioning separate.
+
+For later updates, open **Administration → Overview → Software updates**. Check for a new version, review the expected interruption and confirm with your administrator password. Updates keep the existing vessel, service links, accounts, signatures, plan and management settings. No GitHub login is needed on the appliance.
 
 ## Using the onboard portal
 
@@ -65,10 +71,11 @@ The billing clock uses UTC timestamps converted to the provider’s time zone, i
 
 ## Software and tests
 
-For a new, dedicated Debian 13 host, use a trusted checkout and the standard Debian packages. Run the test command as an unprivileged user.
+For development, use a trusted checkout and the standard Debian packages. Run the tests as an unprivileged user. Enable the [local publication checks](docs/updates.md) in each checkout before committing. Start with `deploy/install.sh` only on a fresh host.
 
 ```sh
-sudo apt-get install --no-install-recommends python3-fastapi python3-uvicorn python3-argon2 python3-jinja2 python3-reportlab fonts-dejavu-core python3-httpx tzdata openssl iproute2 ca-certificates publicsuffix
+bash tools/enable-public-checks.sh
+sudo apt-get install --no-install-recommends python3-fastapi python3-uvicorn python3-argon2 python3-jinja2 python3-reportlab fonts-dejavu-core python3-httpx tzdata openssl iproute2 nftables ca-certificates publicsuffix
 python3 -B -m unittest discover -s tests -v
 sudo bash deploy/install.sh
 sudo /usr/local/sbin/libertybridge bootstrap-admin  # First installation only

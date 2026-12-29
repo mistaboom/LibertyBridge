@@ -5,10 +5,14 @@
 set -euo pipefail
 [[ $EUID != 0 && $# == 0 ]] || exit 2
 cd "$(dirname "$(realpath "$0")")/.."
+# Docker masks individual proc entries. Reuse only the disposable container's
+# read-only process view when a nested proc mount is unavailable.
+proc=(--proc /proc)
+if [[ -f /.dockerenv ]]; then proc=(--ro-bind /proc /proc); fi
 env -i PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/bin LANG=C.UTF-8 bwrap \
     --unshare-all --uid 0 --gid 0 --die-with-parent \
     --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
-    --tmpfs /usr/local/sbin --tmpfs /usr/sbin --dev /dev --proc /proc \
+    --tmpfs /usr/local/sbin --tmpfs /usr/sbin --dev /dev "${proc[@]}" \
     --dir /run/systemd/system --dir /etc/systemd/system --dir /tmp --dir /stage \
     --ro-bind "$PWD/deploy" /source/deploy --ro-bind "$PWD/libertybridge" /source/libertybridge \
     --chdir /stage /bin/bash -se <<'LAB'

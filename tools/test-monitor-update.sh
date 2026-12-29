@@ -7,10 +7,14 @@ cd "$(dirname "$(realpath "$0")")/.."
 work=$(mktemp -d)
 trap 'rm -r -- "$work"' EXIT
 LIBERTYBRIDGE_DATA="$work" python3 -B -c 'from libertybridge import state; state.init()'
+# Docker masks individual proc entries. Reuse only the disposable container's
+# read-only process view when a nested proc mount is unavailable.
+proc=(--proc /proc)
+if [[ -f /.dockerenv ]]; then proc=(--ro-bind /proc /proc); fi
 env -i PATH=/usr/bin:/bin LANG=C.UTF-8 bwrap --unshare-all --uid 0 --gid 0 \
     --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
     --bind "$work" /var/lib/libertybridge \
-    --dev /dev --proc /proc --tmpfs /usr/local --tmpfs /usr/sbin --tmpfs /etc --tmpfs /tmp \
+    --dev /dev "${proc[@]}" --tmpfs /usr/local --tmpfs /usr/sbin --tmpfs /etc --tmpfs /tmp \
     --ro-bind "$PWD/libertybridge" /source/libertybridge \
     --ro-bind "$PWD/tools/upload-portal.sh" /checkout/tools/upload-portal.sh \
     --ro-bind "$PWD/deploy" /source/deploy --chdir /checkout /bin/bash -se <<'LAB'
