@@ -86,13 +86,38 @@ grep -q 'nftables' /tmp/packages
 test -e /tmp/socket-enabled
 key=/etc/libertybridge-updates/release-signing.pub
 socket=/etc/systemd/system/libertybridge-update.socket
+updater=/etc/systemd/system/libertybridge-update@.service
 cmp deploy/release-signing.pub "$key"
 cmp deploy/libertybridge-update.socket "$socket"
+cmp deploy/libertybridge-update@.service "$updater"
+if grep -Eq '^User=' "$updater"; then exit 2; fi
+grep -qx 'NoNewPrivileges=yes' "$updater"
 test ! -e /etc/libertybridge-ports
 test ! -e /etc/libertybridge-crew
 if grep -E 'monitor|controller|crew|redirect' /tmp/actions; then exit 2; fi
 sha256sum -c /tmp/network
 echo 'PASS  A clean Debian setup installs the portal and updater without changing networking'
+
+# Recreate the stock 0.16.0 and 0.17.0 unit. Preflight must leave it in place.
+sed '/^Type=exec$/a User=root' deploy/libertybridge-update@.service >/tmp/old-updater
+cp /tmp/old-updater "$updater"
+: >/tmp/actions
+bash deploy/install-updater.sh --check
+cmp /tmp/old-updater "$updater"
+test ! -s /tmp/actions
+chmod 0666 "$updater"
+if bash deploy/install-updater.sh --install; then exit 2; fi
+chmod 0644 "$updater"
+echo '# customized' >>"$updater"
+if bash deploy/install-updater.sh --install; then exit 2; fi
+grep -qx '# customized' "$updater"
+test ! -s /tmp/actions
+cp /tmp/old-updater "$updater"
+bash deploy/install-updater.sh --install
+cmp deploy/libertybridge-update@.service "$updater"
+bash deploy/install-updater.sh --install
+test "$(cat /tmp/actions)" = daemon-reload
+echo 'PASS  Upgrade only the original updater service and reload once'
 
 dir=/opt/libertybridge
 original=$(readlink "$dir/current")
@@ -119,7 +144,7 @@ echo 'PASS  Reject mismatched keys, changed modes and incomplete bridges before 
 
 # Adopt a deployment predating the updater. Retain local settings, then update
 # again with a configured updater without re-installing its service or key.
-rm "$socket" "$key" /etc/systemd/system/libertybridge-update@.service /tmp/socket-enabled
+rm "$socket" "$key" "$updater" /tmp/socket-enabled
 db "db.execute(\"UPDATE settings SET vessel='Test Cutter'\")"
 echo 'iface lan0 inet static' >/etc/network/interfaces
 mkdir /etc/libertybridge-crew

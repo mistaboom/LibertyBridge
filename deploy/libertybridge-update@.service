@@ -3,7 +3,6 @@ Description=Verify and apply a LibertyBridge software release
 
 [Service]
 Type=exec
-User=root
 WorkingDirectory=/opt/libertybridge/current
 ExecStart=/usr/bin/python3 -B -s -E -m libertybridge.update_service
 StandardInput=socket

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Only install missing updater files. A different trust key or customized unit
-# requires explicit local review before the portal or workers are interrupted.
+# Install missing files and migrate only known stock updater units. Check for
+# local changes before the portal or workers are interrupted.
 set -euo pipefail
 [[ $EUID == 0 && $# == 1 && ( $1 == --check || $1 == --install ) ]] || exit 2
 cd "$(dirname "$(realpath "$0")")/.."
@@ -10,6 +10,9 @@ units=/etc/systemd/system
 key=release-signing.pub
 socket=libertybridge-update.socket
 service=libertybridge-update@.service
+# With NoNewPrivileges, explicitly setting User=root on Debian 13 can prevent
+# runuser from switching to the service account. Use the system default instead.
+previous_service=9a925f92bb442ec3b0baddfbf9fd8864174b167be9ebe4bc81a979e0870ce3b5
 
 fail() { echo "Check the LibertyBridge updater file or directory: $1" >&2; exit 1; }
 for dir in "$keys" "$units"; do
@@ -20,21 +23,30 @@ for dir in "$keys" "$units"; do
     fi
 done
 openssl pkey -pubin -in "deploy/$key" -noout || fail "deploy/$key"
-missing=()
+pending=()
 for path in "$keys/$key" "$units/$socket" "$units/$service"; do
     source="deploy/${path##*/}"
     [[ -f $source && ! -L $source && ! -L $path ]] || fail "$path"
     if [[ -e $path ]]; then
-        [[ -f $path && $(stat -c %u:%g:%a "$path") == 0:0:644 ]] &&
-            cmp -s "$source" "$path" || fail "$path"
-    else
-        missing+=("$path")
+        [[ -f $path && $(stat -c %u:%g:%a "$path") == 0:0:644 ]] || fail "$path"
+        if cmp -s "$source" "$path"; then continue; fi
+        [[ $path == "$units/$service" &&
+           $(sha256sum "$path" | cut -d' ' -f1) == "$previous_service" ]] || fail "$path"
     fi
+    pending+=("$path")
 done
 if [[ $1 == --check ]]; then exit 0; fi
-if (( ${#missing[@]} )); then
-    for path in "${missing[@]}"; do
-        install -D -m 0644 "deploy/${path##*/}" "$path"
+if (( ${#pending[@]} )); then
+    for path in "${pending[@]}"; do
+        if [[ -e $path ]]; then
+            replacement=$(mktemp "$units/.libertybridge-update.XXXXXXXX")
+            trap 'rm -f -- "$replacement"' EXIT
+            install -m 0644 "deploy/${path##*/}" "$replacement"
+            mv -Tf "$replacement" "$path"
+            trap - EXIT
+        else
+            install -D -m 0644 "deploy/${path##*/}" "$path"
+        fi
     done
     systemctl daemon-reload
 fi

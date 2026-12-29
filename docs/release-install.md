@@ -38,6 +38,19 @@ An upgrade retains the database, previous signatures, service directory, vessel 
 
 After installation, check the version in Overview and the [portal and worker health](operations.md#routine-checks). Run `systemctl is-active libertybridge-update.socket` to check the updater. An interrupted quota update can leave internet access blocked. Verify both workers, the database, installed version and confirmed mode before restoring quotas. Keep the previous code and a matching database backup together when planning recovery.
 
+### If the updater cannot switch accounts
+
+On Debian 13, the original v0.16.0 and v0.17.0 updater may stop before reading the internet mode. Check `sudo journalctl -b -u 'libertybridge-update@*.service'` for both `runuser: cannot set user id: Operation not permitted` and `Unable to read the installed internet mode.` This check runs before the backup or any service restart.
+
+Inspect `systemctl cat libertybridge-update@.service` and review any local changes first. For the original unit with `User=root`, run `sudo systemctl edit libertybridge-update@.service` and save this override above the comment marking the end of the edit area.
+
+```ini
+[Service]
+User=
+```
+
+The empty setting restores the system service default so the installer can switch to the LibertyBridge account. Leave `NoNewPrivileges=yes` enabled. Check for updates again and retry. The [signed terminal installer](#start-with-a-verified-release) can also run outside the affected service.
+
 ## Local release interface
 
 The installer and the appliance update service share `deploy/apply-release.sh`. The caller must authenticate the entire release **before** running any bundled code. Use a private, root-owned staging directory containing the complete `deploy/` and `libertybridge/` trees. Only root-owned regular files and directories without group or public write access are accepted.

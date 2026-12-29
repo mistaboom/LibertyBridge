@@ -178,8 +178,11 @@ def _observe_ports(ports, stop):
                     uploaded += up
                     downloaded += down
             if time.monotonic() - last_log > 300:
-                LOG.info("Classified packet copies since start: up=%d down=%d capture_drops=%d unsupported=%d",
-                         uploaded, downloaded, last_drops, last_bad)
+                reasons = ""
+                if last_bad:
+                    reasons = "".join(f" {key}={n}" for key, n in sorted(source.unsupported_reasons.items()))
+                LOG.info("Classified packet copies since start: up=%d down=%d capture_drops=%d unsupported=%d%s",
+                         uploaded, downloaded, last_drops, last_bad, reasons)
                 last_log = time.monotonic()
     finally:
         source.close()

@@ -344,9 +344,11 @@ class AccountingTests(unittest.TestCase):
 
         def poll(networks, delay):
             clock.time.return_value, source.unsupported = next(samples)
+            source.unsupported_reasons = {"short_ipv4": source.unsupported}
             with state.database() as db:
                 reports.append(tuple(db.execute("SELECT unsupported,last_unsupported FROM traffic_state").fetchone()))
             if clock.time.return_value == 1004:
+                clock.monotonic.return_value = 301
                 stop.set()
             return ()
 
@@ -356,7 +358,9 @@ class AccountingTests(unittest.TestCase):
         self.enterContext(patch.object(catalog, "Index"))
         self.enterContext(patch.object(runtime.Ports, "load", return_value=PORTS))
         self.enterContext(patch.object(runtime, "Observer", return_value=source))
-        runtime.observe(PORTS, stop)
+        with self.assertLogs(runtime.LOG, "INFO") as logs:
+            runtime.observe(PORTS, stop)
+        self.assertIn("unsupported=3 short_ipv4=3", logs.output[-1])
         self.assertEqual(reports, [(2, 0), (2, 0), (3, 1001), (3, 1001), (5, 1003)])
         with state.database() as db:
             row = db.execute("SELECT unsupported,last_unsupported,capture FROM traffic_state").fetchone()

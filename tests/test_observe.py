@@ -196,6 +196,7 @@ class ObserverTests(unittest.TestCase):
                                       (7, MAC, CLIENT, "unknown_udp"): (40, 0),
                                       (7, MAC, CLIENT, "unknown"): (40, 0)})
             self.assertEqual(self.observe.unsupported, 1)
+            self.assertEqual(self.observe.unsupported_reasons, {"short_ipv4": 1})
             with patch(__name__ + ".LOCAL", (*LOCAL, ip_network(peer))):
                 self.assertEqual(self.read(upload, download), {})
             self.assertEqual(check.call_count, 2)
@@ -232,6 +233,22 @@ class ObserverTests(unittest.TestCase):
         })
         self.assertEqual(self.observe.packets, 6)
         self.assertEqual(self.observe.unsupported, 2)
+        self.assertEqual(self.observe.unsupported_reasons, {"stacked_vlan": 1, "reserved_vlan": 1})
+
+    def test_frame_diagnostics_are_bounded_and_never_include_packet_data(self):
+        v4, *rest = packet(data=b"ignored")
+        v6, *_ = packet(client="2001:db8:1::3", remote="2001:db8:2::4")
+        invalid = [
+            v4[:10], v4[:14] + b"\x44" + v4[15:], v4[:16] + bytes(2) + v4[18:],
+            v6[:51], v6[:-10], v6[:14] + b"\x40" + v6[15:], v6[:18] + bytes(2) + v6[20:],
+        ]
+        self.assertFalse(self.read(*[(frame, *rest) for frame in invalid]))
+        self.assertEqual(self.observe.unsupported_reasons, {
+            "short_ethernet": 1, "invalid_ipv4_header": 1, "invalid_ipv4_length": 1,
+            "short_ipv6": 2, "invalid_ipv6_header": 1, "zero_ipv6_payload": 1,
+        })
+        self.assertEqual(self.observe.unsupported, len(invalid))
+        self.assertFalse(self.observe.events or self.observe.attachments or self.observe.peers())
 
     def test_two_sided_only_forwarded_and_exclude_own(self):
         self.start(router="wan", local_macs=(OTHER.upper(),))
@@ -582,6 +599,7 @@ class ObserverTests(unittest.TestCase):
         self.read(drops=3)
         self.assertEqual(self.observe.drops, 10)
         self.assertEqual(self.observe.unsupported, 2)
+        self.assertEqual(self.observe.unsupported_reasons, {"short_vlan_metadata": 1, "short_header": 1})
         self.assertEqual(self.observe.packets, 1)
         self.observe.close()
         self.observe._sockets[0].close.assert_called_once()

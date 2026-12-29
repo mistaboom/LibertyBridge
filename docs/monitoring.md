@@ -21,7 +21,9 @@ The local network list determines what remains local. The router and switches en
 - **Unsupported frames** counts packet copies the monitor could not decode. The dashboard and console status show the cumulative count and the latest report time in UTC when known. Each new report triggers a five-minute warning about service estimates and device matches. The warning expires without clearing the count. Worker health and forwarding counters are checked separately.
 - **Counter warnings** mean the controller saw a full or replaced counter table. Check the event log and compare vessel totals with the provider. The warning count persists across worker restarts.
 
-If the unsupported count keeps rising, check the VLAN configuration and frame lengths. Stacked tags, a reserved VLAN ID or an invalid IP header can all produce the same warning. The monitor can see copies on both sides of the bridge, including attempts blocked before forwarding. A count alone cannot identify a device, determine a cause or establish missing bytes. Older databases have no report time for historical counts. On releases that used packet copies for billing, a missed billable copy could have reduced recorded usage. Upgrading preserves those totals.
+If the unsupported count keeps rising, run `sudo journalctl -u libertybridge-monitor.service -g 'Classified packet copies' -n 6`. About every five minutes the monitor logs counts since the worker started. Compare consecutive entries from the same worker. Check VLAN configuration for `stacked_vlan` or `reserved_vlan`. A `short_ipv4` or `short_ipv6` count indicates an incomplete header or fewer bytes than the IP header declared. The breakdown contains no payloads or device addresses. Older workers log only the total.
+
+The monitor can see copies on both sides of the bridge, including attempts blocked before forwarding. A count alone cannot identify a device, determine a cause or establish missing bytes. Older databases have no report time for historical counts. On releases that used packet copies for billing, a missed billable copy could have reduced recorded usage. Upgrading preserves those totals.
 
 ## How the bridge counts bytes
 

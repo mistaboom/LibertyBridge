@@ -97,10 +97,14 @@ def _resolver(networks, portal, local_macs):
     return resolve
 
 
+class _FrameError(ValueError):
+    """A fixed category for aggregate diagnostics, never packet contents."""
+
+
 def _decode(frame, vlan, down, resolve):
     """Identify the client and remote peer before looking at any TCP data."""
     if len(frame) < 14:
-        raise ValueError
+        raise _FrameError("short_ethernet")
     if frame[0] & 1 or frame[6] & 1:
         return None
     mac = bytes(frame[:6] if down else frame[6:12])
@@ -112,25 +116,33 @@ def _decode(frame, vlan, down, resolve):
         tci, ethertype = struct.unpack_from("!HH", frame, offset)
         # A single VLAN key cannot represent a stack. Never merge it into native.
         if vlan is not None or ethertype in (0x8100, 0x88A8):
-            raise ValueError
+            raise _FrameError("stacked_vlan")
         vlan = tci & 0xFFF
         offset += 4
     if vlan == 4095:
-        raise ValueError
+        raise _FrameError("reserved_vlan")
     if ethertype == 0x0800:
         version, length, fragment, protocol, src, dst = _IPV4.unpack_from(frame, offset)
         header = (version & 15) * 4
-        if version >> 4 != 4 or header < 20 or length < header or offset + length > len(frame):
-            raise ValueError
+        if version >> 4 != 4 or header < 20:
+            raise _FrameError("invalid_ipv4_header")
+        if length < header:
+            raise _FrameError("invalid_ipv4_length")
+        if offset + length > len(frame):
+            raise _FrameError("short_ipv4")
         if fragment & 0x3FFF:
             protocol = 0
     elif ethertype == 0x86DD:
         header = 40
-        if len(frame) < offset + header or frame[offset] >> 4 != 6:
-            raise ValueError
+        if len(frame) < offset + header:
+            raise _FrameError("short_ipv6")
+        if frame[offset] >> 4 != 6:
+            raise _FrameError("invalid_ipv6_header")
         length = header + struct.unpack_from("!H", frame, offset + 4)[0]
-        if (length == header and frame[offset + 6] != 59) or offset + length > len(frame):
-            raise ValueError
+        if length == header and frame[offset + 6] != 59:
+            raise _FrameError("zero_ipv6_payload")
+        if offset + length > len(frame):
+            raise _FrameError("short_ipv6")
         # Skip only bounded hop-by-hop and destination option headers. Fragments,
         # routing and unrecognized extensions remain opaque but still count.
         protocol = frame[offset + 6]
@@ -320,7 +332,8 @@ class Observer:
         self.portal = IPv4Address(portal_ip) if portal_ip is not None else None
         self.local_macs = {mac.lower() for mac in local_macs}
         self._local_sources = {bytes.fromhex(mac.replace(":", "")) for mac in self.local_macs}
-        self.drops = self.unsupported = self.packets = 0
+        self.drops = self.packets = 0
+        self.unsupported_reasons = Counter()
         self._policy_match = policy_match
         self.events = {}
         self.sites = {}
@@ -442,6 +455,10 @@ class Observer:
         return {key: value for key, (stamp, value) in self._peers.items()
                 if value is not None and now - stamp <= max_age}
 
+    @property
+    def unsupported(self):
+        return self.unsupported_reasons.total()
+
     def _record(self, totals, resolve, frame, controls, flags, sender, now):
         if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
             self.drops += 1
@@ -449,7 +466,7 @@ class Observer:
         try:
             vlan = _aux_vlan(controls)
         except struct.error:
-            self.unsupported += 1
+            self.unsupported_reasons["short_vlan_metadata"] += 1
             return
         side, _, kind = sender[:3]
         self._frame(totals, resolve, side, kind, frame, vlan, now)
@@ -470,8 +487,14 @@ class Observer:
             return
         try:
             packet = _decode(frame, vlan, down, resolve)
-        except (ValueError, struct.error):
-            self.unsupported += 1
+        except _FrameError as error:
+            self.unsupported_reasons[str(error)] += 1
+            return
+        except struct.error:
+            self.unsupported_reasons["short_header"] += 1
+            return
+        except ValueError:
+            self.unsupported_reasons["invalid_address"] += 1
             return
         if packet is None:
             return
