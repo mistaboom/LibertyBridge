@@ -70,3 +70,15 @@ class TrafficViewTests(unittest.TestCase):
         self.assertIn("1,234", page)
         self.assertIn("Usage may be understated", page)
         self.assertNotIn("Usage may be understated", self.render())
+
+    def test_internet_identity_summary_distinguishes_network_and_protocol(self):
+        from libertybridge import attribution
+
+        rows = attribution.entries({
+            "drive": (110, 290), "net_google": (50, 250), "proto_tls": (80, 120), "unknown": (40, 60)
+        })
+        html = self.render(services=rows, **attribution.coverage(rows))
+        for text in ("App or site", "40.0%", "Network only", "30.0%", "Protocol only", "20.0%",
+                     "Unclassified", "10.0%", "Google Drive", "Google network", "Encrypted traffic (TLS)"):
+            self.assertIn(text, html)
+        self.assertIn('aria-label="Internet traffic identification"', html)

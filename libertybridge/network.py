@@ -3,8 +3,8 @@
 import re
 from ipaddress import IPv4Network, IPv6Network, ip_address, ip_network
 
-# These ranges relax the prefix-length limit only. A local match always
-# requires an explicit entry in the caller's list.
+# Never infer forwarding permissions from these prefixes. They constrain LAN
+# configuration and exclude non-Internet peers from passive statistics.
 _PRIVATE = {
     4: (
         IPv4Network("10.0.0.0/8"),
@@ -23,6 +23,13 @@ _EXCLUDED = {
     ),
     6: (IPv6Network("::/96"), IPv6Network("::ffff:0:0/96"), IPv6Network("ff00::/8")),
 }
+
+
+def local_peer(peer, networks):
+    """Metering only. Include configured public LANs and routed private peers."""
+    return any(peer in prefix for prefix in networks) or any(
+        peer in prefix for prefix in _PRIVATE[peer.version]
+    )
 
 
 def canonical_mac(text: str) -> str:

@@ -6,7 +6,8 @@ import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from libertybridge import attribution, live_meter, pace, state, traffic, traffic_runtime as runtime
+from libertybridge import attribution, live_meter, pace, state, traffic
+from libertybridge import traffic_runtime as runtime
 
 CLIENT = "10.0.0.9"
 DEVICE = (7, "00:00:00:00:00:01", CLIENT)
@@ -73,6 +74,41 @@ class AccountingTests(unittest.TestCase):
             self.assertEqual(traffic.status(db,cfg,totals=True)["unassigned"],200)
             self.assertEqual(state.totals(db,cfg,1), dict(up=99,down=1))
 
+    def test_partial_evidence_reconciles_with_legacy_owner_and_unknown_bytes(self):
+        import csv
+        from io import StringIO
+
+        legacy = {"net_aws": (1, 9), "unknown": (6, 54)}
+        current = {
+            "net_aws__tls": (2, 18), "net_aws__udp": (3, 27),
+            "unknown_tcp": (4, 36), "unknown_udp": (5, 45),
+            "proto_tls": (7, 63), "youtube": (8, 72),
+        }
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            # An upgrade can change the available labels inside an existing hour.
+            for batch in (legacy, current):
+                readings = {(*DEVICE, key): pair for key, pair in batch.items()}
+                live_meter.record(db, cfg, readings, *self.policy, self.owners)
+
+        with state.database() as db:
+            totals = traffic.status(db, cfg, totals=True)
+            expected = {"classified": 80, "network": 60, "protocol": 70, "unidentified": 150}
+            self.assertEqual({key: totals[key] for key in expected}, expected)
+            self.assertEqual(totals["observed"], sum(expected.values()))
+            self.assertEqual(state.totals(db, cfg, 1), {"up": 36, "down": 324})
+            amounts = legacy | current
+            for rows in (totals["services"], attribution.usage_month(db, cfg, 1),
+                         attribution.breakdown(db, cfg, 1)[None]):
+                self.assertEqual(attribution.coverage(rows), expected)
+                self.assertCountEqual(((row.key, (row.up, row.down)) for row in rows), amounts.items())
+            exported = csv.DictReader(StringIO(traffic.export(db, cfg)))
+            self.assertCountEqual(
+                ((row["category"], row["service_estimate"], int(row["upload_bytes"]),
+                  int(row["download_bytes"])) for row in exported),
+                (("assigned", key, up, down) for key, (up, down) in amounts.items()),
+            )
+
     def test_private_mac_is_measured_but_never_granted_when_required(self):
         with state.database(write=True) as db:
             db.execute("UPDATE traffic_links SET mac='02:11:22:33:44:55'")
@@ -102,3 +138,78 @@ class AccountingTests(unittest.TestCase):
             db.execute("UPDATE traffic_state SET requested='monitor'")
         runtime.reconcile(PORTS)
         self.assertEqual(gate.apply.call_args.args[0], "monitor")
+
+    def test_app_site_and_fallbacks_reconcile_without_exposing_domains(self):
+        import sqlite3
+        from contextlib import closing
+
+        from libertybridge import cli
+
+        readings = {
+            (*DEVICE, "netflix"): (4, 80), (*DEVICE, "net_aws"): (3, 40),
+            (*DEVICE, "proto_quic"): (2, 20), (*DEVICE, "site"): (10, 100),
+            (*DEVICE, "unknown"): (1, 10),
+        }
+        for _ in range(2):
+            with state.database(write=True) as db:
+                cfg = state.config(db)
+                live_meter.record(db, cfg, readings, *self.policy, self.owners)
+                # Missing details remain in the generic bucket, e.g. after a site cap.
+                live_meter.sites(db, cfg, {(DEVICE, "example.org"): (8, 90)}, self.owners)
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            rows = attribution.usage_month(db, cfg, 1)
+            self.assertEqual({row.key: (row.up, row.down) for row in rows}, {
+                "netflix": (8, 160), "net_aws": (6, 80), "proto_quic": (4, 40),
+                "example.org": (16, 180), "site": (4, 20), "unknown": (2, 20),
+            })
+            info = traffic.status(db, cfg, totals=True)
+            expected = {"classified": 388, "network": 86, "protocol": 44, "unidentified": 22}
+            self.assertEqual(attribution.coverage(rows), expected)
+            self.assertEqual({k: info[k] for k in expected}, expected)
+            self.assertEqual(info["observed"], sum(expected.values()))
+            self.assertNotIn("example.org", str(info))
+            self.assertNotIn("example.org", traffic.export(db, cfg))
+            self.assertEqual(state.totals(db, cfg, 1), {"up": 40, "down": 500})
+            db.execute("UPDATE personal_sites SET site_up=21")
+            rows = attribution.usage_month(db, cfg, 1)
+            self.assertNotIn("example.org", {row.key for row in rows})
+            self.assertEqual(attribution.coverage(rows), expected)
+        with closing(sqlite3.connect(cli.backup())) as snapshot:
+            self.assertIsNone(snapshot.execute("SELECT * FROM personal_sites").fetchone())
+
+    def test_legacy_site_data_survives_migration_separately_from_new_measurements(self):
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            db.execute("ALTER TABLE personal_sites DROP COLUMN site_up")
+            db.execute("ALTER TABLE personal_sites DROP COLUMN site_down")
+            db.execute("INSERT INTO personal_sites VALUES(1,?,1,'example.org',2,4)", (cfg["start"],))
+            db.execute("PRAGMA user_version=8")
+            live_meter.record(db, cfg, {(*DEVICE, "unknown"): (2, 4)}, *self.policy, self.owners)
+        state.init()
+        state.init()
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 9)
+            self.assertEqual(attribution.usage_month(db, cfg, 1)[0].key, "example.org")
+            live_meter.record(db, cfg, {(*DEVICE, "site"): (3, 5)}, *self.policy, self.owners)
+            live_meter.sites(db, cfg, {(DEVICE, "example.org"): (3, 5)}, self.owners)
+            self.assertEqual(tuple(db.execute(
+                "SELECT uploaded,downloaded,site_up,site_down FROM personal_sites"
+            ).fetchone()), (2, 4, 3, 5))
+            self.assertEqual([(row.key, row.total) for row in attribution.usage_month(db, cfg, 1)],
+                             [("example.org", 8), ("unknown", 6)])
+
+    def test_site_details_never_cross_attachment_or_cycle_changes(self):
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            counts = {(DEVICE, "example.org"): (1, 10)}
+            live_meter.sites(db, cfg, counts, {})
+            self.assertFalse(live_meter.site_report(db, cfg, 1))
+            live_meter.sites(db, cfg, counts, self.owners)
+            self.assertTrue(live_meter.site_report(db, cfg, 1))
+            live_meter.sites(db, dict(cfg, start=cfg["end"]), {}, {})
+            self.assertFalse(live_meter.site_report(db, cfg, 1))
+            db.execute("UPDATE devices SET revoked=1")
+            live_meter.sites(db, cfg, counts, self.owners)
+            self.assertFalse(live_meter.site_report(db, cfg, 1))

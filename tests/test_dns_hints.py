@@ -23,6 +23,15 @@ def rr(body, kind=1, ttl=120, owner=Q, group=1):
     return owner + struct.pack("!HHIH", kind, group, ttl, len(body)) + body
 
 
+def chain(*targets):
+    owner = Q
+    records = []
+    for target in targets:
+        records.append(rr(name(target), 5, owner=owner))
+        owner = name(target)
+    return (*records, rr(PEER.packed, owner=owner))
+
+
 def message(domain=b"www.instagram.com", *, reply=False, answers=(), extra=(), kind=1, tx=123):
     flags = 0x8180 if reply else 0x0100
     header = struct.pack("!6H", tx, flags, 1, len(answers), 0, len(extra))
@@ -211,3 +220,66 @@ class DnsTests(unittest.TestCase):
             self.pair(now=401)
             self.hints.clear()
             self.assertEqual(self.hints.lookup(CLIENT, PEER, 402), "unknown")
+
+    def test_tcp_cannot_complete_a_udp_transaction(self):
+        response = message(reply=True, answers=(rr(PEER.packed),))
+        self.send(message())
+        self.hints.observe(CLIENT, RESOLVER, PORT, response, True, 2, transport=6)
+        self.assertEqual(self.hints.lookup(CLIENT, PEER, 2), "unknown")
+        self.send(response, True, 3)
+        self.assertEqual(self.hints.lookup(CLIENT, PEER, 3), "instagram")
+
+    def test_shared_delivery_does_not_override_specific_alias(self):
+        edge = b"edge.cloudfront.net"
+        self.pair(b"media.netflix.com", answers=chain(edge))
+        self.assertEqual(self.hints.lookup(CLIENT, PEER, 2), "netflix")
+        self.hints.clear()
+        self.pair(edge)
+        self.assertEqual(self.hints.lookup(CLIENT, PEER, 2), "net_cloudfront")
+
+    def test_alias_chain_requires_agreement_at_the_strongest_level(self):
+        aws = b"edge.cloudfront.net"
+        akamai = b"video.akamaized.net"
+        for domain, aliases, expected in (
+            (b"cdn.example", (aws,), "net_cloudfront"),
+            (b"cdn.example", (akamai, b"other.akamaihd.net"), "net_akamai"),
+            (b"cdn.example", (aws, akamai), "unknown"),
+            (aws, (akamai,), "unknown"),
+            (b"cdn.example", (aws, b"media.netflix.com", akamai), "netflix"),
+            (b"cdn.example", (b"media.netflix.com", aws, b"video.youtube.com"), "unknown"),
+        ):
+            with self.subTest(domain=domain, aliases=aliases):
+                self.hints.clear()
+                self.pair(domain, answers=chain(*aliases))
+                self.assertEqual(self.hints.lookup(CLIENT, PEER, 2), expected)
+
+    def test_only_reachable_aliases_count_and_expire_with_the_shortest_ttl(self):
+        edge = name(b"transient.cloudfront.net")
+        final = name(b"server.example")
+        address = ip_address("2001:db8::9")
+        self.pair(b"cdn.example", kind=28, answers=(
+            rr(edge, 5), rr(final, 5, ttl=3, owner=edge), rr(address.packed, 28, owner=final),
+            rr(name(b"foreign.akamaized.net"), 5, owner=name(b"unrelated.example")),
+        ))
+        self.assertEqual(self.hints.lookup(CLIENT, address, 3), "net_cloudfront")
+        self.assertNotIn("transient", repr(vars(self.hints)))
+        self.assertEqual(self.hints.lookup(CLIENT, address, 4), "unknown")
+        self.pair(b"cdn.example", now=5, answers=(rr(edge, 5, ttl=0), rr(PEER.packed, owner=edge)))
+        self.assertEqual(self.hints.lookup(CLIENT, PEER, 5), "unknown")
+
+    def test_shared_delivery_on_a_different_question_is_still_ambiguous(self):
+        self.pair(b"cdn.example", answers=chain(b"shared.cloudfront.net"))
+        self.pair(b"media.netflix.com", ttl=2, now=2)
+        self.assertEqual(self.hints.lookup(CLIENT, PEER, 3), "unknown")
+        self.assertEqual(self.hints.lookup(CLIENT, PEER, 4), "net_cloudfront")
+
+    def test_active_transfer_can_lose_a_hint_but_not_change_to_another_service(self):
+        self.pair(ttl=2)
+        service = self.hints.transfer(CLIENT, PEER, 1, 100)
+        self.assertEqual(service, "instagram")
+        self.pair(b"www.netflix.com", now=4)
+        service = self.hints.transfer(CLIENT, PEER, 4, 200, previous=service)
+        self.assertEqual(service, "unknown")
+        self.assertEqual(self.hints.transfer(CLIENT, PEER, 5, 20, previous=service), "unknown")
+        self.assertEqual(self.hints.transfer(CLIENT, PEER, 5, 50), "netflix")
+        self.assertEqual(self.hints.matched_bytes, 150)

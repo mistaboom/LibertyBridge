@@ -28,7 +28,7 @@
 .traffic-totals dt,.traffic-totals a{font-size:14px;color:var(--muted)}
 .traffic-totals a{color:var(--sea)}
 .traffic-totals dd{margin:4px 0 0;font-size:clamp(18px,1.8vw,21px);font-weight:700;letter-spacing:-.025em;font-variant-numeric:tabular-nums}
-.traffic-totals .line:last-child{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.traffic-totals>.line:last-child{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
 .service-summary[open]{width:100%}
 @media(max-width:850px){
  #traffic-control{max-width:none;flex:1}

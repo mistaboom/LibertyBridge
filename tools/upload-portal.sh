@@ -1,8 +1,15 @@
 #!/bin/bash
-# Install a tested portal update on the configured appliance using the existing
-# app-only installer. SSH and sudo read any required passwords from the terminal.
+# Update the portal and optionally the already-running traffic workers.
+# SSH and sudo read any required passwords from the terminal.
 set -euo pipefail
 umask 077
+coverage=no
+case "$#:${1:-}:${2:-}" in
+    0::) release=portal ;;
+    1:--monitor-update:) release=monitor ;;
+    2:--monitor-update:--coverage) release=monitor; coverage=yes ;;
+    *) echo "Usage: bash tools/upload-portal.sh [--monitor-update [--coverage]]" >&2; exit 2 ;;
+esac
 cd "$(dirname "$(realpath "$0")")/.."
 target=$(cat local/ssh-target)
 url=$(cat local/admin-url)
@@ -32,23 +39,34 @@ check_portal() {
 data = json.load(sys.stdin)
 if data.get("status") != "ok" or data.get("mode") not in ("monitor", "preview") or data.get("enforcement") is not False:
     sys.exit("Check portal health and internet mode before maintenance.")
-print(data["mode"])'
+if sys.argv[1] == "monitor" and (data["mode"] != "monitor" or data.get("monitoring") is not True):
+    sys.exit("A commissioned bridge with active monitoring in Monitor only is required.")
+print(data["mode"])' "$release"
 }
 mode=$(check_portal)
 echo "Verified onboard HTTPS. Current mode is $mode."
 # Copy only application files, never the checkout, local configuration or data.
 files=(deploy/install.sh libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql
     libertybridge/templates/*.html libertybridge/static/*.{css,js,svg})
+if [[ $release == monitor ]]; then
+    files+=(deploy/enable-monitor.sh deploy/libertybridge{,-crew,-monitor,-controller}.service)
+fi
 for file in "${files[@]}"; do [[ -f $file && ! -L $file ]]; done
 stage=$(ssh "${options[@]}" -T "$target" 'umask 077; mktemp -d /tmp/libertybridge.XXXXXXXX')
 [[ $stage =~ ^/tmp/libertybridge\.[A-Za-z0-9]{8}$ ]]
 tar -czf - "${files[@]}" | ssh "${options[@]}" -T "$target" "tar -xzf - -C '$stage'"
-# Only refresh the web release. A different schema or worker implementation
-# needs the separate commissioning procedure in the operating guide.
+# Worker updates require additional on-appliance checks before switching releases.
 remote_install=$(cat <<'REMOTE'
-set -e
+set -eu
 work=$PWD
 trap "rm -r -- $work" EXIT
+if [[ $1 == monitor ]]; then
+    sudo bash deploy/enable-monitor.sh --update
+    if [[ $2 == yes ]]; then
+        sudo /usr/local/sbin/libertybridge coverage || echo "Update complete. Coverage sample unavailable." >&2
+    fi
+    exit
+fi
 for file in libertybridge/schema.sql libertybridge/*.py; do
     case "$file" in
         libertybridge/web.py|libertybridge/charts.py|libertybridge/pace.py|libertybridge/attribution.py|libertybridge/state.py) continue ;;
@@ -59,7 +77,7 @@ sudo /usr/local/sbin/libertybridge backup
 sudo bash deploy/install.sh --app-only
 REMOTE
 )
-ssh "${options[@]}" -t "$target" "cd '$stage' && bash -ec '$remote_install'"
+ssh "${options[@]}" -t "$target" "cd '$stage' && bash -ec '$remote_install' upload '$release' '$coverage'"
 for attempt in {1..12}; do
     if [[ $(check_portal 2>/dev/null) == "$mode" ]] &&
         read_portal static/app.css > "$root/app.css" &&

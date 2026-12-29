@@ -78,7 +78,6 @@ def _parse(data, reply):
     if (
         qclass != 1
         or qtype in (0, 41, 65535)
-        or (reply and qtype not in _ADDRESS_SIZE)
         or not all(_QUERY_LABEL.fullmatch(part) for part in question.split(b"."))
     ):
         raise ValueError
@@ -101,7 +100,7 @@ def _parse(data, reply):
                 if not target or next_offset != end or owner in aliases:
                     raise ValueError
                 aliases[owner] = target, ttl
-            elif kind == qtype:
+            elif kind == qtype and kind in _ADDRESS_SIZE:
                 if size != _ADDRESS_SIZE[kind]:
                     raise ValueError
                 peer = ip_address(data[offset:end])
@@ -109,14 +108,19 @@ def _parse(data, reply):
         offset = end
     if offset != len(data):
         raise ValueError
-    if not reply or flags & 15:
+    if not reply or flags & 15 or qtype not in _ADDRESS_SIZE:
         return tx, qtype, question, (), "unknown"
 
     name = question
     limit = _MAX_TTL
     services = set()
+    networks = set()
     for _ in range(16):
-        services.add(classify.domain_service(name))
+        label = classify.domain_service(name, shared=True)
+        if classify.identification(label) == "network":
+            networks.add(label)
+        elif label != "unknown":
+            services.add(label)
         if name not in aliases:
             break
         if name in addresses:
@@ -125,8 +129,10 @@ def _parse(data, reply):
         limit = min(limit, ttl)
     else:
         raise ValueError
-    services.discard("unknown")
-    label = services.pop() if len(services) == 1 else "unknown"
+    # One service anywhere on this chain outweighs shared delivery hosts.
+    # Conflicting services must not fall back to an apparently unique CDN.
+    candidates = services or networks
+    label = candidates.pop() if len(candidates) == 1 else "unknown"
     results = [(peer, min(ttl, limit)) for peer, ttl in addresses.get(name, ()) if ttl and limit]
     return tx, qtype, question, results, label
 
@@ -144,7 +150,7 @@ class DnsHints:
     def __init__(self, on_query=None, *, track_sites=False):
         self.track_sites = track_sites
         self._on_query = on_query
-        self.queries = self.responses = self.matches = 0
+        self.queries = self.responses = self.matches = self.matched_bytes = 0
         self._pending = OrderedDict()
         self._addresses = OrderedDict()
 
@@ -158,8 +164,8 @@ class DnsHints:
             while cache and next(iter(cache.values()))[0] <= now:
                 cache.popitem(last=False)
 
-    def observe(self, device, resolver, port, payload, reply, now):
-        """Observe one DNS body. Ignore malformed, truncated or unmatched answers."""
+    def observe(self, device, resolver, port, payload, reply, now, *, transport=17):
+        """Return true for a parsed DNS body. Only paired answers can seed hints."""
         if type(port) is not int or not 0 < port <= 65535:
             return
         try:
@@ -170,10 +176,10 @@ class DnsHints:
         if not reply and self._on_query is not None:
             self._on_query(device, name)
         if qtype not in _ADDRESS_SIZE:
-            return
+            return True
         # The digest and question type suffice to match the echoed question.
         question = qtype, blake2s(name, digest_size=16).digest()
-        key = device, resolver, port, tx
+        key = device, resolver, port, transport, tx
         previous = self._pending.get(key)
         if not reply:
             self.queries += 1
@@ -183,13 +189,18 @@ class DnsHints:
             self._pending.move_to_end(key)
             if len(self._pending) > _MAX_PENDING:
                 self._pending.popitem(last=False)
-            return
+            return True
 
         self.responses += 1
         if previous is None or previous[1] != question:
-            return
+            return True
         del self._pending[key]
-        site = domain_names.registrable(name) if self.track_sites and results else ""
+        site = ""
+        if self.track_sites and results:
+            # A site's alias may point to a CDN. Keep the requested site as a
+            # candidate, but don't turn a shared delivery host into a site.
+            if classify.identification(classify.domain_service(name, shared=True)) != "network":
+                site = domain_names.registrable(name)
         useful = False
         for peer, ttl in results:
             key = device, peer
@@ -197,6 +208,8 @@ class DnsHints:
             # shared address. Expire each service and main domain independently.
             _, labels = self._addresses.get(key, (0, {}))
             token = (label, site)
+            if len(labels) >= 8:
+                labels = {key: expiry for key, expiry in labels.items() if expiry > now}
             if len(labels) >= 8 and token not in labels:
                 # Bound even adversarially shared destinations.
                 token = ("unknown", "")
@@ -208,6 +221,7 @@ class DnsHints:
             useful |= self.lookup(device, peer, now) != "unknown"
         if useful:
             self.matches += 1
+        return True
 
     def lookup(self, device, peer, now):
         """Return the sole current service, or unknown on conflict or expiry."""
@@ -225,6 +239,16 @@ class DnsHints:
             del self._addresses[key]
             return "unknown"
         return candidate
+
+    def transfer(self, device, peer, now, size, *, previous=None):
+        """A bound service can expire or become ambiguous, never switch mid-flow."""
+        if previous == "unknown":
+            return "unknown"
+        label = self.lookup(device, peer, now)
+        if label == "unknown" or (previous is not None and previous != label):
+            return "unknown"
+        self.matched_bytes += size
+        return label
 
     def site(self, device, peer, now):
         """A shared endpoint with multiple live names is too ambiguous."""

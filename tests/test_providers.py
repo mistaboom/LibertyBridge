@@ -18,8 +18,14 @@ class ProviderTests(unittest.TestCase):
             "13.107.42.14": "net_microsoft",
             "157.240.14.35": "net_meta",
             "54.239.28.85": "net_aws",
+            "9.9.9.9": "net_quad9",
+            "208.67.222.222": "net_opendns",
+            "185.15.59.224": "net_wikimedia",
+            "207.241.224.2": "net_archive",
             "2606:4700:4700::1111": "net_cloudflare",
             "2001:4860:4860::8888": "net_google",
+            "2620:fe::fe": "net_quad9",
+            "2620:119:35::35": "net_opendns",
         }
         for address, key in examples.items():
             self.assertEqual(providers.lookup(ip_address(address)), key)
@@ -30,6 +36,15 @@ class ProviderTests(unittest.TestCase):
                         "2001:db8::1", "fe80::1", "fd00::1", "ff02::1"):
             self.assertEqual(providers.lookup(ip_address(address)), "unknown")
         self.assertEqual(providers.lookup("not an IP object"), "unknown")
+
+    def test_snapshot_matches_reviewed_origins(self):
+        expected = {
+            f"net_{key}": (f"{name} network", asns)
+            for key, (name, _, asns) in update_providers._ORIGINS.items()
+        }
+        self.assertEqual(provider_data.ORIGINS, expected)
+        observed = set(providers._index(4)[2]) | set(providers._index(6)[2])
+        self.assertEqual(observed, expected.keys())
 
     def test_snapshot_boundaries_and_holes(self):
         self.assertRegex(provider_data.SOURCE_SHA256, "^[0-9a-f]{64}$")
@@ -66,8 +81,14 @@ class SourceTests(unittest.TestCase):
     def test_invalid_snapshot_refused(self):
         for raw in (self.sample + self.sample,
                     self.sample.replace(b"Fixture Network", b"New Owner"),
+                    self.sample.replace(b"Fixture Network", b"Fixture Network - New Owner"),
                     self.sample.replace(b"8.8.8.", b"10.0.0."),
                     self.sample.partition(b"\n")[0],
                     b"bad row"):
             with self.assertRaises(ValueError):
                 update_providers.render(gzip.compress(raw, mtime=1_700_000_000))
+
+    def test_reject_duplicate_origin_assignment(self):
+        update_providers._ORIGINS["other"] = ("Other", "fixture network", (12345,))
+        with self.assertRaisesRegex(ValueError, "two networks"):
+            update_providers.render(gzip.compress(self.sample, mtime=1_700_000_000))

@@ -14,10 +14,10 @@ from collections import Counter, OrderedDict
 from dataclasses import dataclass
 from ipaddress import IPv4Address, ip_address
 
-from .packet_ring import PacketRing
-from . import classify, providers, domain_names
-from .transfers import Download, DatagramDownloads
+from . import classify, domain_names, network, protocols
 from .dns_hints import DnsHints
+from .packet_ring import PacketRing
+from .transfers import DatagramDownloads, Download, dns_download
 
 # Linux <linux/if_packet.h>. Auxdata carries a VLAN stripped by the NIC.
 _SOL_PACKET = 263
@@ -28,7 +28,6 @@ _VLAN_VALID = 1 << 4
 _ETH_P_ALL = 3
 _MAX_BUCKETS = 8192
 _MAX_FLOWS = 4096
-_HELLO_BYTES = 8192
 
 
 def _aux_vlan(controls):
@@ -86,13 +85,27 @@ def _decode(frame, vlan, down):
         length = header + struct.unpack_from("!H", frame, offset + 4)[0]
         if (length == header and frame[offset + 6] != 59) or offset + length > len(frame):
             raise ValueError
+        # Skip only bounded hop-by-hop and destination option headers. Fragments,
+        # routing and unrecognized extensions remain opaque but still count.
+        protocol = frame[offset + 6]
+        for _ in range(4):
+            if protocol not in (0, 60):
+                break
+            if header + 2 > length:
+                protocol = 0
+                break
+            extension = 8 * (frame[offset + header + 1] + 1)
+            if header + extension > length:
+                protocol = 0
+                break
+            protocol = frame[offset + header]
+            header += extension
         # Neighbor advertisements can be unicast and use a global IPv6
         # address. They never leave the link, even on a public LAN prefix.
-        if (frame[offset + 6] == 58 and frame[offset + 7] == 255 and length > header
+        if (protocol == 58 and frame[offset + 7] == 255 and length > header
                 and frame[offset + header] in (133, 134, 135, 136, 137)):
             return None
         src, dst = struct.unpack_from("!16s16s", frame, offset + 8)
-        protocol = frame[offset + 6]  # Count unknown extensions without parsing through them.
     else:
         return None
     client, remote = (dst, src) if down else (src, dst)
@@ -108,33 +121,62 @@ class _Flow:
     seen: float
     started: float
     sequence: int | None
+    prefix: classify.ClientPrefix | None
     service: str = "unknown"
-    partial: bytes = b""
     download: Download | None = None
+    hidden: bool = False
+    pending_label: str | None = None
+    pending_up: int = 0
+    pending_down: int = 0
 
-    def forget_prefix(self):
-        self.partial = b""
-        self.sequence = None
-
-    def feed(self, port, sequence, payload):
-        # Observe only an in-order start after the client's SYN. Never buffer
-        # plaintext HTTP across frames. Keep only an incomplete ClientHello
-        # prefix briefly, then replace it with the catalog label.
-        if sequence != self.sequence:
-            self.forget_prefix()
+    def feed(self, sequence, payload, observer):
+        prefix = self.prefix
+        if sequence == self.sequence and protocols.ssh_banner(payload):
+            self.service = "proto_ssh"
+            self.prefix = None
             return
-        if port == 443:
-            payload = self.partial + payload
-            if not payload.startswith(b"\x16\x03") or len(payload) < 6 or payload[5] != 1:
-                self.forget_prefix()
-                return
-            size = 5 + int.from_bytes(payload[3:5], "big")
-            if len(payload) < size <= _HELLO_BYTES:
-                self.sequence = (sequence + len(payload) - len(self.partial)) & 0xFFFFFFFF
-                self.partial = payload
-                return
-        self.forget_prefix()
-        return classify.visible_host(payload)
+        self.sequence = None  # Never sniff a second protocol on a retransmission.
+        name = prefix.feed(sequence, payload)
+        if name is None:
+            return
+        self.prefix = None
+        if name:
+            # A visible name supersedes address-based DNS hints, even on a shared IP.
+            service = classify.domain_service(name, shared=True)
+            self.service = classify.with_protocol(service, "proto_" + prefix.evidence)
+            self.download = observer.download(name, prefix.evidence)
+            if service != "unknown" and self.download and self.download.category == "unknown":
+                self.download = None  # Already identified. No second site counter.
+        elif prefix.valid_hello:
+            self.hidden = True
+
+    @property
+    def label(self):
+        return classify.with_protocol(self.service, "proto_tls") if self.hidden else self.service
+
+    def clear_pending(self):
+        self.pending_label = None
+        self.pending_up = self.pending_down = 0
+
+    def account_start(self, totals, device, label, length, down):
+        """Move only this stream's accepted fallback bytes within the same poll."""
+        if self.prefix:
+            if self.pending_label is None and classify.identification(label) in ("network", "unidentified"):
+                self.pending_label = label
+            if label == self.pending_label:
+                if down:
+                    self.pending_down += length
+                else:
+                    self.pending_up += length
+        elif self.pending_label is not None and (self.service != "unknown" or self.hidden):
+            old = (*device, self.pending_label)
+            new = (*device, label)
+            for i, count in enumerate((self.pending_up, self.pending_down)):
+                totals[old][i] -= count
+                totals[new][i] += count
+            if not any(totals[old]):
+                del totals[old]
+            self.clear_pending()
 
 
 class _Hints:
@@ -144,49 +186,60 @@ class _Hints:
 
     def expire(self, now):
         for key, flow in list(self.flows.items()):
+            # Pending counts describe this poll only. Never move committed bytes.
+            flow.clear_pending()
             if now - flow.seen > 180:
                 del self.flows[key]
-            elif flow.sequence is not None and now - flow.started > 5:
-                flow.forget_prefix()
+            elif flow.prefix and now - flow.started > 5:
+                flow.prefix = None
 
-    def label(self, device, peer, frame, start, end, down, now):
+    def label(self, device, peer, frame, start, end, down, now, length):
         if end - start < 20:
             return "unknown"
         src, dst, seq = struct.unpack_from("!HHI", frame, start)
         port, server = (dst, src) if down else (src, dst)
         header = (frame[start + 12] >> 4) * 4
-        if server not in (80, 443) or header < 20 or start + header > end:
+        if not port or not server or header < 20 or start + header > end:
             return "unknown"
         key = device, peer, port, server
         flags = frame[start + 13]
         flow = self.flows.get(key)
         if not down and flags & 2 and not flags & 16:
-            flow = self.flows[key] = _Flow(now, now, (seq + 1) & 0xFFFFFFFF)
+            seq = (seq + 1) & 0xFFFFFFFF
+            flow = self.flows[key] = _Flow(now, now, seq, classify.ClientPrefix(seq))
             self.flows.move_to_end(key)
             if len(self.flows) > _MAX_FLOWS:
                 self.flows.popitem(last=False)
-            seq = flow.sequence
         if flow is None:
             return "unknown"
+        if now - flow.seen > 180:
+            del self.flows[key]
+            return "unknown"
+        previous = flow.service if flow.hidden else None
         flow.seen = now
         self.flows.move_to_end(key)
         if flags & 4:
             del self.flows[key]
+        elif flow.hidden and flow.download and self.observer.dns.site(device, peer, now) != flow.download.site:
+            flow.download = None  # Expired or shared. Never bind a new site midstream.
         elif flow.download:
             delta = flow.download.tcp(frame, start + header, end, seq, down)
-            category = self.observer.delivery(device, flow.download, delta, down, end-start-header)
+            category = self.observer.delivery(device, flow.download, delta)
             if category != "unknown":
                 return category
-        elif not down and flow.sequence is not None and start + header < end:
+        elif not down and flow.prefix and start + header < end:
             if now - flow.started > 5:
-                flow.forget_prefix()
+                flow.prefix = None
             else:
-                prefix = frame[start + header : min(end, start + header + _HELLO_BYTES)]
-                name = flow.feed(server, seq, prefix)
-                if name:
-                    flow.download = self.observer.download(name, "tls" if server == 443 else "http")
-                    flow.service = classify.domain_service(name)
-        return flow.service
+                offset = start + header
+                flow.feed(seq, frame[offset:min(end, offset + classify.CLIENT_PREFIX_BYTES)], self.observer)
+        if flow.hidden:
+            flow.service = self.observer.dns.transfer(device, peer, now, length, previous=previous)
+            if previous is None:
+                # Ordinary site estimates require a subsequent two-way transfer.
+                # TLS policy alerts still require a visible name.
+                flow.download = dns_download(self.observer, device, peer, now, flow.service, "tls")
+        return flow if flow.prefix or flow.pending_label else flow.label
 
 
 class Observer:
@@ -257,7 +310,7 @@ class Observer:
         domain = domain_names.registrable(name)
         return Download("unknown", domain, evidence) if domain else None
 
-    def delivery(self, device, item, delta, down, size):
+    def delivery(self, device, item, delta):
         # No site row or policy label for lookups, denials or handshakes.
         sensitive = item.category != "unknown"
         if not item.received or (sensitive and not item.reported):
@@ -268,9 +321,9 @@ class Observer:
                 self.events[key] = self.events.get(key, 0) + delta
             else:
                 self.diagnostics["missed_events"] += 1
-        if size > 0 and len(self.sites) < 8192:
-            self.sites.setdefault((device, item.site), [0, 0])[down] += size
-        return item.category
+        # Ordinary sites get the same datagram length as the ledger, and only
+        # after the packet has passed all accounting checks.
+        return item.category if sensitive else item
 
     def _inspect_dns(self, protocol, device, peer, frame, start, end, down, now):
         if protocol not in (6, 17) or start + 8 > end:
@@ -281,16 +334,17 @@ class Observer:
             return
         if protocol == 17:
             size = struct.unpack_from("!H", frame, start + 4)[0]
-            if not 20 <= size <= 4104 or start + size > end:
+            if not 20 <= size <= 4104 or start + size != end:
                 return
-            self.dns.observe(device, peer, client, frame[start + 8:start + size], down, now)
+            return self.dns.observe(device, peer, client, frame[start + 8:start + size], down, now)
         elif end - start >= 20:
             # Only a complete length-prefixed message in one TCP segment.
             header = (frame[start + 12] >> 4) * 4
             if header >= 20 and start + header + 2 <= end:
                 size = struct.unpack_from("!H", frame, start + header)[0]
                 if start + header + 2 + size == end:
-                    self.dns.observe(device, peer, client, frame[start + header + 2:end], down, now)
+                    return self.dns.observe(device, peer, client, frame[start + header + 2:end],
+                                            down, now, transport=protocol)
 
     def _remember(self, device, frame, start, end, now):
         if start is None or end - start < 20:
@@ -357,20 +411,27 @@ class Observer:
             return
         # Observe local DNS before excluding onboard bytes. With a two-port
         # bridge only the forwarded client leg of a routed exchange qualifies.
-        self._inspect_dns(protocol, device, peer, frame, start, end, down, now)
-        if any(peer in network for network in networks):
+        dns = self._inspect_dns(protocol, device, peer, frame, start, end, down, now)
+        if network.local_peer(peer, networks):
             return
-        label = "unknown"
-        if protocol == 6:
-            label = self._hints.label(device, peer, frame, start, end, down, now)
+        if dns:
+            label = "proto_dns"
+        elif protocol == 6:
+            label = self._hints.label(device, peer, frame, start, end, down, now, length)
         elif protocol == 17:
-            label = self._udp.observe(device, peer, frame, start, end, down, now, self)
+            label = self._udp.observe(device, peer, frame, start, end, down, now, self, length=length)
+        else:
+            label = protocols.ip(protocol, end - start)
+        pending = label if isinstance(label, _Flow) else None
+        if pending:
+            label = pending.label
         if label == "unknown" and protocol in (6, 17):
-            label = self.dns.lookup(device, peer, now)
-            if label != "unknown":
-                self.diagnostics["dns_bytes"] += length
-        if label == "unknown":
-            label = providers.lookup(peer)
+            label = self.dns.transfer(device, peer, now, length)
+        site = None
+        if isinstance(label, Download):
+            site = label.site
+            label = "site"
+        label = classify.estimate(label, peer, protocol)
         key = (*device, label)
         if key not in totals:
             if len(totals) >= _MAX_BUCKETS:
@@ -378,6 +439,12 @@ class Observer:
                 return
             totals[key] = [0, 0]
         totals[key][down] += length
+        if pending:
+            pending.account_start(totals, device, label, length, down)
+        if site:
+            site_key = device, site
+            if site_key in self.sites or len(self.sites) < _MAX_BUCKETS:
+                self.sites.setdefault(site_key, [0, 0])[down] += length
         self.packets += 1
 
     def poll(self, networks, timeout: float):
@@ -393,6 +460,7 @@ class Observer:
         self.sites.clear()
         self.diagnostics.clear()
         queries, responses, answers = self.dns.queries, self.dns.responses, self.dns.matches
+        dns_bytes = self.dns.matched_bytes
 
         def visit(side, kind, frame, vlan):
             self._frame(totals, networks, side, kind, frame, vlan, time.monotonic())
@@ -414,7 +482,7 @@ class Observer:
         self.dns.expire(time.monotonic())
         self._udp.expire(time.monotonic())
         self.diagnostics.update(queries=self.dns.queries-queries, replies=self.dns.responses-responses,
-                                matches=self.dns.matches-answers)
+                                matches=self.dns.matches-answers, dns_bytes=self.dns.matched_bytes-dns_bytes)
         # Linux resets each packet socket's counts when read.
         for sock in self._sockets:
             stats = sock.getsockopt(_SOL_PACKET, _PACKET_STATISTICS, 8)

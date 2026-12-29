@@ -1,8 +1,10 @@
 """Evidence of actual downloads rather than DNS requests or handshake attempts."""
 
+import struct
 from collections import OrderedDict
 from dataclasses import dataclass
-import struct
+
+from . import classify, protocols
 
 MIN_BYTES = 64 * 1024
 _MAX_UDP = 2048
@@ -38,7 +40,7 @@ class Download:
             return 0
         if self.evidence == "http" and not self.server_seen:
             if not frame.startswith((b"HTTP/1.1 200 ", b"HTTP/1.0 200 ", b"HTTP/1.1 206 ",
-                                     b"HTTP/1.0 206 "), offset):
+                                     b"HTTP/1.0 206 "), offset, end):
                 self.invalid = True
                 return 0
             self.ready = True
@@ -46,7 +48,7 @@ class Download:
         if not self.ready:
             return 0
         if self.position is None:
-            if self.evidence == "tls" and not frame.startswith(b"\x17\x03", offset):
+            if self.evidence == "tls" and not frame.startswith(b"\x17\x03", offset, end):
                 return 0
             self.position = sequence
         # Skip retransmissions and never infer bytes across a missing gap.
@@ -58,46 +60,68 @@ class Download:
         return self.advance(size)
 
 
+def dns_download(observer, device, peer, now, service, evidence, *, allow_policy=False):
+    """Bind a candidate only at the handshake. The transfer must still prove delivery."""
+    name = observer.dns.site(device, peer, now)
+    if not name:
+        return None
+    item = observer.download(name.encode("ascii"), evidence)
+    if item and item.category != "unknown":
+        return item if allow_policy else None
+    # A specific service from the full question outranks its main domain.
+    return None if classify.identification(service) == "classified" else item
+
+
+@dataclass(slots=True)
+class _DatagramFlow:
+    seen: float
+    service: str
+    download: Download | None
+
+
 class DatagramDownloads:
-    """Accept only fresh, bidirectional QUIC with one current device-specific DNS answer."""
+    """Identify QUIC by its Initial. Site evidence also needs live DNS and a two-way transfer."""
 
     def __init__(self):
         self.flows = OrderedDict()
 
     def expire(self, now):
-        while self.flows and now - next(iter(self.flows.values()))[0] > 60:
+        while self.flows and now - next(iter(self.flows.values())).seen > 60:
             self.flows.popitem(last=False)
 
-    def observe(self, device, peer, frame, start, end, down, now, observer):
+    def observe(self, device, peer, frame, start, end, down, now, observer, *, length=0):
         if end - start < 9:
             return "unknown"
         src, dst, size = struct.unpack_from("!HHH", frame, start)
         client, server = (dst, src) if down else (src, dst)
-        if server != 443 or size < 9 or start + size > end:
+        if not client or not server or size < 9 or start + size != end:
             return "unknown"
-        key = device, peer, client
-        flow = self.flows.get(key)
+        key = device, peer, client, server
         header = frame[start+8]
-        if not down and size >= 1208 and header & 0xf0 in (0xc0, 0xd0):
-            version = struct.unpack_from("!I", frame, start+9)[0]
-            if (header & 0xf0, version) in ((0xc0, 1), (0xd0, 0x6b3343cf)):
-                self.flows.pop(key, None)
-                name = observer.dns.site(device, peer, now)
-                if name:
-                    item = observer.download(name.encode("ascii"), "udp")
-                    if item:
-                        self.flows[key] = now, item
-                        if len(self.flows) > _MAX_UDP:
-                            self.flows.popitem(last=False)
-                return "unknown"
-        if not flow:
-            return "unknown"
-        seen, item = flow
-        if now-seen > 60 or observer.dns.site(device, peer, now) != item.site:
+        if not down and size >= 1208 and protocols.quic_initial(frame, start+8, end):
+            self.flows.pop(key, None)
+            service = observer.dns.transfer(device, peer, now, length)
+            item = dns_download(observer, device, peer, now, service, "udp", allow_policy=server == 443)
+            self.flows[key] = _DatagramFlow(now, service, item)
+            if len(self.flows) > _MAX_UDP:
+                self.flows.popitem(last=False)
+            return classify.with_protocol(service, "proto_quic")
+        flow = self.flows.get(key)
+        if flow and now - flow.seen > 60:
             del self.flows[key]
-            return "unknown"
-        self.flows[key] = now, item
+            flow = None
+        if not flow or not header & 0x40:
+            return protocols.datagram(frame, start+8, end, server, down)
+        flow.seen = now
         self.flows.move_to_end(key)
+        flow.service = observer.dns.transfer(device, peer, now, length, previous=flow.service)
+        fallback = classify.with_protocol(flow.service, "proto_quic")
+        item = flow.download
+        if not item:
+            return fallback
+        if observer.dns.site(device, peer, now) != item.site:
+            flow.download = None
+            return fallback
         if down and header & 0x80:
             item.server_seen = True
         if not down and item.server_seen and header & 0xc0 == 0x40:
@@ -105,4 +129,5 @@ class DatagramDownloads:
         delta = 0
         if down and item.ready and header & 0xc0 == 0x40:
             delta = item.advance(size - 8)
-        return observer.delivery(device, item, delta, down, end-start)
+        result = observer.delivery(device, item, delta)
+        return fallback if result == "unknown" else result

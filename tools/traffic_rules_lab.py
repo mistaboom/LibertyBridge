@@ -10,12 +10,15 @@ from libertybridge.observe import Observer
 
 
 MAC = "02:00:00:00:10:01"
-TAGS = (0, 2, 77)
+# Use only documentation prefixes. An arbitrary VLAN number is not a
+# reserved IPv4 subnet and may acquire a real network-owner label.
+IPV4_LANS = {0: "192.0.2", 2: "198.51.100", 77: "203.0.113"}
+TAGS = tuple(IPV4_LANS)
 
 
 def addr(tag, version, number):
     if version == 4:
-        return f"192.0.{tag}.{number}"
+        return f"{IPV4_LANS[tag]}.{number}"
     return f"2001:db8:{tag}::{number}"
 
 
@@ -77,7 +80,8 @@ def test(lab):
             expected = {}
             for tag, version in permitted:
                 size = 84 if version == 4 else 104
-                expected[tag, MAC, str(ip_address(addr(tag, version, 1))), "unknown"] = (size, size)
+                protocol = "proto_icmp" if version == 4 else "proto_icmpv6"
+                expected[tag, MAC, str(ip_address(addr(tag, version, 1))), protocol] = (size, size)
             if totals != expected or observer.drops:
                 raise RuntimeError(f"Incorrect forwarded bytes: expected {expected}, received {totals}")
         finally:
@@ -93,7 +97,7 @@ def test(lab):
     try:
         run(*lab.nodes["lan"], "ping", "-q", "-n", "-i0.001", "-s1400", "-c600", "-W1", addr(2,4,3))
         amounts = observer.poll(tuple(networks), 0.25)
-        if amounts != {(2, MAC, addr(2,4,1), "unknown"): (1428*600, 1428*600)} or observer.drops:
+        if amounts != {(2, MAC, addr(2,4,1), "proto_icmp"): (1428*600, 1428*600)} or observer.drops:
             raise RuntimeError(f"Buffered burst mismatch {amounts} lost={observer.drops}")
         print("PASS  1,200 tagged packets buffered without a reader, no missing bytes", flush=True)
     finally:

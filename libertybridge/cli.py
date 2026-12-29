@@ -6,6 +6,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -86,12 +87,36 @@ def status():
             print("Low disk space. Review storage before the next backup.")
 
 
+def coverage():
+    duration = 120
+    before = traffic.capture_snapshot()
+    print(f"Measuring internet traffic for {duration} seconds...", file=sys.stderr, flush=True)
+    time.sleep(duration)
+    sample = traffic.capture_delta(before, traffic.capture_snapshot())
+    total = sample["observed"]
+    print(f"Internet sample | {sample['seconds']} seconds | {total} bytes")
+    groups = {"classified": "App or site", "network": "Network",
+              "protocol": "Protocol only", "unidentified": "Unclassified"}
+    for key, label in groups.items():
+        amount = sample["coverage"][key]
+        share = f"{amount / total:.2%}" if total else "n/a"
+        if 0 < amount * 10000 < total:
+            share = "<0.01%"
+        elif 0 < (total - amount) * 10000 < total:
+            share = ">99.99%"
+        print(f"{label:<14} {amount:>14} bytes  {share:>8}")
+    print(f"Capture drops {sample['drops']} | Unsupported frames {sample['unsupported']}")
+    for row in sample["services"][:10]:
+        print(f"{row.label} | {row.up} up + {row.down} down = {row.total} bytes")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "command",
         choices=[
             "status",
+            "coverage",
             "backup",
             "bootstrap-admin",
             "export-agreements",
@@ -104,6 +129,11 @@ def main():
         parser.error("Start the LibertyBridge service first.")
     if args.command == "status":
         status()
+    elif args.command == "coverage":
+        try:
+            coverage()
+        except ValueError as exc:
+            parser.error(str(exc))
     elif args.command == "backup":
         print(backup())
     elif args.command == "bootstrap-admin":

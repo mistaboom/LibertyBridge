@@ -47,7 +47,7 @@ class AttributionTests(unittest.TestCase):
         self.record(up=20, down=100)
         attach(db, 1, 1, START, {"netflix": (2, 25), "net_aws": (18, 75)})
         db.executemany(
-            "INSERT INTO personal_sites VALUES(?,?,?,?,?,?)",
+            "INSERT INTO personal_sites(patrol,cycle,person,domain,uploaded,downloaded) VALUES(?,?,?,?,?,?)",
             [
                 (1, cfg["start"], 1, "netflix.com", 1, 20),
                 (1, cfg["start"], 1, "nflxvideo.net", 1, 5),
@@ -79,7 +79,7 @@ class AttributionTests(unittest.TestCase):
         attach(db, 1, 1, datetime.fromisoformat(cfg["end"]), {"steam": (10, 35)})
         attach(db, 2, 3, START, {"steam": (10, 35)})
         db.execute("UPDATE devices SET revoked=1 WHERE id=2")
-        db.execute("INSERT INTO personal_sites VALUES(1,?,1,'youtube.com',5,29)", (cfg["start"],))
+        db.execute("INSERT INTO personal_sites(patrol,cycle,person,domain,uploaded,downloaded) VALUES(1,?,1,'youtube.com',5,29)", (cfg["start"],))
         account = db.execute("SELECT * FROM accounts WHERE id=1").fetchone()
         balance = state.balance(db, cfg, account)
         expected = [Entry("unknown", "Unclassified", 15, 41), Entry("youtube", "YouTube", 5, 29)]

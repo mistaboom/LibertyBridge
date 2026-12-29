@@ -18,6 +18,6 @@
 </section>
 {% call disclosure("Usage stats", id="usage-stats") %}
   {% with personal=true %}{% include "pace.html" %}{% endwith %}
-  {% if usage_month %}{{ranking(usage_month)}}
+  {% if usage_month %}{{ranking(usage_month, coverage)}}
   {% else %}<p>No traffic recorded this cycle.</p>{% endif %}
 {% endcall %}

@@ -70,7 +70,7 @@
     <details class="service-summary">
       <summary>Service estimates</summary>
       {% from "ranking.html" import ranking %}
-      {{ranking(traffic.services)}}
+      {{ranking(traffic.services, traffic)}}
     </details>
     {% endif %}
     <a href="/admin/traffic.csv" download>Download hourly CSV</a>

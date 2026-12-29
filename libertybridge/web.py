@@ -655,11 +655,13 @@ def dashboard(db, ctx):
     if a["status"] == "active":
         balance = state.balance(db, cfg, a)
         cycle = pace.personal_report(db, cfg, a, now=cfg["as_of"])
+        usage = attribution.usage_month(db, cfg, a["person"], balance=balance)
         ctx.update(
             balance=balance,
             cycle=cycle,
             plot=charts.chart(cycle, cfg["plan"].zone),
-            usage_month=attribution.usage_month(db, cfg, a["person"], balance=balance),
+            usage_month=usage,
+            coverage=attribution.coverage(usage),
             device_totals=state.device_totals(db, cfg, a["person"]),
         )
     return page(

@@ -205,7 +205,7 @@ class PortalTests(unittest.TestCase):
             traffic.queue_peer(db,device,(link[-1],2345))
             traffic.match_peers(db,{(link[-1],2345):link[:2]},*policy)
             owners=traffic.bindings(db,cfg,*policy)
-            live_meter.record(db,cfg,{(*link,"unknown"):(10,20)},*policy,owners)
+            live_meter.record(db,cfg,{(*link,"site"):(10,20)},*policy,owners)
             live_meter.sites(db,cfg,{(link,"example.com"):(10,20)},owners)
             with patch.object(policy_events.policy_domains,"match",return_value=("adult","example.org")):
                 policy_events.record(db,cfg,[(link,"adult","tls","example.org",65536)],owners)

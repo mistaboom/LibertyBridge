@@ -1,12 +1,41 @@
-{% macro ranking(entries, total=none) %}
-  {% if total is none %}{% set total=entries|sum(attribute="total") %}{% endif %}
+{% macro share(amount, total) -%}
+  {%- if 0 < amount * 1000 < total -%}&lt;0.1%
+  {%- elif 0 < (total - amount) * 1000 < total -%}&gt;99.9%
+  {%- else -%}{{'%.1f'|format(100*amount/total)}}%
+  {%- endif -%}
+{%- endmacro %}
+
+{% macro ranking(entries, coverage) %}
+  {% set total=entries|sum(attribute="total") %}
+  {% set groups=[('classified', 'App or site'), ('network', 'Network only'), ('protocol', 'Protocol only'), ('unidentified', 'Unclassified')] %}
+  {% if total %}
+  <section class="coverage" aria-label="Internet traffic identification">
+    <h3>Internet traffic breakdown</h3>
+    <svg width="100%" height="10" aria-hidden="true">
+      {% set bar=namespace(start=0) %}
+      {% for key, title in groups %}
+        <rect class="{{key}}" x="{{100 * bar.start / total}}%" width="{{100 * coverage[key] / total}}%" height="10"/>
+        {% set bar.start=bar.start+coverage[key] %}
+      {% endfor %}
+    </svg>
+    <ul>
+      {% for key, title in groups %}
+      <li class="{{key}}">
+        <small>{{title}}</small>
+        <b>{{share(coverage[key],total)}}</b> <small>{{coverage[key]|volume}}</small>
+      </li>
+      {% endfor %}
+    </ul>
+    <small>Estimates include background transfers. A network or protocol alone can’t identify an app.</small>
+  </section>
   <ol class="ranking">
   {% for item in entries %}
-    <li {% if item.key=='unknown' %}class="unknown"{% endif %}>
+    <li class="{{item.group}}">
       <div class="line"><b>{{item.label}}</b><strong>{{item.total|volume}}</strong></div>
       <progress aria-label="{{item.label}} share" value="{{item.total}}" max="{{total}}"></progress>
-      <div class="line"><small>{{item.up|volume}} up · {{item.down|volume}} down</small><small>{{'%.1f'|format(100*item.total/total)}}%</small></div>
+      <div class="line"><small>{{item.up|volume}} up · {{item.down|volume}} down</small><small>{{share(item.total,total)}}</small></div>
     </li>
   {% endfor %}
   </ol>
+  {% endif %}
 {% endmacro %}

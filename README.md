@@ -27,7 +27,7 @@ The prepared laptop stores the SSH target under `local/ssh-target`. The optional
 
 ### Understanding usage
 
-- **My usage** shows your balance, uploads, downloads and next reset. Expand **Usage stats** for your own billing graph and one ranked list for the cycle. **Your devices** contains device controls. **Onboard services** opens by default when links are configured.
+- **My usage** shows your balance, uploads, downloads and next reset. Expand **Usage stats** for your own billing graph and one ranked list for the cycle. [Internet traffic estimates](docs/monitoring.md#how-service-and-site-estimates-work) show separate shares for apps and sites, network owners, protocols and unclassified traffic. Local traffic stays out of usage. **Your devices** contains device controls. **Onboard services** opens by default when links are configured.
 - [Overview](https://172.16.0.4/admin) compares recorded vessel usage with even pace across the ISP plan. Hover, tap, use the arrow keys or expand **Daily figures**. **Live traffic this cycle** includes aggregate estimates and an hourly CSV. See [how attribution works](docs/monitoring.md#reading-the-dashboard).
 - In **Accounts**, [review earlier unassigned usage](docs/operations.md#assigning-earlier-usage) before attributing it to anyone. It already counts toward the vessel total. Signing in never moves earlier usage automatically.
 - [Policy alerts](docs/monitoring.md#policy-alerts) shows administrators substantial transfers associated with listed adult or gambling domains. These estimates require human review. A separate weekly job refreshes the [domain catalog](docs/domain-sources.md) automatically.

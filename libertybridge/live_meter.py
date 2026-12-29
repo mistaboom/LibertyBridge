@@ -151,16 +151,20 @@ def sites(db, cfg, counts, owners):
         key = cfg["patrol"], cfg["start"], person
         # Bound domain churn without ever truncating the main meter.
         db.execute("""INSERT INTO personal_sites
-                      SELECT ?1,?2,?3,?4,?5,?6 WHERE
+                      (patrol,cycle,person,domain,uploaded,downloaded,site_up,site_down)
+                      SELECT ?1,?2,?3,?4,0,0,?5,?6 WHERE
                       EXISTS(SELECT 1 FROM personal_sites WHERE patrol=?1 AND cycle=?2 AND person=?3 AND domain=?4)
                       OR NOT EXISTS(SELECT 1 FROM personal_sites WHERE patrol=?1 AND cycle=?2 AND person=?3 LIMIT 1 OFFSET 2047)
                       ON CONFLICT(patrol,cycle,person,domain) DO UPDATE SET
-                      uploaded=uploaded+excluded.uploaded,downloaded=downloaded+excluded.downloaded""",
+                      site_up=site_up+excluded.site_up,site_down=site_down+excluded.site_down""",
                    (*key, domain, *pair))
 
 
-def site_report(db, cfg, person):
-    return [attribution.Entry("site", name, up, down) for name, up, down in db.execute(
-        """SELECT domain,uploaded,downloaded FROM personal_sites
-           WHERE patrol=? AND cycle=? AND person=? ORDER BY uploaded+downloaded DESC,domain LIMIT 50""",
+def site_report(db, cfg, person, *, legacy=False):
+    """Only the largest domains need to be named. Keep the rest in their bucket."""
+    up, down = ("uploaded", "downloaded") if legacy else ("site_up", "site_down")
+    return [attribution.Entry("site", name, sent, received) for name, sent, received in db.execute(
+        f"""SELECT domain,{up},{down} FROM personal_sites
+            WHERE patrol=? AND cycle=? AND person=? AND ({up}>0 OR {down}>0)
+            ORDER BY {up}+{down} DESC,domain LIMIT 50""",
         (cfg["patrol"], cfg["start"], person))]

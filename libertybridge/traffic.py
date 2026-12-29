@@ -8,8 +8,8 @@ import time
 from ipaddress import ip_address, ip_network
 
 from . import attribution, grants, state
-from .network import canonical_mac
 from .classify import LABELS
+from .network import canonical_mac
 
 MODES = {"monitor": "Monitor only", "quota": "Enforce quotas", "block": "Block all internet"}
 STALE = 15
@@ -35,10 +35,11 @@ def status(db, cfg, *, totals=False):
         ready=available and controlled and row["mode"] != "unknown" and not row["fault"],
         updated=f"{age}s ago" if row["capture"] and age >= 0 else "Waiting",
         drops=row["drops"], error=message,
-        observed=0, unassigned=0, assigned=0, infrastructure=0, classified=0, network=0,
+        observed=0, unassigned=0, assigned=0, infrastructure=0, classified=0, network=0, protocol=0, unidentified=0,
         hardware_only=hardware_required(db),
     )
     if totals:
+        info.update(capture=row["capture"], unsupported=row["unsupported"])
         services = {}
         for group, service, up, down in db.execute(
             """SELECT category,service,sum(uploaded),sum(downloaded) FROM traffic_hours
@@ -51,18 +52,47 @@ def status(db, cfg, *, totals=False):
             amounts[1] += down
             info[group] += up + down
             info["observed"] += up + down
-            if service.startswith("net_"):
-                info["network"] += up + down
-            elif service != "unknown":
-                info["classified"] += up + down
         info["services"] = attribution.entries(services)
-        info["unidentified"] = info["observed"] - info["classified"] - info["network"]
+        info.update(attribution.coverage(info["services"]))
         info["detection"] = dict(db.execute(
             """SELECT coalesce(sum(queries),0) queries,coalesce(sum(replies),0) replies,
                      coalesce(sum(matches),0) matches,coalesce(sum(dns_bytes),0) dns_bytes,
                      coalesce(sum(missed_events),0) missed_events FROM detection_hours
                WHERE stamp>=? AND stamp<?""", (cfg["start"], cfg["end"])).fetchone())
     return info
+
+
+def capture_snapshot():
+    """Read the aggregate ledger and its capture watermark in one transaction."""
+    with state.database() as db:
+        cfg = state.config(db)
+        info = status(db, cfg, totals=True)
+    if not info["available"]:
+        raise ValueError("No recent capture. Check the traffic meter and retry.")
+    info["period"] = cfg["patrol"], cfg["start"], cfg["end"]
+    return info
+
+
+def capture_delta(before, after):
+    """Compare services across all categories so a reassignment adds no bytes."""
+    if before["period"] != after["period"]:
+        raise ValueError("Patrol or billing cycle changed. Start a new sample.")
+    seconds = after["capture"] - before["capture"]
+    if seconds <= 0:
+        raise ValueError("Capture time did not advance. Check the traffic meter and retry.")
+    drops = after["drops"] - before["drops"]
+    unsupported = after["unsupported"] - before["unsupported"]
+    amounts = {row.key: [row.up, row.down] for row in after["services"]}
+    for row in before["services"]:
+        pair = amounts.setdefault(row.key, [0, 0])
+        pair[0] -= row.up
+        pair[1] -= row.down
+    if drops < 0 or unsupported < 0 or any(min(pair) < 0 for pair in amounts.values()):
+        raise ValueError("Traffic counters reset. Start a new sample.")
+    rows = attribution.entries(amounts)
+    groups = attribution.coverage(rows)
+    return dict(seconds=seconds, drops=drops, unsupported=unsupported, services=rows,
+                observed=sum(groups.values()), coverage=groups)
 
 
 def request_mode(db, actor, current, mode, previous):

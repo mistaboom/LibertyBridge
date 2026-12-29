@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime
 
 from . import state
-from .classify import LABELS, domain_service
+from .classify import LABELS, domain_service, identification
 
 
 def initialize(db):
@@ -95,6 +95,10 @@ class Entry:
     down: int
 
     @property
+    def group(self) -> str:
+        return identification(self.key)
+
+    @property
     def total(self) -> int:
         return self.up + self.down
 
@@ -106,27 +110,51 @@ def entries(totals):
     return sorted(entries, key=lambda entry: (-entry.total, entry.key))
 
 
-def _site_estimates(db, cfg, person):
-    """Group related main domains under one familiar app name where possible."""
+def coverage(rows):
+    """Mutually exclusive byte counts, shared by crew and vessel statistics."""
+    totals = {"classified": 0, "network": 0, "protocol": 0, "unidentified": 0}
+    for row in rows:
+        totals[row.group] += row.total
+    return totals
+
+
+def _split_sites(db, cfg, person, services, balance):
+    """Replace only bytes actually recorded as 'site'. Domain rows never add usage."""
     from .live_meter import site_report
 
+    bucket = next((row for row in services if row.key == "site"), None)
+    if bucket:
+        sites = site_report(db, cfg, person)
+        up = bucket.up - sum(site.up for site in sites)
+        down = bucket.down - sum(site.down for site in sites)
+        if up < 0 or down < 0:
+            return services  # Stale details after a ledger adjustment.
+        rows = [row for row in services if row is not bucket]
+        rows.extend(Entry(site.label, site.label, site.up, site.down) for site in sites)
+        if up or down:
+            rows.append(Entry(bucket.key, bucket.label, up, down))
+        return rows
+
+    # Pre-upgrade site counters overlapped every service. Preserve the old
+    # best-of-two view until metered site data is available.
     groups = defaultdict(lambda: [0, 0])
-    for site in site_report(db, cfg, person):
+    for site in site_report(db, cfg, person, legacy=True):
         service = domain_service(site.label.encode("ascii"))
         pair = groups[site.label if service == "unknown" else service]
         pair[0] += site.up
         pair[1] += site.down
-    return [Entry(key, LABELS.get(key, key), up, down) for key, (up, down) in groups.items()]
+    sites = [Entry(key, LABELS.get(key, key), up, down) for key, (up, down) in groups.items()]
+    if (sum(row.total for row in sites) > coverage(services)["classified"]
+            and sum(row.up for row in sites) <= balance["up"]
+            and sum(row.down for row in sites) <= balance["down"]):
+        return sites
+    return services
 
 
 def usage_month(db, cfg, person, *, balance=None) -> list[Entry]:
-    """Rank one person's usage for this billing cycle, including removed devices.
+    """Rank one person's usage across devices, reconciling each direction.
 
-    Service counters and site counters measure overlapping traffic with no join
-    key. Choose the breakdown identifying more bytes by app or site. Prefer
-    metered service estimates on a tie. Network owners aren't app identities.
-    Reconcile both directions against the ledger, never against a second set
-    of estimates. A supplied balance must come from the same read transaction.
+    A supplied balance must come from the same read transaction.
     """
     if person is None:
         return []
@@ -134,7 +162,6 @@ def usage_month(db, cfg, person, *, balance=None) -> list[Entry]:
         balance = state.totals(db, cfg, person)
     if not (balance["up"] or balance["down"]):
         return []
-
     services = [
         Entry(key, LABELS[key], up, down)
         for key, up, down in db.execute(
@@ -145,18 +172,11 @@ def usage_month(db, cfg, person, *, balance=None) -> list[Entry]:
         )
         if key in LABELS
     ]
-    sites = _site_estimates(db, cfg, person)
-    named = sum(row.total for row in services if not row.key.startswith("net_"))
-    # Site summaries can outlive a billing adjustment. Never show a negative
-    # remainder or move an excess in one direction into the other.
-    if (sum(row.total for row in sites) > named
-            and sum(row.up for row in sites) <= balance["up"]
-            and sum(row.down for row in sites) <= balance["down"]):
-        rows = sites
-    else:
-        rows = services
+    rows = _split_sites(db, cfg, person, services, balance)
     up = balance["up"] - sum(row.up for row in rows)
     down = balance["down"] - sum(row.down for row in rows)
+    if up < 0 or down < 0:
+        return [Entry("unknown", LABELS["unknown"], balance["up"], balance["down"])]
     if up or down:
         rows.append(Entry("unknown", LABELS["unknown"], up, down))
     return sorted(rows, key=lambda row: (-row.total, row.key))
