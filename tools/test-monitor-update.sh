@@ -15,10 +15,12 @@ env -i PATH=/usr/bin:/bin LANG=C.UTF-8 bwrap --unshare-all --uid 0 --gid 0 \
     --ro-bind "$PWD/tools/upload-portal.sh" /checkout/tools/upload-portal.sh \
     --ro-bind "$PWD/deploy" /source/deploy --chdir /checkout /bin/bash -se <<'LAB'
 set -eu -o pipefail
+umask 022
 export PATH=/tmp/bin:/usr/bin:/bin
 mkdir -p /tmp/bin /etc/libertybridge-ports /etc/libertybridge-crew/current /etc/systemd/system /usr/local/sbin /opt/libertybridge local
 cp -r /source/{deploy,libertybridge} .
 cp deploy/*.service /etc/systemd/system/
+chmod 0644 /etc/systemd/system/*.service
 mkdir -p /etc/network/if-pre-up.d
 ports_hook=/etc/network/if-pre-up.d/libertybridge
 # Reconstruct the previous stock file. The installer independently checks its exact hash.
@@ -290,9 +292,18 @@ reset_state quota quota
 chmod g+w /tmp/release/deploy
 if apply_release; then exit 2; fi
 chmod g-w /tmp/release/deploy
+if LB_EXPECTED_MODE=monitor apply_release || LB_EXPECTED_MODE=preview apply_release; then exit 2; fi
+updater=/etc/systemd/system/libertybridge-update@.service
+echo "# customized" >> "$updater"
+if apply_release; then exit 2; fi
+grep -qx '# customized' "$updater"
+rm "$updater"
 test ! -s /tmp/actions
-apply_release
+LB_EXPECTED_MODE=quota apply_release
 check_gate quota
 grep -qx 'stop libertybridge-controller.service' /tmp/actions
-echo "PASS  Verified local release entry point refuses unsafe stages and selects the quota update"
+cmp deploy/release-signing.pub /etc/libertybridge-updates/release-signing.pub
+cmp deploy/libertybridge-update@.service "$updater"
+cmp deploy/libertybridge-update.socket /etc/systemd/system/libertybridge-update.socket
+echo "PASS  Verified local release refuses unsafe stages, customized units and mode changes, then adopts a quota bridge"
 LAB

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from libertybridge import admins, samples, state, web
+from libertybridge import __version__, admins, samples, state, web
 from libertybridge.billing import GB, TB, Plan
 
 ORIGIN = "http://127.0.0.1:8787"
@@ -384,7 +384,9 @@ class PortalTests(unittest.TestCase):
 
     def test_public_pages_and_operator_boundary(self):
         health = self.get(self.member, "/health")
-        self.assertEqual(health.json(), {"status": "ok", "mode": "preview", "enforcement": False})
+        self.assertEqual(
+            health.json(), {"status": "ok", "mode": "preview", "enforcement": False, "version": __version__}
+        )
         self.assertEqual(health.headers["cache-control"], "no-store")
         self.get(self.member, "/join")
         self.get(self.member, "/tips")

@@ -12,7 +12,7 @@ from unittest.mock import patch
 import uvicorn
 from playwright.sync_api import sync_playwright
 
-from libertybridge import admins, samples, state, web
+from libertybridge import admins, samples, state, updates, web
 
 
 def login(page, username, password):
@@ -171,6 +171,48 @@ def exercise_overview(page):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.set_viewport_size({"width": 1340, "height": 880})
     print("PASS  Administration navigation, recorded totals, keyboard and touch chart")
+
+
+def exercise_updates(page, password):
+    # This test never contacts a release server or queues real maintenance.
+    with (
+        patch.object(updates, "status", return_value=updates.snapshot("idle")) as status,
+        patch.object(updates, "request") as request,
+    ):
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),) * 2)
+        page.reload()
+        panel = page.locator("#software-updates")
+        panel.locator(":scope > summary").click()
+        status.return_value = updates.snapshot("checking", "Checking for updates…")
+        panel.get_by_role("button", name="Check for updates").click()
+        panel.locator("[data-update-progress]").wait_for()
+        request.assert_called_once_with("check")
+        status.return_value = updates.snapshot("available", version="1.2.3", size=2_000_000)
+        page.set_viewport_size({"width": 390, "height": 844})
+        ready = panel.locator("[name=confirm]")
+        ready.check()
+        field = panel.locator("[name=password]")
+        field.fill(secrets.token_urlsafe())
+        install = panel.get_by_role("button", name="Install update")
+        install.click()
+        check_feedback(panel.locator("[role=alert]"))
+        assert ready.is_checked() and page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        request.assert_called_once_with("check")
+
+        def started(*args):
+            status.return_value = updates.snapshot("installing", version="1.2.3")
+
+        request.side_effect = started
+        field.fill(password)
+        install.click()
+        panel.locator("[data-update-progress]").wait_for()
+        request.assert_called_with("install", "1.2.3", "monitor")
+        status.return_value = updates.snapshot("failed", "Simulated interruption.")
+        check_feedback(panel.locator("[role=alert]"))
+        assert request.call_count == 2 and not panel.locator("[name=password]").count()
+        page.set_viewport_size({"width": 1340, "height": 880})
+    print("PASS  Admin update check, maintenance confirmation, progress and interruption feedback")
 
 
 def exercise_rule_tables(page):
@@ -589,6 +631,7 @@ def exercise(browser, url):
     ))
     open_administration(admin)
     exercise_overview(admin)
+    exercise_updates(admin, password)
     for section in ("plan", "agreement", "patrol", "network", "site", "administrators", "alerts", "people"):
         result = admin.goto(url + "/admin/" + section)
         assert result.status == 200

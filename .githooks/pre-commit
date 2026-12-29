@@ -1,0 +1,2 @@
+#!/bin/sh
+exec python3 -IB tools/check_public.py --staged

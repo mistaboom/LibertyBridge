@@ -1,19 +1,47 @@
-# Install a verified release on the appliance
+# Install or update LibertyBridge on Debian 13
 
-Use this local entry point on an already commissioned bridge. The caller must authenticate the release before running any of its code. Stage the complete `deploy/` and `libertybridge/` trees in a trusted directory owned by root. Use only regular files and directories owned by root, with no group or public write access. The wrapper runs entirely on the appliance without a laptop, SSH or a download step.
+## Start with a verified release
 
-During a maintenance window, keep separate management access and a [verified backup](operations.md#backups). Run as root from any working directory, replacing the example staging path with the verified one.
+Use a dedicated Debian 13 host with systemd. For a new appliance, configure Debian's management interface for DHCP during OS installation. Leave the second cable disconnected. Setup uses the address Debian obtained and leaves interfaces, routes and DNS alone. It never puts the appliance inline.
+
+For an existing installation, keep independent management access and a [verified backup](operations.md#backups). Choose a maintenance window and read the [mode table](#update-behavior) below. The first upgrade installs the update service. Future releases can be installed in **Administration → Overview → Software updates**.
+
+1. Install the bootstrap prerequisites if missing. On a minimal Debian host, run `sudo apt-get update`, then `sudo apt-get install --no-install-recommends python3 openssl ca-certificates`.
+2. Obtain `libertybridge-install.py` from the [official LibertyBridge release](https://github.com/mistaboom/LibertyBridge/releases/latest). Keep a trusted copy. The installer contains the public verification key, so the source of this first file matters. Never execute an installer from a mirror or an unverified message.
+3. At a terminal in the download directory, run the installer as root.
 
 ```sh
-/bin/bash /opt/libertybridge/staging/release/deploy/apply-release.sh
+sudo /usr/bin/python3 -IB ./libertybridge-install.py
 ```
 
-The wrapper reads the installed database as the service user in read-only mode. The worker updater checks the selected mode again under its maintenance lock.
+The installer downloads and verifies the signed release information, verifies the package and stages it in a private directory. Installed appliances use their pinned public key. A fresh setup installs missing Debian packages. An update skips package installation, account creation and interface selection.
 
-| Requested and confirmed mode | Update behavior |
+For an offline installation, bring the trusted installer, `libertybridge.json` and `libertybridge.tar.gz` from the same release. Preinstall the [Debian dependencies](../README.md#software-and-tests) including `nftables`, or supply a local Debian package source. From the directory containing all three files, run `sudo /usr/bin/python3 -IB ./libertybridge-install.py --offline .`.
+
+## First startup
+
+1. Enter the first administrator's name and username at the terminal and set a password at the private prompt. If setup ran without a terminal, use `sudo /usr/local/sbin/libertybridge bootstrap-admin` before exposing the portal.
+2. Select the management interface from the displayed addresses to configure HTTPS. Choose explicitly whether administrators may sign in over the LAN. Press Enter to keep local access only. You can [configure LAN HTTPS](tls.md) later.
+3. Verify the certificate fingerprint before signing in. In **Administration → Vessel & services**, replace the fictional vessel name and add local links. Review the agreement, plan, time zone and networks before registration.
+4. Follow the separate [bridge commissioning](inline.md) and [monitoring](monitoring.md#installation-and-recovery) procedures when ready. Software installation does not enable metering or enforcement.
+
+## Update behavior
+
+An upgrade retains the database, previous signatures, service directory, vessel and plan settings, local TLS files and host network configuration. The updater takes a verified local database snapshot before replacing the application. The web portal restarts briefly.
+
+| Installation or confirmed mode | Expected impact |
 | --- | --- |
-| Monitor only | `--update` keeps forwarding open. Collection pauses briefly and traffic during that gap goes uncounted. |
-| Enforce quotas | `--quota-update` temporarily blocks internet access while replacing the workers. It verifies the block before stopping collection and restores quotas after both workers recover. |
-| Block all internet, unknown, missing or changing | The wrapper stops before installation. |
+| Portal only | No traffic workers are started. Previously active, enabled or partially configured bridge workers require review. |
+| Monitor only | Forwarding stays open. Collection pauses briefly and traffic during the gap goes uncounted. |
+| Enforce quotas | Internet access pauses while workers are replaced. The controller confirms the block before collection stops and verifies fresh workers before restoring quotas. |
+| Block all internet, unknown, changing or unhealthy | Installation stops. Check the bridge before retrying. |
 
-Wait for exit status zero. On failure, check the [portal and workers](operations.md#routine-checks) and the confirmed internet mode before retrying. An interrupted quota update can leave internet access blocked. Verify the installed version and database before attempting recovery.
+After installation, check the version in Overview and the [portal and worker health](operations.md#routine-checks). Run `systemctl is-active libertybridge-update.socket` to check the updater. An interrupted quota update can leave internet access blocked. Verify both workers, the database, installed version and confirmed mode before restoring quotas. Keep the previous code and a matching database backup together when planning recovery.
+
+## Local release interface
+
+The installer and the appliance update service share `deploy/apply-release.sh`. The caller must authenticate the entire release **before** running any bundled code. Use a private, root-owned staging directory containing the complete `deploy/` and `libertybridge/` trees. Only root-owned regular files and directories without group or public write access are accepted.
+
+The wrapper reads SQLite as the service account and checks the expected portal or bridge mode. The privileged worker installer checks live state again under its maintenance lock. Customized updater units or a different public verification key require operator review. A failed update can leave the new code installed. Never restore an older application against an incompatible schema.
+
+Developers can exercise the installation and worker paths with `bash tools/test-release-install.sh` and `bash tools/test-monitor-update.sh` as an ordinary user on Debian 13 with the application packages, Bubblewrap and unprivileged user namespaces. Both run in disposable network and filesystem namespaces.

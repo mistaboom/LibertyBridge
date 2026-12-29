@@ -1,5 +1,5 @@
 #!/bin/bash
-# Debian 13. Run as root from a trusted, tested checkout with dependencies installed.
+# Debian 13. Install from a trusted checkout or replace the app during maintenance.
 set -euo pipefail
 umask 022
 app_only=false
@@ -13,11 +13,39 @@ cd "$(dirname "$(realpath "$0")")/.."
 /usr/bin/python3 -I -B -c 'import fastapi, jinja2, argon2, reportlab, uvicorn, zoneinfo; zoneinfo.ZoneInfo("America/Los_Angeles")'
 test -r /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
 base=/opt/libertybridge
+if [[ ! -e $base && ! -L $base ]]; then install -d -m 0755 "$base"; fi
+[[ -d $base && ! -L $base && $(stat -c %u "$base") == 0 ]] || exit 1
+mode=$(stat -c %a "$base")
+(( (8#$mode & 022) == 0 )) || { echo "Check permissions on $base." >&2; exit 1; }
+exec 9>"$base/.install-lock"
+flock -n 9
 if "$app_only"; then
     test -L "$base/current"
     test -x /usr/local/sbin/libertybridge
     systemctl is-active --quiet libertybridge.service
     getent passwd libertybridge >/dev/null
+else
+    if [[ -e $base/current || -L $base/current || -e /var/lib/libertybridge/libertybridge.sqlite3 ]]; then
+        echo "An installation already exists. Use the verified release updater." >&2
+        exit 1
+    fi
+    bash deploy/install-updater.sh --check
+    units=()
+    for file in deploy/*.service deploy/*.timer deploy/*.socket; do
+        [[ $file != deploy/libertybridge-update* ]] || continue
+        dest=/etc/systemd/system/${file##*/}
+        if [[ -L $dest || -e $dest ]]; then
+            echo "Review the existing unit before installation: $dest" >&2
+            exit 1
+        fi
+        units+=("$file")
+    done
+    for dest in /usr/local/sbin/libertybridge{,-lan}; do
+        if [[ -e $dest || -L $dest ]]; then
+            echo "Review the existing command before installation: $dest" >&2
+            exit 1
+        fi
+    done
 fi
 if getent passwd libertybridge >/dev/null; then
     [[ "$(getent passwd libertybridge | cut -d: -f6-)" = /var/lib/libertybridge:/usr/sbin/nologin ]]
@@ -25,9 +53,6 @@ if getent passwd libertybridge >/dev/null; then
 else
     /usr/sbin/useradd --system --user-group --home-dir /var/lib/libertybridge --no-create-home --shell /usr/sbin/nologin libertybridge
 fi
-install -d -m 0755 "$base"
-exec 9>"$base/.install-lock"
-flock -n 9
 release=$(mktemp -d "$base/release.XXXXXXXX")
 chmod 0755 "$release"
 for file in libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql libertybridge/templates/*.html libertybridge/static/*; do
@@ -43,19 +68,26 @@ mv -Tf "$base/next" "$base/current"
 if ! "$app_only"; then
     install -D -m 0755 deploy/libertybridge /usr/local/sbin/libertybridge
     install -D -m 0755 deploy/tls/configure-lan.sh /usr/local/sbin/libertybridge-lan
-    install -m 0644 deploy/*.service deploy/*.timer deploy/*.socket /etc/systemd/system/
+    install -m 0644 "${units[@]}" /etc/systemd/system/
     systemctl daemon-reload
     systemctl enable --now libertybridge-network.socket
     systemctl enable libertybridge.service libertybridge-backup.timer
 fi
 systemctl restart libertybridge.service
 for _ in {1..30}; do
-    if /usr/bin/python3 -IB -c 'import http.client as h,json
+    if /usr/bin/python3 -B -s -E -c 'import http.client as h,json
+from libertybridge import __version__
 c=h.HTTPConnection("127.0.0.1",8787,timeout=2)
 c.request("GET","/health")
-body=json.load(c.getresponse())
+response=c.getresponse()
+assert response.status == 200
+body=json.load(response)
+assert body.get("version") == __version__
 assert body["status"] in ("ok","degraded") and body["mode"] in ("preview","monitor","quota","block","unknown")' 2>/dev/null && systemctl is-active --quiet libertybridge; then
-        if ! "$app_only"; then systemctl start libertybridge-backup.timer; fi
+        if ! "$app_only"; then
+            systemctl start libertybridge-backup.timer
+            bash deploy/install-updater.sh --install
+        fi
         /usr/local/sbin/libertybridge status
         exit 0
     fi

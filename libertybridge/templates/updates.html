@@ -1,0 +1,64 @@
+{% from "sections.html" import disclosure %}
+{% from "feedback.html" import feedback %}
+{% set busy = update.phase in ('checking', 'installing') %}
+{% set available = update.phase == 'available' %}
+{% set summary = {
+  'disabled': 'Updater unavailable', 'checking': 'Checking…',
+  'available': 'Version ' ~ update.version ~ ' available',
+  'installing': 'Installing ' ~ update.version ~ '…', 'failed': 'Check status'
+}.get(update.phase, 'Version ' ~ installed_version) %}
+{% call disclosure('Software updates', id='software-updates', meta=summary,
+                   opened=show_updates or busy or update_error is defined,
+                   refresh='software-updates') %}
+  <div class="grid">
+    <div class="line">Installed version <b>{{installed_version}}</b></div>
+    {% if available %}
+      <div class="line">Available version <b>{{update.version}}</b></div>
+      <div class="line">Download size <b>{{update.size|volume}}</b></div>
+      {% if update.notes_url %}
+        <a href="{{update.notes_url}}" target="_blank" rel="noopener noreferrer">Release notes on GitHub ↗</a>
+      {% endif %}
+    {% endif %}
+  </div>
+  {% if update_error is defined %}
+    {% call feedback('Check this request', 'update-error') %}{{update_error}}{% endcall %}
+  {% elif update.phase == 'failed' %}
+    {% call feedback('Update failed', 'update-error') %}{{update.message}}{% endcall %}
+  {% elif update.message %}
+    <div role="status">{{feedback(update.message)}}</div>
+  {% endif %}
+  {% if busy %}
+    <div class="actions">
+      <a href="/admin?updates=1#software-updates" data-update-progress>Refresh status</a>
+      <small class="warning" data-reconnecting hidden>Waiting to reconnect to the portal…</small>
+    </div>
+  {% elif update.phase != 'disabled' %}
+    <form method="post" action="/admin/updates#software-updates" data-saved="Update check requested">
+      <input type="hidden" name="csrf" value="{{session.csrf}}">
+      <input type="hidden" name="action" value="check">
+      <button{% if available %} class="secondary"{% endif %}>Check for updates</button>
+    </form>
+    {% if available and maintenance_mode %}
+      <form method="post" class="stack" action="/admin/updates#software-updates" data-saved="Installation requested">
+        <input type="hidden" name="csrf" value="{{session.csrf}}">
+        <input type="hidden" name="action" value="install">
+        <input type="hidden" name="version" value="{{update.version}}">
+        <input type="hidden" name="mode" value="{{maintenance_mode}}">
+        <p class="notice warning">The portal will restart.
+          {% if maintenance_mode == 'quota' %}
+            Internet access will pause until quota enforcement is verified. If the update fails, access may stay blocked until an administrator restores it.
+          {% elif maintenance_mode == 'monitor' %}
+            Internet access stays open. Usage during the brief monitoring pause will go uncounted.
+          {% endif %}
+        </p>
+        <label class="check"><input type="checkbox" name="confirm" value="yes" required>I’m ready to install version {{update.version}} now.</label>
+        <label>Current administrator password<input type="password" name="password" required maxlength="128" autocomplete="current-password"></label>
+        <div><button>Install update</button></div>
+      </form>
+    {% elif available %}
+      <p>Installation requires a working bridge in Monitor only or Enforce quotas.
+        <a href="/admin?updates=1#software-updates">Refresh status</a>
+      </p>
+    {% endif %}
+  {% endif %}
+{% endcall %}

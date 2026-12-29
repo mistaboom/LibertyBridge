@@ -27,6 +27,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import (
+    __version__,
     accounts,
     admins,
     appliance,
@@ -45,6 +46,7 @@ from . import (
     state,
     traffic,
     unassigned,
+    updates,
 )
 from . import health as appliance_health
 from .accounts import Problem, check
@@ -338,6 +340,49 @@ MODE_PAGES = {
 }
 
 
+def update_mode(info):
+    """Only offer maintenance for a known, steady mode or an unused portal."""
+    mode = info["mode"]
+    if info["requested"] != mode or mode not in ("monitor", "quota"):
+        return ""
+    if not info["enabled"]:
+        return "preview" if mode == "monitor" and not info["error"] else ""
+    return mode if info["ready"] else ""
+
+
+def update_panel(info):
+    return {
+        "installed_version": __version__,
+        "update": updates.status(),
+        "maintenance_mode": update_mode(info),
+    }
+
+
+def request_update(db, operator, form, info):
+    """Approve the same version and maintenance impact the operator reviewed."""
+    action = form.get("action")
+    check(action in ("check", "install"), "Choose an update action.")
+    try:
+        if action == "check":
+            updates.request("check")
+            return
+        verify_operator(db, operator, form)
+        check(form.get("confirm") == "yes", "Confirm the maintenance interruption.")
+        mode = update_mode(info)
+        check(mode and mode == form.get("mode"), "Review the current internet mode first.", 409)
+        offered = updates.status()
+        version = offered["version"]
+        check(
+            offered["phase"] == "available" and version and version == form.get("version"),
+            "Check for updates again and review the available version.",
+            409,
+        )
+        updates.request("install", version, mode)
+    except ValueError as exc:
+        raise Problem(str(exc), 409) from exc
+    state.audit(db, operator, f"Requested LibertyBridge {version} installation ({mode})")
+
+
 def admin_page(db, req, ctx, path):
     section = path.removeprefix("admin/") if path != "admin" else "overview"
     check(section in ADMIN_PAGES, "Page not found.", 404)
@@ -345,6 +390,8 @@ def admin_page(db, req, ctx, path):
     if section == "overview":
         cycle = pace.report(db, cfg, sample=False, now=cfg["as_of"])
         ctx.update(
+            **update_panel(ctx["traffic"]),
+            show_updates=req.query_params.get("updates") == "1",
             health=appliance_health.snapshot(db),
             cycle=cycle,
             plot=charts.chart(cycle, cfg["plan"].zone),
@@ -445,7 +492,7 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
     a = db.execute("SELECT * FROM accounts WHERE id=?", (s["account"],)).fetchone()
     ctx = dict(cfg=cfg, plan=cfg["plan"], terms=cfg["terms"], user=a, session=s)
     op = s["operator"]
-    overview = path == "admin" or (
+    overview = path in ("admin", "admin/updates") or (
         path == "admin/traffic-status" and req.query_params.get("section", "overview") == "overview"
     )
     ctx["traffic"] = traffic.status(db, cfg, totals=bool(op and overview))
@@ -503,6 +550,8 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             )
             return redirect("/")
         if not post:
+            if path == "admin/update-status":
+                return page("updates", **update_panel(ctx["traffic"]), session=s, show_updates=True)
             if path == "admin/traffic-status":
                 section = req.query_params.get("section", "overview")
                 check(section in MODE_PAGES, "Unknown section.", 404)
@@ -526,6 +575,15 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             return admin_page(db, req, ctx, path)
         if path in {"admin/traffic-mode", "admin/earlier-usage", "admin/address-policy"}:
             verify_operator(db, op, form)
+        if path == "admin/updates":
+            try:
+                request_update(db, op, form, ctx["traffic"])
+            except Problem as exc:
+                if inline(req):
+                    raise
+                ctx.update(status_code=exc.status, update_error=exc.message)
+                return admin_page(db, req, ctx, "admin")
+            return redirect("/admin?updates=1#software-updates")
         if path == "admin/captive-portal":
             try:
                 verify_operator(db, op, form)
@@ -741,11 +799,11 @@ def health():
     with state.database() as db:
         info = traffic.status(db, state.config(db))
     if not info["enabled"]:
-        return {"status": "ok", "mode": "preview", "enforcement": False}
+        return {"status": "ok", "mode": "preview", "enforcement": False, "version": __version__}
     mode = info["mode"]
     return {"status": "ok" if info["available"] and not info["error"] else "degraded",
             "mode": mode, "enforcement": mode in ("quota", "block"),
-            "monitoring": info["available"]}
+            "monitoring": info["available"], "version": __version__}
 
 
 @app.api_route("/{path:path}", methods=["GET", "POST"])
