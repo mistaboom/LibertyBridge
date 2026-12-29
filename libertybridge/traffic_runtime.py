@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from threading import Event
 
-from . import live_meter, manual_devices, state, traffic, traffic_rules
+from . import live_meter, manual_devices, portal_peers, portal_settings, state, traffic, traffic_rules
 from .network import canonical_mac
 from .observe import Observer
 from .portal import portal_address
@@ -27,6 +27,8 @@ class Ports:
     router: str
     macs: tuple
     address: str
+    bridge: str = ""
+    bridge_mac: str = ""
 
     @classmethod
     def load(cls):
@@ -46,7 +48,8 @@ class Ports:
             macs.append(mac)
         if len(set(names)) != 2 or sorted(names) != sorted(p.name for p in (bridge / "brif").iterdir()):
             raise ValueError("Unexpected port list")
-        return cls(*names, tuple(macs), portal_address())
+        bridge_mac = canonical_mac((bridge / "address").read_text()).lower()
+        return cls(*names, tuple(macs), portal_address(), bridge.name, bridge_mac)
 
     def validate(self, networks):
         if not any(ipaddress.ip_address(self.address) in net for net in networks):
@@ -64,7 +67,8 @@ def observe(ports, stop):
         watched = manual_devices.watch(db)
     index = catalog.Index()
     next_check = time.monotonic() + 60
-    source = Observer(ports.lan, ports.address, router=ports.router, local_macs=ports.macs, buffered=True,
+    source = Observer(ports.lan, ports.address, router=ports.router,
+                      local_macs=(*ports.macs, ports.bridge_mac), buffered=True,
                       policy_match=index.match)
     last_log = last_drops = last_bad = uploaded = downloaded = 0
     LOG.info("Metering started. Policy matches stay in the restricted local event log.")
@@ -99,6 +103,16 @@ def observe(ports, stop):
                 networks, bypass = traffic.policy(db)
                 ports.validate(networks)
                 traffic.match_peers(db, source.peers(), networks, bypass)
+                # Discovery evidence is optional. Never roll back metered
+                # bytes or authenticated links if its temporary cache fails.
+                db.execute("SAVEPOINT discovery")
+                try:
+                    portal_peers.record(db, source.peers(max_age=portal_peers.MAX_AGE))
+                except (ValueError, sqlite3.Error):
+                    db.execute("ROLLBACK TO discovery")
+                    LOG.warning("Portal discovery cache unavailable")
+                finally:
+                    db.execute("RELEASE discovery")
                 watched = manual_devices.match(db, watched, source.attachments, networks, bypass)
                 owners = traffic.bindings(db, fresh, networks, bypass)
                 db.execute("""UPDATE traffic_state SET capture=?,drops=drops+?,
@@ -125,21 +139,35 @@ def reconcile(ports):
         cfg = state.config(db)
         status = traffic.status(db, cfg)
         desired = status["requested"]
+        prompt = None
         networks, bypass, allowed = (), (), ()
         if desired != "monitor":
             networks, bypass = traffic.policy(db)
             ports.validate(networks)
             if desired == "quota" and status["available"]:
                 allowed = tuple(traffic.allowed(db, cfg, networks, bypass))
+                settings = portal_settings.read(db)
+                # Install in the same transaction as the quota gate. A previous
+                # controller fault must not prevent retrying this transaction.
+                if settings.mode != "off":
+                    prompt = traffic_rules.Prompt(ports.bridge, ports.address, ports.bridge_mac, settings.mac)
             else:
                 bypass = ()
     mode = traffic_rules.current()
     fault = mode == "unknown"
     if not fault and (mode != desired or desired != "monitor"):
+        args = desired, ports.lan, ports.router, networks, allowed, bypass
         try:
-            traffic_rules.apply(desired, ports.lan, ports.router, networks, allowed, bypass)
+            traffic_rules.apply(*args, prompt=prompt)
         except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
             fault = True
+            if prompt:
+                # If the optional NAT hook is unavailable, renew the quota
+                # gate alone. Never relax forwarding to enable discovery.
+                try:
+                    traffic_rules.apply(*args)
+                except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
+                    pass
         mode = traffic_rules.current()
         fault |= mode != desired
     with state.database(write=True) as db:

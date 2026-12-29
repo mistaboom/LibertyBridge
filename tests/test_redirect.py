@@ -1,9 +1,16 @@
 """Exercise the HTTP-only entry point entirely in memory."""
 
+import asyncio
 import os
+import socket
+import struct
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from uvicorn import Config
+from uvicorn.server import ServerState
+
+from libertybridge import redirect
 from libertybridge.redirect import app
 
 HOST = b"192.168.40.2"
@@ -14,7 +21,7 @@ class RedirectTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.enterContext(patch.dict(os.environ, LB_CREW_HOST=HOST.decode()))
 
-    async def request(self, expected, **overrides):
+    async def request(self, expected, *, captive=False, **overrides):
         scope = {
             "type": "http",
             "method": "GET",
@@ -32,7 +39,7 @@ class RedirectTests(unittest.IsolatedAsyncioTestCase):
         async def send(message):
             sent.append(message)
 
-        await app(scope, receive, send)
+        await app(scope, receive, send, captive=captive)
         start, body = sent
         self.assertEqual(start["type"], "http.response.start")
         self.assertEqual(start["status"], expected)
@@ -43,7 +50,76 @@ class RedirectTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body, {"type": "http.response.body", "body": b""})
         if expected != 302:
             self.assertNotIn(b"location", headers)
+        if captive:
+            self.assertEqual(headers[b"connection"], b"close")
         return headers
+
+    async def test_only_external_tcp_http_is_diverted(self):
+        sock = Mock()
+        sock.getsockname.return_value = (HOST.decode(), 80)
+        for address, port, expected in (
+            ("203.0.113.11", 80, True),
+            ("203.0.113.11", 443, False),
+            (HOST.decode(), 80, False),
+            ("10.0.0.1", 80, False),
+            ("127.0.0.1", 80, False),
+            ("169.254.10.10", 80, False),
+            ("224.0.0.1", 80, False),
+        ):
+            sock.getsockopt.return_value = struct.pack(
+                "=HH4s8x", socket.AF_INET, socket.htons(port), socket.inet_aton(address)
+            )
+            self.assertIs(redirect._diverted(sock), expected)
+            sock.getsockopt.assert_called_with(socket.SOL_IP, 80, 16)
+        sock.getsockopt.return_value = b"short"
+        self.assertFalse(redirect._diverted(sock))
+        sock.getsockopt.side_effect = OSError
+        self.assertFalse(redirect._diverted(sock))
+        self.assertFalse(redirect._diverted(None))
+
+    async def test_diversion_is_per_connection_and_never_client_selectable(self):
+        with patch("uvicorn.run") as run:
+            redirect.main()
+        options = run.call_args.kwargs
+        self.assertFalse(options["proxy_headers"] or options["access_log"] or options["server_header"])
+        config = Config(app, **options, log_config=None)
+        state = ServerState()
+        for address, expected in (("203.0.113.11", b"302"), (HOST.decode(), b"400")):
+            sock = Mock()
+            sock.getsockname.return_value = (HOST.decode(), 80)
+            sock.getpeername.return_value = ("10.10.1.2", 12345)
+            sock.getsockopt.return_value = struct.pack(
+                "=HH4s8x", socket.AF_INET, socket.htons(80), socket.inet_aton(address)
+            )
+            transport = Mock()
+            transport.get_extra_info.return_value = sock
+            protocol = options["http"](config, state, {})
+            protocol.connection_made(transport)
+            protocol.data_received(
+                b"GET /admin HTTP/1.1\r\nHost: probe.example\r\nX-Forwarded-Host: " + HOST + b"\r\n\r\n"
+            )
+            await asyncio.gather(*state.tasks)
+            response = b"".join(call.args[0] for call in transport.write.call_args_list)
+            self.assertTrue(response.startswith(b"HTTP/1.1 " + expected))
+            if expected == b"302":
+                self.assertIn(b"location: " + BASE + b"/\r\n", response.lower())
+                self.assertIn(b"connection: close\r\n", response.lower())
+            self.assertNotIn(b"probe.example", response)
+            protocol.connection_lost(None)
+
+    async def test_diverted_probes_have_one_destination_and_never_accept_data(self):
+        for value in (b"probe.example", b"PROBE.EXAMPLE.:80", b"203.0.113.11", HOST):
+            headers = await self.request(
+                302, captive=True, method="HEAD", path="/operator", headers=[(b"host", value)]
+            )
+            self.assertEqual(headers[b"location"], BASE + b"/")
+        for value in (b"", b"a@b", b"bad..host", b"-invalid", b"host:81", b"a" * 64, b"\xff"):
+            await self.request(400, captive=True, headers=[(b"host", value)])
+        host = (b"host", b"probe.example")
+        await self.request(400, captive=True, headers=[host, host])
+        await self.request(400, captive=True, headers=[host, (b"content-length", b"1")])
+        await self.request(405, captive=True, headers=[host], method="POST")
+        await self.request(403, captive=True, headers=[host], client=("203.0.113.6", 9001))
 
     async def test_crew_and_operator_destinations_are_fixed(self):
         for path in ("/", "/login", "/administer", "/operator/extra", "//other.example/"):

@@ -163,10 +163,13 @@ def match_peers(db, peers, networks, bypass):
         db.execute("DELETE FROM traffic_requests WHERE device=?", (device,))
 
 
-def bindings(db, cfg, networks, bypass):
+def bindings(db, cfg, networks, bypass, *, attachment=None):
     """Eligible linked users only. A grant is always scoped to VLAN, MAC and IP."""
     result = {}
-    for device, vlan, mac, address in db.execute("SELECT * FROM traffic_links"):
+    query = "SELECT * FROM traffic_links"
+    if attachment is not None:
+        query += " WHERE vlan=? AND mac=? AND address=?"
+    for device, vlan, mac, address in db.execute(query, attachment or ()):
         if mac in bypass or not any(ip_address(address) in net for net in networks):
             continue
         record = grants.eligible_device(db, device, cfg["patrol"], cfg["terms"]["version"], cfg["as_of"])
@@ -192,17 +195,18 @@ def device_status(db, device, address):
     return "private" if local_address(row["mac"]) else "linked"
 
 
-def allowed(db, cfg, networks, bypass):
+def allowed(db, cfg, networks, bypass, *, attachment=None):
     require_hardware = hardware_required(db)
     balances = {}
-    for attachment, (_, account) in bindings(db, cfg, networks, bypass).items():
-        if require_hardware and local_address(attachment[1]):
+    links = bindings(db, cfg, networks, bypass, attachment=attachment)
+    for link, (_, account) in links.items():
+        if require_hardware and local_address(link[1]):
             continue
         person = account["person"]
         if person not in balances:
             balances[person] = state.balance(db, cfg, account)["left"]
         if balances[person] is None or balances[person] > 0:
-            yield attachment
+            yield link
 
 
 def export(db, cfg):

@@ -1,10 +1,13 @@
 """Packet tests for traffic_rules. Requires a fresh namespace from test-traffic-rules.sh."""
 
+import os
+import socket
+import subprocess
 import sys
 import time
 from ipaddress import ip_address, ip_network
 
-from libertybridge import traffic_rules as gate
+from libertybridge import redirect, traffic_rules as gate
 from libertybridge.observe import Observer
 from tools.bridge_lab import Lab, run
 
@@ -55,6 +58,84 @@ def check(lab, permitted):
         for tag in TAGS:
             probe(lab, tag, version, 2, True)
             probe(lab, tag, version, 3, (tag, version) in permitted)
+
+
+def captive(lab, networks):
+    """Use real TCP through the gate and the HTTP service's kernel peer check."""
+    portal, client, gateway = "10.99.0.1", "10.99.0.2", "10.99.0.3"
+    os.environ["LB_CREW_HOST"] = portal
+    remote = addr(0, 4, 3)
+    for name, ip in (("meter", portal), ("lan", client), ("router", gateway)):
+        lab.ip(name, "addr", "add", ip + "/24", "dev", "br-test" if name == "meter" else "edge")
+    mac = run("ip", "link", "show", "br-test").stdout.split("link/ether ")[1].split()[0]
+    networks = [*networks, ip_network("10.99.0.0/24")]
+    scope = gate.Prompt("br-test", portal, mac, MAC)
+
+    def install(prompt=scope, *, grants=(), bypass=(), mode="quota"):
+        gate.apply(mode, "lan", "router", networks, grants, bypass, prompt=prompt)
+        if gate.current() != mode:
+            raise RuntimeError("Failed to verify the portal gate")
+
+    def attempt(expected, host=remote, port=80):
+        # No listener on the virtual router. A refused connection proves that
+        # the packet got through. A dropped one times out with no response.
+        process = lab.spawn(*lab.nodes["lan"], sys.executable, "-IB", "-c", """
+import socket, sys
+with socket.socket() as s:
+    s.bind((sys.argv[1], 0))
+    s.settimeout(0.45)
+    try:
+        s.connect((sys.argv[2], int(sys.argv[3])))
+    except ConnectionRefusedError:
+        print('forwarded')
+    except TimeoutError:
+        print('blocked')
+    else:
+        print('listener')
+""", client, host, str(port), stdout=subprocess.PIPE)
+        outcome = process.communicate(timeout=3)[0].strip()
+        if outcome == "listener":
+            with listener.accept()[0] as conn:
+                outcome = "prompt" if redirect._diverted(conn) else "direct"
+        if outcome != expected:
+            raise RuntimeError(f"{host}:{port} expected {expected}, got {outcome}")
+
+    with socket.socket() as listener:
+        listener.settimeout(1)
+        listener.bind((portal, 80))
+        listener.listen()
+        install(None)
+        attempt("blocked")
+        install(gate.Prompt("br-test", portal, mac, "02:00:00:00:01:11"))
+        attempt("blocked")
+        install()
+        observer = Observer("lan", portal, router="router", local_macs=(mac,), buffered=True)
+        try:
+            attempt("prompt")
+            attempt("direct", portal)
+            attempt("blocked", port=443)
+            attempt("forwarded", addr(0, 4, 2))
+            if observer.poll(networks, 0.1) or observer.drops:
+                raise RuntimeError("Local portal traffic counted as internet usage")
+        finally:
+            observer.close()
+        install(grants=[(0, MAC, client)])
+        attempt("forwarded")
+        install(bypass=[MAC])
+        attempt("forwarded")
+        install(gate.Prompt("br-test", portal, mac))
+        attempt("prompt")
+        time.sleep(gate.LEASE_SECONDS + 0.2)
+        attempt("blocked")
+        install(mode="block")
+        attempt("blocked")
+        attempt("direct", portal)
+        install()
+        install(mode="monitor")
+        attempt("forwarded")
+        attempt("direct", portal)
+    print("PASS  Local HTTP discovery, test scope, grants, expiry, TLS isolation and zero billed bytes",
+          flush=True)
 
 
 def test(lab):
@@ -145,6 +226,7 @@ def test(lab):
     install("monitor")
     check(lab, all_pairs)
     print("PASS  Monitor removes only the test gate", flush=True)
+    captive(lab, networks)
 
 
 if __name__ == "__main__":

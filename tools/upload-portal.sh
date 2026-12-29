@@ -49,7 +49,7 @@ echo "Verified onboard HTTPS. Current mode is $mode."
 files=(deploy/install.sh libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql
     libertybridge/templates/*.html libertybridge/static/*.{css,js,svg})
 if [[ $release == monitor ]]; then
-    files+=(deploy/enable-monitor.sh deploy/libertybridge{,-crew,-monitor,-controller}.service)
+    files+=(deploy/enable-monitor.sh deploy/libertybridge{,-crew,-monitor,-controller,-redirect}.service)
 fi
 for file in "${files[@]}"; do [[ -f $file && ! -L $file ]]; done
 stage=$(ssh "${options[@]}" -T "$target" 'umask 077; mktemp -d /tmp/libertybridge.XXXXXXXX')

@@ -200,7 +200,7 @@ class AccountingTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 10)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 11)
             self.assertEqual(db.execute("SELECT * FROM acceptance").fetchone(), receipt)
             self.assertEqual(list(traffic.allowed(db, state.config(db), *self.policy)), [DEVICE])
             self.assertFalse(manual_devices.watch(db))
@@ -223,6 +223,36 @@ class AccountingTests(unittest.TestCase):
             db.execute("UPDATE traffic_state SET requested='monitor'")
         runtime.reconcile(PORTS)
         self.assertEqual(gate.apply.call_args.args[0], "monitor")
+
+    def test_prompt_requires_live_quota_and_failure_keeps_the_quota_gate(self):
+        ports = runtime.Ports("lan", "wan", (), "10.0.0.1", "br-test", "02:00:00:00:00:03")
+        gate = runtime.traffic_rules
+        mode = self.enterContext(patch.object(gate, "current", return_value="monitor"))
+        apply = self.enterContext(patch.object(gate, "apply"))
+        with state.database(write=True) as db:
+            db.execute("UPDATE portal_settings SET mode='test',mac=?", (DEVICE[1],))
+            db.execute("UPDATE traffic_state SET capture=unixepoch()")
+        runtime.reconcile(ports)
+        apply.assert_not_called()
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET requested='quota'")
+        mode.return_value = "quota"
+        apply.side_effect = [RuntimeError(), None, None]
+        runtime.reconcile(ports)
+        attempt, fallback = apply.call_args_list
+        self.assertEqual(attempt.kwargs["prompt"].test_mac, DEVICE[1])
+        self.assertEqual(attempt.args, fallback.args)
+        self.assertEqual(fallback.args[4], (DEVICE,))
+        self.assertFalse(fallback.kwargs.get("prompt"))
+        with state.database() as db:
+            self.assertFalse(traffic.status(db, None)["ready"])
+        runtime.reconcile(ports)
+        self.assertEqual(apply.call_args, attempt)
+        apply.side_effect = None
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=0")
+        runtime.reconcile(ports)
+        self.assertIsNone(apply.call_args.kwargs["prompt"])
 
     def test_app_site_and_fallbacks_reconcile_without_exposing_domains(self):
         import sqlite3
@@ -275,7 +305,7 @@ class AccountingTests(unittest.TestCase):
         state.init()
         with state.database(write=True) as db:
             cfg = state.config(db)
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 10)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 11)
             self.assertEqual(attribution.usage_month(db, cfg, 1)[0].key, "example.org")
             live_meter.record(db, cfg, {(*DEVICE, "site"): (3, 5)}, *self.policy, self.owners)
             live_meter.sites(db, cfg, {(DEVICE, "example.org"): (3, 5)}, self.owners)

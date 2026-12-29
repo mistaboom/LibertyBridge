@@ -91,6 +91,37 @@ class TrafficRulesTests(unittest.TestCase):
         self.assertIn("ip saddr @local4 accept", data)
         self.assertIn("ether type vlan vlan type ip6 drop", data)
 
+    def test_only_quota_can_add_a_scoped_portal(self):
+        prompt = gate.Prompt("br-test", "10.0.0.1", "02:00:00:00:00:01", MAC)
+        cases = dict(prompt=prompt, networks=[ip_network("10.0.0.0/24")])
+        self.assertIsNone(self.apply("monitor", **cases))
+        self.assertNotIn("prerouting", self.apply("block", **cases))
+        self.assertNotIn("prerouting", self.apply("quota"))
+        data = self.apply("quota", **cases)
+        for line in ("iifname != @lease return", "ip daddr @local4 return",
+                     "ether saddr @exempt return", "ether saddr . ip saddr @native4 return",
+                     f"ether saddr {MAC} ip saddr @local4", "tcp dport 80 dnat to 10.0.0.1:80"):
+            self.assertIn(line, data)
+        self.assertNotIn("443", data)
+        for invalid in (gate.Prompt("br-test", "10.0.1.1", MAC),
+                        gate.Prompt("br-test", "10.0.0.1", MAC, "bad"),
+                        gate.Prompt('br-test"', "10.0.0.1", MAC)):
+            with self.assertRaises(ValueError):
+                self.apply("quota", **(cases | dict(prompt=invalid)))
+
+    def test_captive_table_is_owned_and_removed_with_the_bridge(self):
+        nat = dict(name=gate.PORTAL, family="ip", handle=456, comment=gate._PROMPT_OWNER)
+        self.nft.return_value = tables(owned("quota"), nat)
+        data = self.apply("monitor")
+        self.assertEqual(set(data.splitlines()),
+                         {"delete table ip handle 456", "delete table bridge handle 123"})
+        self.assertNotIn("create table ip", self.apply("quota"))
+        for entries in ((nat,), (owned("quota"), dict(nat, comment="foreign"))):
+            self.nft.return_value = tables(*entries)
+            self.assertEqual(gate.current(), "unknown")
+            with self.assertRaises(RuntimeError):
+                self.apply("monitor")
+
     def test_invalid_inputs_refused_before_execution(self):
         for change in (
             dict(lan="bad\nsyntax"),

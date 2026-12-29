@@ -5,7 +5,7 @@ from contextlib import closing
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from libertybridge import cli, state
+from libertybridge import cli, portal_settings, state
 
 
 class MaintenanceTests(unittest.TestCase):
@@ -58,6 +58,31 @@ class MaintenanceTests(unittest.TestCase):
         self.assertTrue(unrelated.exists())
         self.assertEqual(len(list(first.parent.glob("libertybridge-*.sqlite3"))), 7)
         self.assertFalse((first.parent / "libertybridge-2001-01-03.sqlite3").exists())
+
+    def test_captive_portal_upgrade_is_inert_and_backup_resets_only_the_copy(self):
+        with state.database(write=True) as db:
+            db.execute("DROP TABLE portal_settings")
+            db.execute("DROP TABLE portal_peers")
+            db.execute("PRAGMA user_version=10")
+            db.execute("UPDATE traffic_state SET mode='quota',requested='quota'")
+            db.execute("UPDATE traffic_settings SET hardware_only=0")
+        cli.backup()  # A pre-migration backup must still work.
+        state.init()
+        with state.database(write=True) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 11)
+            self.assertEqual(portal_settings.read(db), portal_settings.Settings())
+            self.assertEqual(db.execute("SELECT mode FROM traffic_state").fetchone()[0], "quota")
+            self.assertEqual(db.execute("SELECT hardware_only FROM traffic_settings").fetchone()[0], 0)
+            mac = "00:00:5e:00:53:aa"
+            db.execute("UPDATE portal_settings SET mode='test',mac=?", (mac,))
+            db.execute("INSERT INTO portal_peers VALUES('10.0.0.2',4321,0,?,123)", (mac,))
+        state.init()
+        with closing(sqlite3.connect(cli.backup())) as copy:
+            self.assertEqual(portal_settings.read(copy), portal_settings.Settings())
+            self.assertIsNone(copy.execute("SELECT * FROM portal_peers").fetchone())
+        with state.database() as db:
+            self.assertEqual(portal_settings.read(db), portal_settings.Settings("test", mac))
+            self.assertIsNotNone(db.execute("SELECT * FROM portal_peers").fetchone())
 
     def test_no_snapshot_of_missing_store(self):
         state.location().unlink()

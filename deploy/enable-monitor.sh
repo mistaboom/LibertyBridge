@@ -56,10 +56,23 @@ assert int(sys.argv[1]) < stamp and 0 <= time.time()-stamp < 5' "$started" "$fie
 }
 
 if "$update"; then
-    # Never commission an inactive worker or replace service definitions
-    # during an application update. The controller stays up during migration.
-    for unit in libertybridge{,-crew,-monitor,-controller}.service; do
+    # Never commission an inactive worker or overwrite customized units.
+    # The controller stays up during migration.
+    redirect=libertybridge-redirect.service
+    installed=/etc/systemd/system/$redirect
+    migrate_redirect=false
+    for unit in libertybridge{,-crew,-monitor,-controller,-redirect}.service; do
         systemctl is-active --quiet "$unit" || { echo "Inactive unit: $unit" >&2; exit 1; }
+        # The stock 0.13 redirector needs the socket-aware Uvicorn launcher.
+        # Only the exact previous unit qualifies for this one-time migration.
+        if [[ $unit == "$redirect" ]] && ! cmp -s "deploy/$unit" "$installed"; then
+            [[ $(sha256sum "$installed" | cut -d' ' -f1) == 7be85fecf2e9ef625b8e1c3e6543c7eb4c3ec423dbca36b9b77d36fd343a1701 ]] || {
+                echo "Review the customized HTTP redirect service before updating." >&2
+                exit 1
+            }
+            migrate_redirect=true
+            continue
+        fi
         cmp "deploy/$unit" "/etc/systemd/system/$unit"
     done
     verify_monitor
@@ -73,6 +86,12 @@ if "$update"; then
     systemctl start libertybridge-monitor.service
     trap - EXIT
     wait_for_worker libertybridge-monitor.service capture
+    if "$migrate_redirect"; then
+        install -m 0644 "deploy/$redirect" "$installed"
+        systemctl daemon-reload
+        systemctl restart "$redirect"
+    fi
+    systemctl is-active --quiet "$redirect"
 fi
 
 for file in libertybridge/*.py libertybridge/schema.sql; do

@@ -1,8 +1,44 @@
 {% from 'sections.html' import disclosure %}
+{% from 'feedback.html' import feedback %}
+{% from 'traffic_status.html' import portal_status with context %}
 {% if applied %}
   <p role="status" class="notice">Network files verified. Static DNS changes apply immediately. IP and route changes take effect at the next boot.</p>
 {% endif %}
 {% include "policy.html" %}
+
+{% call disclosure('Captive portal', id='captive-portal', meta=portal_status(), opened=show_portal or portal_error is defined, refresh='captive-portal') %}
+  <p>Devices waiting for internet access may show a sign-in prompt. If no prompt appears, crew can open {% if portal_host %}<a href="https://{{portal_host}}/">https://{{portal_host}}/</a>{% else %}the onboard HTTPS portal{% endif %} directly.</p>
+  <p>Prompts require <strong>Enforce quotas</strong> and stay inactive in Monitor only. Saving here leaves internet mode unchanged. <strong>Test one device</strong> limits who gets a prompt. Quotas still apply to the whole network.</p>
+  <form method="post" class="stack" action="/admin/captive-portal#captive-portal" data-saved="Captive portal settings saved">
+    {{csrf()}}
+    <input type="hidden" name="previous" value="{{portal.mode}}"{% if portal_stale|default(false) %} disabled{% endif %}>
+    <input type="hidden" name="previous_mac" value="{{portal.mac}}">
+    <label>Automatic sign-in prompts
+      <select name="mode">
+        {% for key, label in portal_modes.items() %}
+          <option value="{{key}}"{% if key==portal_mode|default(portal.mode) %} selected{% endif %}>{{label}}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>Hardware MAC address (test only)
+      <input name="mac" value="{{portal_mac|default(portal.mac|upper)}}" maxlength="32" autocomplete="off" spellcheck="false" placeholder="00:11:22:33:44:55">
+    </label>
+    <label>Current administrator password<input type="password" name="password" autocomplete="current-password" maxlength="128" required></label>
+    {% if portal_stale|default(false) %}
+      <a href="/admin/network?portal=1#captive-portal">Reload saved settings</a>
+    {% else %}
+      <button>Save captive portal settings</button>
+    {% endif %}
+  </form>
+  {% if portal_error is defined %}
+    {% call feedback('Check captive portal settings', 'portal-error') %}{{portal_error}}{% endcall %}
+  {% endif %}
+  <details>
+    <summary>How devices find the portal</summary>
+    <p>On the native (untagged) IPv4 network, LibertyBridge redirects external HTTP requests, including connectivity checks, to the HTTPS portal. Local DNS must resolve the names used by these checks. Leave UniFi Hotspot off.</p>
+    <p>Optional DHCP option 114 uses the HTTPS API at <code>{% if portal_host %}https://{{portal_host}}{% endif %}/{{portal_api}}</code>. Clients must trust the portal certificate. Never enter credentials through a certificate warning.</p>
+  </details>
+{% endcall %}
 
 {% if monitoring %}
   {% set address_rule = 'Hardware address required' if traffic.hardware_only else 'Private addresses allowed' %}

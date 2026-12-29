@@ -212,6 +212,15 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(amounts, {(0, MAC, CLIENT, "unknown_tcp"): (40, 40)})
         self.assertEqual(self.observe.peers(), {(CLIENT, 54000): (0, MAC)})
 
+    def test_local_redirects_are_free_and_short_peer_reads_leave_login_hints_intact(self):
+        self.start(router="wan", local_macs=(ROUTER,))
+        amounts = self.read(packet(remote=PORTAL), packet(reply=True, port=80))
+        self.assertEqual(amounts, {})
+        self.assertEqual(self.observe.peers(max_age=4), {(CLIENT, 54000): (0, MAC)})
+        self.clock.return_value += 5
+        self.assertEqual(self.observe.peers(max_age=4), {})
+        self.assertEqual(self.observe.peers(), {(CLIENT, 54000): (0, MAC)})
+
     def test_ipv6_and_link_traffic(self):
         client = "2001:db8:1::1"
         amounts = self.read(

@@ -31,6 +31,7 @@ from . import (
     admins,
     appliance,
     attribution,
+    captive,
     catalog,
     charts,
     guides,
@@ -39,6 +40,7 @@ from . import (
     pace,
     patrols,
     policy_events,
+    portal_settings,
     settings,
     state,
     traffic,
@@ -59,6 +61,7 @@ async def lifespan(app):
     # can occupy every worker waiting on the same database lock.
     yield {
         "readers": asyncio.Semaphore(2),
+        "probes": asyncio.Semaphore(32),
         "writers": asyncio.Semaphore(1),
         "hashers": asyncio.Semaphore(4),
         # Bound hash work waiting to commit too. A slow writer must not let
@@ -120,6 +123,12 @@ def successful_attempt(reservation):
             attempts.remove(reservation)
 
 
+def verify_operator(db, operator, form):
+    reservation = throttle()
+    admins.verify(db, operator, form.get("password", ""))
+    successful_attempt(reservation)
+
+
 @app.middleware("http")
 async def protections(request, call_next):
     if CREW_HOST:
@@ -130,7 +139,7 @@ async def protections(request, call_next):
             or request.url.scheme != "https"
             or (CREW_ONLY and request.url.path.startswith(("/admin", "/operator")))
         ):
-            return Response(status_code=404)
+            return Response(status_code=404, headers={"Cache-Control": "no-store"})
     resp = await call_next(request)
     resp.headers.update(
         {
@@ -344,6 +353,13 @@ def admin_page(db, req, ctx, path):
         ctx["catalog"] = catalog.status()
         ctx["alerts"] = policy_events.recent(db, cfg, limit=250)
     if section == "network":
+        ctx.update(
+            portal=portal_settings.read(db),
+            portal_modes=portal_settings.MODES,
+            portal_host=CREW_HOST,
+            portal_api=captive.API_PATH,
+            show_portal=req.query_params.get("portal") == "1",
+        )
         host = None
         if os.environ.get("LB_ENABLE_NETWORK") == "1":
             try:
@@ -490,6 +506,8 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             if path == "admin/traffic-status":
                 section = req.query_params.get("section", "overview")
                 check(section in MODE_PAGES, "Unknown section.", 404)
+                if section == "network":
+                    ctx.update(portal=portal_settings.read(db), portal_modes=portal_settings.MODES)
                 return page("traffic_status", scope=section, **ctx)
             if path == "admin/traffic.csv":
                 return Response(traffic.export(db, cfg), media_type="text/csv",
@@ -507,9 +525,20 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                 )
             return admin_page(db, req, ctx, path)
         if path in {"admin/traffic-mode", "admin/earlier-usage", "admin/address-policy"}:
-            reservation = throttle()
-            admins.verify(db, op, form.get("password", ""))
-            successful_attempt(reservation)
+            verify_operator(db, op, form)
+        if path == "admin/captive-portal":
+            try:
+                verify_operator(db, op, form)
+                portal_settings.save(db, op, form)
+            except Problem as exc:
+                if inline(req):
+                    raise
+                ctx.update(
+                    status_code=exc.status, portal_error=exc.message, portal_stale=exc.status == 409,
+                    portal_mode=form.get("mode", ""), portal_mac=form.get("mac", "")[:32],
+                )
+                return admin_page(db, req, ctx, "admin/network")
+            return redirect("/admin/network?saved=1&portal=1#captive-portal")
         if path == "admin/earlier-usage":
             check(form.get("reviewed") == "yes", "Confirm you verified the earlier usage.")
             unassigned.assign(db, cfg, op, form.get("device"), form.get("confirmation"))
@@ -721,6 +750,8 @@ def health():
 
 @app.api_route("/{path:path}", methods=["GET", "POST"])
 async def dispatch(request: Request, path: str):
+    if path == captive.API_PATH:
+        return await captive.api(request, CREW_HOST)
     try:
         form = {}
         if request.method == "POST":

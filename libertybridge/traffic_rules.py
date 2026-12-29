@@ -1,7 +1,7 @@
 """An optional bridge forwarding gate, independent of the portal and observer.
 
-Only the privileged controller calls apply(). One controller owns one named
-table. A quota grant is a short lease on an observed address, renewed from the
+Only the privileged controller calls apply(). It owns the bridge gate and an
+optional local HTTP redirect. A quota grant is a short lease renewed from the
 latest balance. Accounting and DPI never require an nftables hook in monitor
 mode. A lease limits stale grants, but it is not a byte-exact kernel quota.
 """
@@ -9,14 +9,27 @@ mode. A lease limits stale grants, but it is not a byte-exact kernel quota.
 import json
 import re
 import subprocess
+from dataclasses import dataclass
 from ipaddress import IPv4Network, IPv6Network, collapse_addresses, ip_address, ip_network
 
 from .network import canonical_mac
+from .portal import LAN_NETWORKS, require_address
 
 TABLE = "libertybridge_access"
+PORTAL = "libertybridge_captive"
 _OWNER = "LibertyBridge access v1 "
+_PROMPT_OWNER = "LibertyBridge HTTP v1"
+_PROMPT_MARK = "0x4c424350"
 _MODES = ("monitor", "quota", "block")
 LEASE_SECONDS = 20
+
+
+@dataclass(frozen=True)
+class Prompt:
+    bridge: str
+    address: str
+    bridge_mac: str
+    test_mac: str = ""
 
 
 def _nft(*args, data=None):
@@ -36,18 +49,28 @@ def _inspect():
     entries = document.get("nftables") if isinstance(document, dict) else None
     if not isinstance(entries, list) or not entries:
         raise RuntimeError("Invalid table inventory")
+    mode, handles = "monitor", {}
     for entry in entries:
         if isinstance(entry, dict) and "metainfo" in entry:
             continue
         row = entry.get("table") if isinstance(entry, dict) else None
         if not isinstance(row, dict) or not row.get("name") or not row.get("family"):
             raise RuntimeError("Invalid table entry")
-        if row["family"] == "bridge" and row["name"] == TABLE:
-            for mode in ("quota", "block"):
-                if row.get("comment") == _OWNER + mode and type(row.get("handle")) is int:
-                    return mode, row["handle"]
-            raise RuntimeError("Bridge table ownership is unknown")
-    return "monitor", None
+        family = row["family"]
+        if (family, row["name"]) not in (("bridge", TABLE), ("ip", PORTAL)):
+            continue
+        if family in handles or type(row.get("handle")) is not int:
+            raise RuntimeError("Invalid table handle")
+        handles[family] = row["handle"]
+        if family == "bridge":
+            if row.get("comment") not in (_OWNER + "quota", _OWNER + "block"):
+                raise RuntimeError("Bridge table ownership is unknown")
+            mode = row["comment"][len(_OWNER):]
+        elif row.get("comment") != _PROMPT_OWNER:
+            raise RuntimeError("Portal table ownership is unknown")
+    if "ip" in handles and mode != "quota":
+        raise RuntimeError("Unexpected HTTP redirect without a quota gate")
+    return mode, handles
 
 
 def current():
@@ -129,13 +152,61 @@ def _direction(mode, upload):
     return rules
 
 
-def _compile(mode, lan, router, networks, allowed, bypass):
+def _interface(port):
+    if not isinstance(port, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}", port):
+        raise ValueError("Invalid interface name")
+    return port
+
+
+def _prompts(lan, networks, prompt):
+    """Divert only otherwise denied native HTTP to the bridge's port 80.
+
+    Bridge prerouting checks the same expiring lease and grants as forwarding.
+    Local delivery lets the kernel handle both directions of the translation.
+    A marked packet that cannot reach our listener must never be routed onward.
+    """
+    bridge = _interface(prompt.bridge)
+    address = require_address(prompt.address)
+    if not any(ip_address(address) in network for network in networks):
+        raise ValueError("Portal outside onboard networks")
+    mac = canonical_mac(prompt.bridge_mac).lower()
+    scope = f"ether saddr {canonical_mac(prompt.test_mac).lower()} " if prompt.test_mac else ""
+    private = ", ".join(map(str, LAN_NETWORKS))
+    match = f'iifname "{bridge}" meta mark {_PROMPT_MARK}'
+    ingress = [
+        "chain prompts {",
+        "type filter hook prerouting priority -310; policy accept;",
+        f'iifname != "{lan}" return',
+        "iifname != @lease return",
+        "ether type != ip return",
+        "ip daddr @local4 return",
+        f"ip daddr {{ {private}, 0.0.0.0/8, 127.0.0.0/8, 224.0.0.0/3 }} return",
+        "ether saddr @exempt return",
+        "ether saddr . ip saddr @native4 return",
+        f"{scope}ip saddr @local4 ip saddr {{ {private} }} tcp dport 80 "
+        f"meta mark set {_PROMPT_MARK} ether daddr set {mac} meta pkttype set host",
+        "}",
+    ]
+    translation = [
+        f"create table ip {PORTAL} {{",
+        f'comment "{_PROMPT_OWNER}"',
+        "chain prompt {",
+        "type nat hook prerouting priority dstnat; policy accept;",
+        f"{match} tcp dport 80 dnat to {address}:80",
+        "}",
+        "chain guard {",
+        "type filter hook prerouting priority -90; policy accept;",
+        f"{match} ip daddr != {address} drop",
+        "}",
+        "}",
+    ]
+    return ingress, translation
+
+
+def _compile(mode, lan, router, networks, allowed, bypass, prompt=None):
     if mode not in ("quota", "block"):
         raise ValueError("Expected a restrictive mode")
-    for port in (lan, router):
-        if not isinstance(port, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}", port):
-            raise ValueError("Invalid interface name")
-    if lan == router:
+    if _interface(lan) == _interface(router):
         raise ValueError("Two different bridge ports are required")
     networks = tuple(networks)
     lines = [f"create table bridge {TABLE} {{", f'comment "{_OWNER}{mode}"']
@@ -145,11 +216,14 @@ def _compile(mode, lan, router, networks, allowed, bypass):
             f"set local{version} {{ type ipv{version}_addr; flags interval; "
             f"elements = {{ {keys} }}; }}"
         )
-    entries = []
+    entries, translation = [], []
     if mode == "quota":
         sets, entries = _sets(allowed, bypass)
         lines.extend(sets)
         entries.append(("lease", [f'"{lan}"', f'"{router}"']))
+        if prompt is not None:
+            ingress, translation = _prompts(lan, networks, prompt)
+            lines.extend(ingress)
     lines.extend(
         [
             "chain uploads {",
@@ -170,20 +244,20 @@ def _compile(mode, lan, router, networks, allowed, bypass):
         for i in range(0, len(keys), 128):
             elements = ", ".join(keys[i:i + 128])
             lines.append(f"add element bridge {TABLE} {name} {{ {elements} }}")
-    return "\n".join(lines) + "\n"
+    return "\n".join(lines + translation) + "\n"
 
 
-def apply(mode, lan, router, networks, allowed, bypass):
-    """Atomically install a requested policy, or remove just our own table.
+def apply(mode, lan, router, networks, allowed, bypass, *, prompt=None):
+    """Atomically install a requested policy, or remove just our own tables.
 
     Call often enough for a fresh quota snapshot to arrive within LEASE_SECONDS.
     Removing the gate is independent of stale ports, prefixes or grant data.
     """
     if mode not in _MODES:
         raise ValueError("Unknown traffic mode")
-    rules = "" if mode == "monitor" else _compile(mode, lan, router, networks, allowed, bypass)
-    _, handle = _inspect()
-    if handle is not None:
-        rules = f"delete table bridge handle {handle}\n" + rules
+    rules = "" if mode == "monitor" else _compile(mode, lan, router, networks, allowed, bypass, prompt)
+    _, handles = _inspect()
+    for family, handle in handles.items():
+        rules = f"delete table {family} handle {handle}\n" + rules
     if rules:
         _nft("-f", "-", data=rules)

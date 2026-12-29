@@ -33,7 +33,25 @@ Use the **Internet mode** menu in the top bar on a management-enabled portal, in
 
 Review **Network → Device addresses** before enforcement. The default warns users about private addresses in monitoring and denies those personal connections in quota mode. See [address checks](monitoring.md#matching-and-limitations) for exceptions. Use [Policy alerts](monitoring.md#policy-alerts) to review substantial downloads associated with listed domains. The [domain catalog](domain-sources.md) refreshes automatically.
 
-The HTTPS page is reached directly. Quota enforcement blocks unauthorized internet traffic without opening a sign-in window. Leave UniFi Hotspot off for this configuration. Allow crew to reach the portal and keep all internet paths through the bridge. The [lab captive API](lab.md) is separate from the installed portal.
+## Captive portal
+
+The manual entry point is [https://172.16.0.4/](https://172.16.0.4/) on this Dell. Use the configured LAN address on another appliance. It works without internet access, including when an allowance is exhausted. Verify [device trust](tls.md#device-trust) before signing in. A device that cannot verify the certificate may suppress the sign-in window. Never enter credentials through a certificate warning.
+
+Open **Administration → Network → Captive portal**. Choose **Off**, **Test one device** or **On for all devices** and confirm with your administrator password. This setting controls prompts independently of internet access. **Monitor only** and **Block all internet** keep prompts inactive. In **Enforce quotas**, only devices without a current grant or infrastructure exception are prompted. Allow a few seconds for a change to reach the bridge.
+
+### Testing a prompt
+
+1. Leave UniFi Hotspot, External Portal Server and RADIUS off. Keep the existing DHCP service and onboard DNS. Check direct HTTPS from the crew Wi-Fi and confirm that the crew internet path crosses the bridge. Keep separate management access available.
+2. Use a downstream phone on the native IPv4 network with no current internet grant. For **Test one device**, turn off fixed and rotating private addresses, use the built-in hardware MAC and enter that MAC in the test field. The scope limits prompts only. **Enforce quotas affects every device aboard**, including devices outside that test.
+3. During a supervised test, switch **Internet mode → Enforce quotas** and wait for confirmation. Reconnect the phone to Wi-Fi. If no sign-in window appears, open the HTTPS portal directly. Some systems suppress prompts or require a working DNS answer for their connectivity check.
+4. Sign in, satisfy any agreement and approval requirements, and visit **My usage**. Wait a few seconds for the LAN match and grant. Verify internet access and the absence of further redirects. A prompt cannot approve an account, replenish an allowance or bypass a hardware address check.
+5. Return to **Monitor only** to restore unrestricted forwarding. Choosing **Off** under Captive portal stops discovery while leaving the current internet policy intact.
+
+### Optional DHCP discovery
+
+The bridge handles HTTP checks locally with no UniFi changes. For clients that trust the private issuer and support [captive portal discovery](https://www.rfc-editor.org/rfc/rfc8910.html#section-2.1), a DHCP server can also advertise the local [HTTPS API](https://www.rfc-editor.org/rfc/rfc8908.html). Some clients require a hostname or a publicly trusted certificate and will ignore a private IP endpoint.
+
+In **UniFi Network → Settings → Networks**, select the crew network (Default on this Dell). Under DHCP service management, add a [custom DHCP option](https://help.ui.com/hc/en-us/articles/360012097513-UniFi-DHCP-Server) with code **114**, type **String** and value `https://172.16.0.4/captive-portal/api`. Use the exact API address shown on the Network page for this installation. Apply it only to the intended network, then renew the test device's DHCP lease. The option advertises the API to all clients on that network. Leave it unset during Monitor only or remove it when ending the test. Keep UniFi's [external portal](https://help.ui.com/hc/en-us/articles/45781275306519-Authorize-Hotspot-Guests-from-an-External-Portal) off to avoid a separate sign-in and authorization step.
 
 ## Crew data guides
 
@@ -77,7 +95,7 @@ This helper supports a single ifupdown management stanza with ordinary resolver 
 
 ## Portal updates and the test lab
 
-Schema 10 adds manual device registrations without changing existing browser links, allowances or signatures. Use the **portal and monitor update** below to install this change on a commissioned appliance.
+Schema 11 adds captive portal settings and temporary discovery observations. Upgrades start with prompts off. Existing browser links, manual registrations, allowances and signatures remain in place. Backups omit discovery observations and reset prompts to Off on the copy. Use the **portal and monitor update** below on a commissioned appliance.
 
 For a portal-only update on the prepared laptop, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 
@@ -87,7 +105,7 @@ For a **portal and monitor update** on an already commissioned bridge, coordinat
 bash tools/upload-portal.sh --monitor-update
 ```
 
-The update requires healthy HTTPS, active workers, matching service definitions, confirmed and requested Monitor only, configured local networks and no LibertyBridge firewall table. It makes a verified appliance snapshot, drains and pauses the meter for the application install and database migration, then resumes collection. Traffic can continue during that gap and missed bytes cannot be recovered. After a fresh meter heartbeat, the updater restarts the controller, checks both heartbeats and verifies the mode and HTTPS again. It leaves service definitions, timers, interfaces and TLS settings in place.
+The update requires healthy HTTPS, active workers, matching service definitions, confirmed and requested Monitor only, configured local networks and no LibertyBridge firewall table. It makes a verified appliance snapshot, drains and pauses the meter for the application install and database migration, then resumes collection. Traffic can continue during that gap and missed bytes cannot be recovered. After a fresh meter heartbeat, it upgrades the stock 0.13 HTTP redirect service to the new launcher if needed. It refuses customized units. The updater restarts the controller, checks both heartbeats and verifies the mode and HTTPS again. It leaves timers, interfaces and TLS settings in place.
 
 If interrupted, check both workers and the portal using [Routine checks](#routine-checks). A failed update can leave the new release installed. Verify the release and schema before any rollback. Use the [full maintenance procedure](#updates-and-stopping-services) when service definitions change and the [commissioning procedure](monitoring.md#installation-and-recovery) for an inactive or new bridge.
 

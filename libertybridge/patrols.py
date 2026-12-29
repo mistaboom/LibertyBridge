@@ -120,6 +120,7 @@ def close(db, cfg, operator, form):
         policy_events.clear(db)
         db.execute("DELETE FROM personal_sites")
         db.execute("DELETE FROM traffic_requests")
+        db.execute("DELETE FROM portal_peers")
         db.execute("DELETE FROM traffic_links")
         db.execute("DELETE FROM traffic_anchors")
         db.execute("UPDATE devices SET revoked=1 WHERE revoked=0")

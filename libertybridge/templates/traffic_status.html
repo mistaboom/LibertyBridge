@@ -9,6 +9,9 @@
 {% macro label(key) %}
   <span class="mode-label"><b>{{modes[key][0]}}</b><small>{{modes[key][1]}}</small></span>
 {% endmacro %}
+{% macro portal_status() %}
+  <span id="portal-status">{{portal_modes[portal.mode]}}{% if portal.mode != 'off' %} · {{'Active' if portal.active(traffic) else 'Inactive'}}{% endif %}</span>
+{% endmacro %}
 {% macro change(key) %}
   <form method="post" action="/admin/traffic-mode" data-saved="Internet mode requested">
     <input type="hidden" name="csrf" value="{{session.csrf}}">
@@ -79,3 +82,4 @@
 {% endmacro %}
 {{control()}}
 {% if scope == 'overview' %}{{totals()}}{% endif %}
+{% if scope == 'network' %}{{portal_status()}}{% endif %}

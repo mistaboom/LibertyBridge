@@ -252,12 +252,27 @@ def exercise_rule_tables(page):
     print("PASS  Independent rule tables, hex sorting, search, mobile editing and HTML fallback")
 
 
-def exercise_network(page):
+def exercise_network(page, password):
     # Keep an unrelated draft in the same document throughout local changes.
     original = page.url
     page.locator("#network-draft > summary").click()
     draft = page.locator("[name=dns1]")
     draft.fill("192.0.2.42")
+    prompts = page.locator("#captive-portal")
+    prompts.locator(":scope > summary").click()
+    prompts.locator("select[name=mode]").select_option("test")
+    prompts.locator("[name=mac]").fill("02:00:5e:00:53:2a")
+    prompts.locator("[name=password]").fill(password)
+    prompts.locator("button").click()
+    check_feedback(prompts.locator("[role=alert]"))
+    assert prompts.locator("select[name=mode]").input_value() == "test"
+    prompts.locator("[name=mac]").fill("00:00:5e:00:53:2a")
+    prompts.locator("[name=password]").fill(password)
+    prompts.get_by_role("button", name="Save captive portal settings").click()
+    prompts.get_by_text("Test one device · Inactive", exact=True).wait_for()
+    assert not prompts.locator("[name=password]").input_value()
+    assert page.url == original and draft.input_value() == "192.0.2.42"
+    print("PASS  Captive portal scope, inline hardware MAC validation and inactive Monitor only")
     add = page.locator("#bypass > .stack > form")
     add.locator("[name=label]").fill("Test server")
     add.locator("[name=address]").fill("invalid")
@@ -594,7 +609,7 @@ def exercise(browser, url):
             alert.wait_for(state="hidden")
             admin.set_viewport_size({"width": 1340, "height": 880})
         if section == "network":
-            exercise_network(admin)
+            exercise_network(admin, password)
         if section == "site":
             admin.evaluate("window.sameSitePage=true")
             admin.locator("#vessel-name > summary").click()

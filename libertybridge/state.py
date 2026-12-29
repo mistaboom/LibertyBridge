@@ -170,6 +170,9 @@ def init():
         if db.execute("PRAGMA user_version").fetchone()[0] < 10:
             # schema.sql adds manual registrations. Existing browser links stay intact.
             db.execute("PRAGMA user_version=10")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 11:
+            # schema.sql adds captive portal settings, initially off in every internet mode.
+            db.execute("PRAGMA user_version=11")
         if legacy:
             from .patrols import migrate_archives
 

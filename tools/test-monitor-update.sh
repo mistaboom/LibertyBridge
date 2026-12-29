@@ -110,6 +110,11 @@ echo '# changed' >> /etc/systemd/system/libertybridge-monitor.service
 if refresh; then exit 2; fi
 cp deploy/libertybridge-monitor.service /etc/systemd/system/
 test ! -s /tmp/actions
+redirect=/etc/systemd/system/libertybridge-redirect.service
+echo '# customized' >> "$redirect"
+if refresh; then exit 2; fi
+test ! -s /tmp/actions
+cp deploy/libertybridge-redirect.service "$redirect"
 touch /tmp/rules
 if refresh; then exit 2; fi
 rm /tmp/rules
@@ -150,8 +155,13 @@ grep -qx 'install --app-only' /tmp/actions
 test "$(wc -l </tmp/actions)" = 1
 echo "PASS  Update and verify running workers only on explicit request"
 reset_state monitor
+sed -i '/^ExecStart=/d' "$redirect"
+echo 'ExecStart=/usr/bin/python3 -B -s -E -m uvicorn libertybridge.redirect:app --host ${LB_CREW_HOST} --port 80 --no-proxy-headers --no-access-log --no-server-header --ws none' >> "$redirect"
 if bash tools/upload-portal.sh --coverage; then exit 2; fi
 bash tools/upload-portal.sh --monitor-update --coverage
+cmp deploy/libertybridge-redirect.service "$redirect"
+grep -qx 'restart libertybridge-redirect.service' /tmp/actions
+echo "PASS  Only the stock legacy redirect unit is upgraded"
 test "$(tail -n 1 /tmp/actions)" = sample
 echo "PASS  Optional coverage runs after the worker update"
 LAB

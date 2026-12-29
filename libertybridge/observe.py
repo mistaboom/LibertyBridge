@@ -264,6 +264,7 @@ class Observer:
         self.router = router
         self.portal = IPv4Address(portal_ip) if portal_ip is not None else None
         self.local_macs = {mac.lower() for mac in local_macs}
+        self._local_sources = {bytes.fromhex(mac.replace(":", "")) for mac in self.local_macs}
         self.drops = self.unsupported = self.packets = 0
         self._policy_match = policy_match
         self.events = {}
@@ -378,12 +379,13 @@ class Observer:
         if len(self._peers) > _MAX_FLOWS:
             self._peers.popitem(last=False)
 
-    def peers(self):
+    def peers(self, *, max_age=45):
         """Recent direct LAN HTTPS peer hints. A hint alone cannot authenticate."""
         now = time.monotonic()
         while self._peers and now - next(iter(self._peers.values()))[0] > 45:
             self._peers.popitem(last=False)
-        return {key: value for key, (_, value) in self._peers.items() if value is not None}
+        return {key: value for key, (stamp, value) in self._peers.items()
+                if value is not None and now - stamp <= max_age}
 
     def _record(self, totals, networks, frame, controls, flags, sender, now):
         if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
@@ -403,6 +405,10 @@ class Observer:
             if not outgoing and kind not in (socket.PACKET_HOST, socket.PACKET_OTHERHOST):
                 return
             down = outgoing
+            # NAT reverses the IP on a local HTTP reply. Its Ethernet source
+            # still identifies the bridge, so it must never count as a download.
+            if down and self._local_sources and bytes(frame[6:12]) in self._local_sources:
+                return
         elif side == self.router and outgoing:
             down = False
         else:

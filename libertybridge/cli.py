@@ -34,6 +34,9 @@ def backup():
             if copy.execute("SELECT 1 FROM sqlite_master WHERE name='traffic_requests'").fetchone():
                 copy.execute("DELETE FROM traffic_requests")
                 copy.execute("UPDATE traffic_state SET controller=0, capture=0, requested='monitor', mode='monitor'")
+            if copy.execute("SELECT 1 FROM sqlite_master WHERE name='portal_settings'").fetchone():
+                copy.execute("UPDATE portal_settings SET mode='off',mac=''")
+                copy.execute("DELETE FROM portal_peers")
             if copy.execute("SELECT 1 FROM sqlite_master WHERE name='policy_events'").fetchone():
                 from . import policy_events, unassigned
 

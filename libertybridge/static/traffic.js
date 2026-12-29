@@ -30,6 +30,7 @@
     async function update() {
         const previous = control();
         if (document.hidden || previous.querySelector("details[open], [aria-busy]")) return;
+        const portalStatus = document.getElementById("portal-status");
         const abort = new AbortController();
         const timeout = setTimeout(() => abort.abort(), 8000);
         try {
@@ -44,6 +45,9 @@
             const focused = previous.contains(document.activeElement);
             previous.replaceWith(next);
             if (focused) next.querySelector("summary").focus({preventScroll: true});
+            // Refresh the saved prompt status without disturbing an operator's draft.
+            const portal = doc.getElementById("portal-status");
+            if (portal && portalStatus?.isConnected) portalStatus.replaceWith(portal);
             const totals = doc.getElementById("traffic-totals");
             if (totals) {
                 const current = document.getElementById("traffic-totals");

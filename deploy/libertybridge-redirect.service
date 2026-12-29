@@ -31,4 +31,4 @@ IPAddressAllow=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16
 EnvironmentFile=/etc/libertybridge-crew/current/portal.env
 Restart=on-failure
 RestartSec=5
-ExecStart=/usr/bin/python3 -B -s -E -m uvicorn libertybridge.redirect:app --host ${LB_CREW_HOST} --port 80 --no-proxy-headers --no-access-log --no-server-header --ws none
+ExecStart=/usr/bin/python3 -B -s -E -m libertybridge.redirect

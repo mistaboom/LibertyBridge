@@ -1,19 +1,21 @@
-"""RFC 8908 state for a trusted, current forwarding snapshot.
+"""Read-only RFC 8908 responses for the direct LAN listener and isolated lab."""
 
-The caller must verify the attachment independently of the HTTP request and
-invalidate the snapshot on any policy, counter, billing or health change.
-This module registers no routes, discovers no devices and grants no access.
-"""
-
+import asyncio
+import sqlite3
+from contextlib import nullcontext
 from dataclasses import dataclass
+from ipaddress import ip_address
 
-from starlette.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse, Response
 
-from . import site
+from . import portal_peers, portal_settings, site, state, traffic
 from .grants import Policy
 from .network import canonical_mac
 
 MEDIA_TYPE = "application/captive+json"
+API_PATH = "captive-portal/api"
+RETRY_SECONDS = 0.8
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,11 +69,75 @@ def response(
     portal_url: str,
 ) -> JSONResponse:
     """Build the private API response using a configured HTTPS link and no client input."""
+    remaining = _remaining(policy, attachment, healthy)
+    return _document(remaining == 0, portal_url, remaining)
+
+
+def _document(captive, portal_url, remaining=None):
     if not isinstance(portal_url, str) or "?" in portal_url or "#" in portal_url:
         raise ValueError("Configure a fixed HTTPS portal URL without a query or fragment.")
     link = site.service_url(portal_url)
-    remaining = _remaining(policy, attachment, healthy)
-    body = {"captive": remaining == 0, "user-portal-url": link["url"]}
+    body = {"captive": captive, "user-portal-url": link["url"]}
     if remaining:
         body["bytes-remaining"] = remaining
     return JSONResponse(body, media_type=MEDIA_TYPE, headers={"Cache-Control": "no-store"})
+
+
+def _unavailable():
+    return Response(status_code=503, headers={"Retry-After": "3"})
+
+
+def _probe(client, host, last):
+    """One query-only snapshot. Reuse exactly the controller's grant decision."""
+    with state.database() as db:
+        db.execute("PRAGMA query_only=ON")
+        db.execute("PRAGMA busy_timeout=100")
+        settings = portal_settings.read(db)
+        if settings.mode == "off":
+            return Response(status_code=404)
+        cfg = state.config(db)
+        status = traffic.status(db, cfg)
+        if not settings.active(status):
+            if status["mode"] == status["requested"] == "quota":
+                return _unavailable()
+            return Response(status_code=404)
+        peer = portal_peers.lookup(db, client)
+        if not peer:
+            if not last:
+                return None
+            return Response(status_code=404) if settings.mode == "test" else _unavailable()
+        vlan, mac, address = peer
+        if not settings.includes(mac):
+            return Response(status_code=404)
+        networks, bypass = traffic.policy(db)
+        if not 0 <= vlan <= 4094 or not any(ip_address(address) in net for net in networks):
+            return _unavailable()
+        allowed = mac in bypass or peer in traffic.allowed(db, cfg, networks, bypass, attachment=peer)
+        return _document(not allowed, f"https://{host}/")
+
+
+async def api(request, host):
+    """The crew middleware checks the TLS scheme, LAN peer and configured host."""
+    if not host or len(request.headers.getlist("host")) != 1 or any(
+        name in request.headers for name in ("forwarded", "x-forwarded-for", "x-forwarded-proto", "x-real-ip")
+    ):
+        return Response(status_code=404)
+    if request.method != "GET":
+        return Response(status_code=405, headers={"Allow": "GET"})
+    slots = request.scope.get("state", {})
+    probes = slots.get("probes")
+    if probes and probes.locked():
+        return _unavailable()
+    # A first request often arrives before the meter's two-second flush.
+    # Keep no database connection, reader slot or thread while waiting.
+    async with probes or nullcontext():
+        for attempt in range(4):
+            if attempt:
+                await asyncio.sleep(RETRY_SECONDS)
+            try:
+                async with slots.get("readers", nullcontext()):
+                    result = await run_in_threadpool(_probe, request.client, host, attempt == 3)
+            except (sqlite3.Error, ValueError, OverflowError):
+                return _unavailable()
+            if result is not None:
+                return result

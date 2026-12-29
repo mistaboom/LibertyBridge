@@ -156,6 +156,72 @@ class PortalTests(unittest.TestCase):
             self.assertEqual(self.row("SELECT requested FROM traffic_state")[0], mode)
         self.assertEqual(self.row("SELECT count(*) FROM audit WHERE event LIKE 'Requested internet mode%'")[0], 3)
 
+    def test_captive_portal_scope_and_live_status_do_not_change_internet_mode(self):
+        import time
+        from libertybridge import portal_settings
+
+        url = "/admin/captive-portal"
+        saved = "/admin/network?saved=1&portal=1#captive-portal"
+        status = "/admin/traffic-status?section=network"
+        mac = "00:00:5e:00:53:ab"
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),) * 2)
+            db.execute("INSERT INTO portal_peers VALUES('10.0.0.2',4321,0,?,123)", (mac,))
+            self.assertFalse(portal_settings.read(db).includes(mac))
+        page = self.get(self.admin, "/admin/network").text
+        self.assertIn('id="portal-status">Off', page)
+        self.assertIn("/captive-portal/api", page)
+        fields = dict(mode="test", mac="00-00-5E-00-53-AB", previous="off", password=PASSWORD)
+        self.post(self.admin, url, saved, **fields)
+        self.assertIn("Test one device · Inactive", self.get(self.admin, saved).text)
+        self.assertIsNone(self.row("SELECT * FROM portal_peers"))
+        self.assertEqual(tuple(self.row("SELECT mode,requested FROM traffic_state")), ("monitor", "monitor"))
+        with state.database(write=True) as db:
+            test = portal_settings.read(db)
+            self.assertEqual(test, portal_settings.Settings("test", mac))
+            self.assertTrue(test.includes(mac.upper()))
+            self.assertFalse(test.includes("00:00:5e:00:53:bc"))
+            db.execute("UPDATE traffic_state SET mode='quota',requested='quota'")
+        self.assertIn("Test one device · Active", self.get(self.admin, status).text)
+        for changes in (dict(ready=False), dict(requested="monitor"), dict(mode="block")):
+            self.assertFalse(test.active(dict(ready=True, mode="quota", requested="quota") | changes))
+        fields.update(previous="test", mode="on")
+        stale = self.post(self.admin, url, 409, **dict(fields, previous_mac="00:00:5e:00:53:cd"))
+        self.assertIn("Reload saved settings", stale.text)
+        self.post(self.admin, url, saved, **fields, previous_mac=mac)
+        with state.database() as db:
+            self.assertEqual(portal_settings.read(db), portal_settings.Settings("on"))
+            self.assertTrue(portal_settings.read(db).includes("00:00:5e:00:53:bc"))
+        self.post(self.admin, url, saved, previous="on", mode="off", password=PASSWORD)
+        self.assertEqual(self.row("SELECT mode FROM portal_settings")[0], "off")
+        self.assertEqual(tuple(self.row("SELECT mode,requested FROM traffic_state")), ("quota", "quota"))
+        self.assertEqual(self.row("SELECT count(*) FROM audit WHERE event LIKE 'Captive portal prompts%'")[0], 3)
+
+    def test_captive_portal_permissions_validation_and_html_fallback(self):
+        url = "/admin/captive-portal"
+        fields = dict(mode="test", previous="off", mac="00:00:5e:00:53:01", password=PASSWORD)
+        self.approve(self.join(self.member))
+        self.post(self.member, url, 403, **fields)
+        self.post(self.admin, url, 403, **fields, csrf="")
+        self.post(self.admin, url, 401, **dict(fields, password=""))
+        self.post(self.admin, url, 400, **dict(fields, mode="other"))
+        with state.database(write=True) as db:
+            db.execute("INSERT INTO policy VALUES(1,'infrastructure',?,'Server')", (fields["mac"],))
+        self.post(self.admin, url, 400, **fields)
+        fields["mac"] = "02:00:5e:00:53:ab"
+        failed = self.post(self.admin, url, 400, **fields)
+        self.assertIn('id="portal-error"', failed.text)
+        self.assertIn('value="02:00:5e:00:53:ab"', failed.text)
+        self.assertIn('value="test" selected', failed.text)
+        self.assertNotIn(PASSWORD, failed.text)
+        inline = self.admin.post(
+            url, data=dict(fields, csrf=self.session(self.admin)["csrf"]),
+            headers={"Accept": "application/json"},
+        )
+        self.assertEqual(inline.status_code, 400)
+        self.assertIn(inline.json()["message"], failed.text)
+        self.assertEqual(self.row("SELECT mode FROM portal_settings")[0], "off")
+
     def test_signed_profile_receives_only_verified_live_service_usage(self):
         import time
         from libertybridge import traffic, live_meter
@@ -1182,7 +1248,10 @@ class PortalTests(unittest.TestCase):
         self.assertIn("attachment", pdf.headers["content-disposition"])
         self.assertIn(url, self.get(self.admin, "/admin/patrol").text)
         close = dict(action="retire", current="1", confirm="END PATROL", label="Summer / East")
+        with state.database(write=True) as db:
+            db.execute("INSERT INTO portal_peers VALUES('10.0.0.2',4321,0,'00:00:5e:00:53:ab',123)")
         self.post(self.admin, "/admin/settings", "/admin/patrol?saved=1", **close)
+        self.assertIsNone(self.row("SELECT * FROM portal_peers"))
         self.get(self.admin, url, 404)
         self.assertIsNone(self.row("SELECT * FROM acceptance"))
         self.post(self.admin, "/admin/settings", 409, **close)

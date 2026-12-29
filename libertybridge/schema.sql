@@ -123,6 +123,21 @@ CREATE TABLE IF NOT EXISTS traffic_settings (
 );
 INSERT OR IGNORE INTO traffic_settings(id) VALUES(1);
 
+-- Prompt scope is independent of the bridge's internet policy.
+CREATE TABLE IF NOT EXISTS portal_settings (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    mode TEXT NOT NULL DEFAULT 'off' CHECK(mode IN ('off','test','on')),
+    mac TEXT NOT NULL DEFAULT '',
+    CHECK((mode='test' AND length(mac)=17 AND mac=lower(mac)) OR (mode<>'test' AND mac=''))
+);
+INSERT OR IGNORE INTO portal_settings(id) VALUES(1);
+
+-- Short-lived observations for the direct HTTPS captive portal API.
+CREATE TABLE IF NOT EXISTS portal_peers (
+    address TEXT NOT NULL, port INTEGER NOT NULL, vlan INTEGER NOT NULL,
+    mac TEXT NOT NULL, seen INTEGER NOT NULL, PRIMARY KEY(address,port)
+) WITHOUT ROWID;
+
 -- Counts from the passive observer. Never store a DNS log or remote IP list.
 CREATE TABLE IF NOT EXISTS detection_hours (
     patrol INTEGER NOT NULL, window TEXT NOT NULL, stamp TEXT NOT NULL,
