@@ -133,18 +133,27 @@ def observe(ports, stop):
         source.close()
 
 
-def reconcile(ports):
+def reconcile(ports, *, started=0):
     """Never touch the ruleset for an already nonblocking installation."""
+    mode = traffic_rules.current()
     with state.database() as db:
         cfg = state.config(db)
         status = traffic.status(db, cfg)
         desired = status["requested"]
         prompt = None
         networks, bypass, allowed = (), (), ()
-        if desired != "monitor":
+        if desired != "monitor" or mode != "monitor":
+            # A missing database can be recreated by the web service with a
+            # default monitor row. Never let an empty store lift a boot block.
             networks, bypass = traffic.policy(db)
             ports.validate(networks)
-            if desired == "quota" and status["available"]:
+        if desired != "monitor":
+            if mode == "monitor":
+                # No open forwarding window while deriving grants or setting
+                # up a new VLAN reply path. An error leaves this block in place.
+                traffic_rules.apply("block", ports.lan, ports.router, networks, (), (), install_only=True)
+            capture = db.execute("SELECT capture FROM traffic_state WHERE id=1").fetchone()[0]
+            if desired == "quota" and status["available"] and capture > started:
                 allowed = tuple(traffic.allowed(db, cfg, networks, bypass))
                 settings = portal_settings.read(db)
                 # Install in the same transaction as the quota gate. A previous
@@ -153,7 +162,6 @@ def reconcile(ports):
                     prompt = traffic_rules.Prompt(ports.bridge, ports.address, ports.bridge_mac, settings.mac)
             else:
                 bypass = ()
-    mode = traffic_rules.current()
     fault = mode == "unknown"
     if not fault and (mode != desired or desired != "monitor"):
         args = desired, ports.lan, ports.router, networks, allowed, bypass
@@ -161,13 +169,13 @@ def reconcile(ports):
             traffic_rules.apply(*args, prompt=prompt)
         except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
             fault = True
-            if prompt:
-                # If the optional NAT hook is unavailable, renew the quota
-                # gate alone. Never relax forwarding to enable discovery.
+            if desired == "quota":
+                # Keep local services reachable but issue no grants when a
+                # requested policy cannot be installed in full.
                 try:
-                    traffic_rules.apply(*args)
+                    traffic_rules.apply("block", ports.lan, ports.router, networks, (), ())
                 except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
-                    pass
+                    LOG.error("Cannot confirm the safety block. Existing grants will expire.")
         mode = traffic_rules.current()
         fault |= mode != desired
     with state.database(write=True) as db:
@@ -181,9 +189,19 @@ def reconcile(ports):
 
 
 def control(ports, stop):
-    while not stop.is_set():
-        reconcile(ports)
-        stop.wait(3)
+    started = int(time.time())
+    try:
+        while not stop.is_set():
+            reconcile(ports, started=started)
+            stop.wait(3)
+    finally:
+        # Normal stops revoke leases immediately. A hard kill or hung
+        # service still cannot renew the kernel timeout.
+        if traffic_rules.current() == "quota":
+            with state.database() as db:
+                networks, _ = traffic.policy(db)
+            ports.validate(networks)
+            traffic_rules.apply("block", ports.lan, ports.router, networks, (), ())
 
 
 def main():

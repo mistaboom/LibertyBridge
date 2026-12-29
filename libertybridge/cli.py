@@ -33,7 +33,14 @@ def backup():
             copy.execute("DELETE FROM password_setup")
             if copy.execute("SELECT 1 FROM sqlite_master WHERE name='traffic_requests'").fetchone():
                 copy.execute("DELETE FROM traffic_requests")
-                copy.execute("UPDATE traffic_state SET controller=0, capture=0, requested='monitor', mode='monitor'")
+                # Restoring a snapshot taken while enforcing (or in
+                # transition) must never silently remove an existing gate.
+                requested, mode, fault = copy.execute(
+                    "SELECT requested, mode, fault FROM traffic_state WHERE id=1"
+                ).fetchone()
+                restored = "monitor" if requested == mode == "monitor" and not fault else "block"
+                copy.execute("UPDATE traffic_state SET controller=0, capture=0, requested=?, mode=?",
+                             (restored, restored))
             if copy.execute("SELECT 1 FROM sqlite_master WHERE name='portal_settings'").fetchone():
                 copy.execute("UPDATE portal_settings SET mode='off',mac=''")
                 copy.execute("DELETE FROM portal_peers")

@@ -67,6 +67,7 @@ def captive(lab, networks):
     remote = addr(0, 4, 3)
     for name, ip in (("meter", portal), ("lan", client), ("router", gateway)):
         lab.ip(name, "addr", "add", ip + "/24", "dev", "br-test" if name == "meter" else "edge")
+    lab.ip("meter", "route", "add", "default", "via", gateway)
     mac = run("ip", "link", "show", "br-test").stdout.split("link/ether ")[1].split()[0]
     networks = [*networks, ip_network("10.99.0.0/24")]
     scope = gate.Prompt("br-test", portal, mac, MAC)
@@ -76,7 +77,7 @@ def captive(lab, networks):
         if gate.current() != mode:
             raise RuntimeError("Failed to verify the portal gate")
 
-    def attempt(expected, host=remote, port=80):
+    def attempt(expected, host=remote, port=80, source=client):
         # No listener on the virtual router. A refused connection proves that
         # the packet got through. A dropped one times out with no response.
         process = lab.spawn(*lab.nodes["lan"], sys.executable, "-IB", "-c", """
@@ -92,7 +93,7 @@ with socket.socket() as s:
         print('blocked')
     else:
         print('listener')
-""", client, host, str(port), stdout=subprocess.PIPE)
+""", source, host, str(port), stdout=subprocess.PIPE)
         outcome = process.communicate(timeout=3)[0].strip()
         if outcome == "listener":
             with listener.accept()[0] as conn:
@@ -125,13 +126,42 @@ with socket.socket() as s:
         attempt("forwarded")
         install(gate.Prompt("br-test", portal, mac))
         attempt("prompt")
+        # Add networks after installation. No new IP ranges are listed and
+        # the router cannot forward a reply from the native interface.
+        for number, tag in enumerate((2, 77, 4094, 301), 1):
+            port = f"tag{tag}"
+            subnet = f"172.29.{number}"
+            source = subnet + ".2"
+            destination = f"203.0.113.{100 + number}"
+            for node, ident in (("router", "1"), ("lan", "2")):
+                if tag not in TAGS:
+                    proto = "802.1ad" if tag == 301 else "802.1Q"
+                    lab.ip(node, "link", "add", "link", "edge", "name", port,
+                           "type", "vlan", "protocol", proto, "id", str(tag))
+                    lab.ip(node, "link", "set", port, "up")
+                lab.ip(node, "addr", "add", subnet + "." + ident + "/24", "dev", port)
+            lab.ip("lan", "route", "add", destination + "/32", "via", subnet + ".1",
+                   "dev", port, "src", source)
+            lab.ip("router", "addr", "add", destination + "/32", "dev", port)
+            attempt("prompt", destination, source=source)
+            install(grants=[(0, MAC, source)])
+            attempt("prompt", destination, source=source)
+            install(grants=[(tag, MAC, source)])
+            attempt("forwarded", destination, source=source)
+            install()
+        attempt("blocked", destination, port=443, source=source)
+        print("PASS  Redirects on new private VLANs 2, 77, 4094 and 802.1ad 301 with scoped grants",
+              flush=True)
         time.sleep(gate.LEASE_SECONDS + 0.2)
+        attempt("blocked", destination, source=source)
         attempt("blocked")
         install(mode="block")
         attempt("blocked")
         attempt("direct", portal)
         install()
         install(mode="monitor")
+        if "clsact" in run("tc", "qdisc", "show", "dev", "br-test").stdout:
+            raise RuntimeError("VLAN reply filters remain in Monitor only")
         attempt("forwarded")
         attempt("direct", portal)
     print("PASS  Local HTTP discovery, test scope, grants, expiry, TLS isolation and zero billed bytes",

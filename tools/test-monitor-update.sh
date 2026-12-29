@@ -19,6 +19,12 @@ export PATH=/tmp/bin:/usr/bin:/bin
 mkdir -p /tmp/bin /etc/libertybridge-ports /etc/libertybridge-crew/current /etc/systemd/system /usr/local/sbin /opt/libertybridge local
 cp -r /source/{deploy,libertybridge} .
 cp deploy/*.service /etc/systemd/system/
+mkdir -p /etc/network/if-pre-up.d
+ports_hook=/etc/network/if-pre-up.d/libertybridge
+# Reconstruct the previous stock file. The installer independently checks its exact hash.
+sed -e '/^guard_ports() (/,/^)/d' -e '/^        allow_lan=true/,/^        fi$/d' \
+    -e 's/ && \$allow_lan == true//' -e '/^        guard_ports$/d' deploy/bridge/ports >"$ports_hook"
+chmod 0755 "$ports_hook"
 touch /etc/libertybridge-ports/lan-enabled /etc/libertybridge-crew/current/portal.env
 echo 'https://portal.invalid' > local/admin-url
 echo 'portal.invalid' > local/ssh-target
@@ -30,7 +36,9 @@ cat > /tmp/bin/curl <<'CMD'
 #!/bin/bash
 [[ $* == *"--proto =https --noproxy * --cacert local/libertybridge-root.crt"* ]] || exit 1
 if [[ ${!#} == *health ]]; then
-    echo "{\"status\":\"ok\",\"mode\":\"${MODE-monitor}\",\"enforcement\":false,\"monitoring\":${LIVE-true}}"
+    enforced=false
+    if [[ ${MODE-monitor} == quota ]]; then enforced=true; fi
+    echo "{\"status\":\"ok\",\"mode\":\"${MODE-monitor}\",\"enforcement\":${ENFORCE-$enforced},\"monitoring\":${LIVE-true}}"
 else
     cat /opt/libertybridge/current/libertybridge/static/app.css
 fi
@@ -52,6 +60,11 @@ CMD
 cat > /tmp/bin/runuser <<'CMD'
 #!/bin/bash
 shift 3
+if [[ ${@: -2:1} == - && ( ${!#} == block || ${!#} == quota ) ]]; then
+    "$@" || exit 1
+    test ! -f /tmp/controller-stopped || exit 1
+    exec /tmp/bin/heartbeat controller
+fi
 exec "$@"
 CMD
 cp /tmp/bin/runuser /usr/sbin/runuser
@@ -59,21 +72,49 @@ cat > /usr/sbin/nft <<'CMD'
 #!/bin/bash
 [[ $* == '-j list tables' ]] || exit 1
 [[ ! -f /tmp/rules ]] || exit 1
+if [[ -s /tmp/gate ]]; then
+    printf '{"nftables":[{"table":{"name":"libertybridge_access","family":"bridge","handle":1,"comment":"LibertyBridge access v1 %s"}}]}\n' "$(cat /tmp/gate)"
+    exit
+fi
 echo '{"nftables":[{"metainfo":{}}]}'
+CMD
+cat > /tmp/bin/heartbeat <<'CMD'
+#!/bin/bash
+if [[ $1 != "${STALE-}" ]]; then
+    (sleep 1.1; /usr/bin/python3 -IB - "$1" <<'PY'
+import os,sqlite3,sys
+db=sqlite3.connect('/var/lib/libertybridge/libertybridge.sqlite3')
+if sys.argv[1] == 'controller':
+    mode = db.execute("SELECT requested FROM traffic_state").fetchone()[0]
+    if mode == "quota" and os.environ.get("FAIL_RESUME"):
+        sys.exit()
+    if mode == "monitor" and os.environ.get("MODE") == "quota":
+        open("/tmp/unsafe", "w").close()
+    with open("/tmp/gate", "w") as gate:
+        gate.write("" if mode == "monitor" else mode)
+    db.execute("UPDATE traffic_state SET controller=unixepoch(),mode=requested")
+else:
+    db.execute("UPDATE traffic_state SET capture=unixepoch()")
+db.commit()
+PY
+    ) >/dev/null 2>&1 </dev/null 7>&- &
+fi
 CMD
 cat > /tmp/bin/systemctl <<'CMD'
 #!/bin/bash
 if [[ $1 == is-active ]]; then [[ $3 != "${INACTIVE-}" ]]; exit; fi
 echo "$@" >>/tmp/actions
+if [[ $1 == stop && $2 == libertybridge-controller.service ]]; then
+    touch /tmp/controller-stopped
+elif [[ $1 == stop && ${MODE-} == quota && $2 == libertybridge-monitor.service ]]; then
+    [[ -f /tmp/controller-stopped && $(cat /tmp/gate) == block ]] || touch /tmp/unsafe
+fi
 if [[ $1 == start || $1 == try-restart ]]; then
-    field=capture
-    if [[ $1 == try-restart ]]; then field=controller; fi
-    if [[ $field != "${STALE-}" ]]; then
-        (sleep 1.1; /usr/bin/python3 -IB -c "import sqlite3
-db=sqlite3.connect('/var/lib/libertybridge/libertybridge.sqlite3')
-db.execute('UPDATE traffic_state SET $field=unixepoch()')
-db.commit()") >/dev/null 2>&1 </dev/null &
+    if [[ $2 == libertybridge-controller.service ]]; then
+        if [[ -e /tmp/controller-stopped ]]; then rm /tmp/controller-stopped; fi
+        exec /tmp/bin/heartbeat controller
     fi
+    exec /tmp/bin/heartbeat capture
 fi
 CMD
 cat > deploy/install.sh <<'CMD'
@@ -82,30 +123,65 @@ set -eu
 echo "install $*" >>/tmp/actions
 test "$1" = --app-only
 [[ ! -d local && ! -d tools ]]
-[[ ! -e /tmp/fail-install ]] || exit 1
 export LIBERTYBRIDGE_DATA=/var/lib/libertybridge
+if [[ -f /tmp/controller-stopped ]]; then
+    /usr/bin/python3 -B -s -E - <<'PY'
+import os
+from libertybridge import state,traffic
+assert traffic.worker_update_active()
+with state.database(write=True) as db:
+    assert tuple(db.execute("SELECT mode,requested FROM traffic_state").fetchone()) == ("block","block")
+    if os.environ.get("RACE"):
+        db.execute("UPDATE traffic_state SET requested='monitor'")
+PY
+fi
+[[ ! -e /tmp/fail-install ]] || exit 1
 /usr/bin/python3 -B -s -E -c 'from libertybridge import state; state.init()'
 CMD
 chmod +x /tmp/bin/* /usr/sbin/*
 export LIBERTYBRIDGE_DATA=/var/lib/libertybridge
 reset_state() {
     : > /tmp/actions
-    /usr/bin/python3 -B -s -E - "$1" <<'PY'
+    : > /tmp/gate
+    if [[ ${2:-monitor} == quota ]]; then echo quota >/tmp/gate; fi
+    /usr/bin/python3 -B -s -E - "$1" "${2:-monitor}" <<'PY'
 import sys
 from libertybridge import state
 state.init()
 with state.database(write=True) as db:
     db.execute("INSERT OR IGNORE INTO policy(category,address,label) VALUES('network','192.168.0.0/24','local')")
-    db.execute("UPDATE traffic_state SET requested=?, capture=unixepoch(), controller=unixepoch()", (sys.argv[1],))
+    db.execute("UPDATE traffic_state SET requested=?,mode=?,capture=unixepoch(),controller=unixepoch()", sys.argv[1:])
 PY
 }
 refresh() { bash tools/upload-portal.sh --monitor-update; }
+quota_refresh() { MODE=quota bash tools/upload-portal.sh --quota-update; }
+check_gate() {
+    test ! -e /tmp/unsafe
+    test "$(cat /tmp/gate)" = "$1"
+    /usr/bin/python3 -B -s -E - "$1" <<'PY'
+import sys
+from libertybridge import state,traffic
+assert not traffic.worker_update_active()
+with state.database() as db:
+    assert tuple(db.execute("SELECT mode,requested FROM traffic_state").fetchone()) == (sys.argv[1],)*2
+PY
+}
 reset_state monitor
 if MODE=preview refresh || MODE=block refresh || LIVE=false refresh; then exit 2; fi
+if MODE=quota refresh || MODE=quota bash tools/upload-portal.sh || ENFORCE=false quota_refresh ||
+   bash tools/upload-portal.sh --quota-update; then exit 2; fi
 test ! -e /tmp/used-ssh
 echo "PASS  Reject preview, block and offline before upload"
 if INACTIVE=libertybridge-controller.service refresh; then exit 2; fi
 test ! -s /tmp/actions
+cp "$ports_hook" /tmp/stock-ports
+echo '# customized' >> "$ports_hook"
+if refresh; then exit 2; fi
+grep -qx '# customized' "$ports_hook"
+test ! -s /tmp/actions
+test ! -e /etc/libertybridge-ports/guard-enabled
+cp /tmp/stock-ports "$ports_hook"
+echo "PASS  Preserve customized bridge hooks without touching workers"
 echo '# changed' >> /etc/systemd/system/libertybridge-monitor.service
 if refresh; then exit 2; fi
 cp deploy/libertybridge-monitor.service /etc/systemd/system/
@@ -127,6 +203,10 @@ reset_state monitor
 ln -s /usr/bin/true /tmp/bin/sleep
 if STALE=capture refresh; then exit 2; fi
 rm /tmp/bin/sleep
+cmp deploy/bridge/ports "$ports_hook"
+test -x "$ports_hook"
+test -f /etc/libertybridge-ports/guard-enabled
+echo "PASS  Migrate the stock pre-up hook and arm the next boot before changing workers"
 grep -qx 'start libertybridge-monitor.service' /tmp/actions
 if grep -q controller /tmp/actions; then exit 2; fi
 echo "PASS  Require a fresh capture heartbeat before restarting the controller"
@@ -164,4 +244,55 @@ grep -qx 'restart libertybridge-redirect.service' /tmp/actions
 echo "PASS  Only the stock legacy redirect unit is upgraded"
 test "$(tail -n 1 /tmp/actions)" = sample
 echo "PASS  Optional coverage runs after the worker update"
+reset_state monitor quota
+if quota_refresh; then exit 2; fi
+test ! -s /tmp/actions
+reset_state quota quota
+: > /tmp/gate
+if quota_refresh; then exit 2; fi
+test ! -s /tmp/actions
+echo "PASS  Require explicit quota update and matching portal, database and kernel modes"
+reset_state quota quota
+touch /tmp/fail-install
+if quota_refresh; then exit 2; fi
+rm /tmp/fail-install
+check_gate block
+grep -qx "install --app-only" /tmp/actions
+echo "PASS  Installer failure leaves a confirmed, persistent internet block"
+reset_state quota quota
+if RACE=yes quota_refresh; then exit 2; fi
+check_gate block
+echo "PASS  A competing legacy portal mode change cannot open the gate during migration"
+reset_state quota quota
+if FAIL_RESUME=yes quota_refresh; then exit 2; fi
+check_gate block
+echo "PASS  Missing confirmation on resume restores the persistent block"
+reset_state quota quota
+quota_refresh
+check_gate quota
+diff -u /tmp/actions - <<'EXPECTED'
+stop libertybridge-controller.service
+stop libertybridge-monitor.service
+install --app-only
+start libertybridge-monitor.service
+start libertybridge-controller.service
+EXPECTED
+echo "PASS  Suspend quota grants before stopping the meter, resume after fresh verified workers"
+mkdir -m 0755 /tmp/release
+cp -r deploy libertybridge /tmp/release/
+chmod -R go-w /tmp/release
+ln -s /tmp/bin/systemctl /usr/local/sbin/systemctl
+apply_release() { bash /tmp/release/deploy/apply-release.sh; }
+reset_state monitor quota
+if apply_release; then exit 2; fi
+test ! -s /tmp/actions
+reset_state quota quota
+chmod g+w /tmp/release/deploy
+if apply_release; then exit 2; fi
+chmod g-w /tmp/release/deploy
+test ! -s /tmp/actions
+apply_release
+check_gate quota
+grep -qx 'stop libertybridge-controller.service' /tmp/actions
+echo "PASS  Verified local release entry point refuses unsafe stages and selects the quota update"
 LAB

@@ -24,6 +24,7 @@ def owned(mode):
 
 class TrafficRulesTests(unittest.TestCase):
     def setUp(self):
+        self.tc = self.enterContext(patch.object(gate.portal_vlan, "_tc", return_value=[]))
         self.nft = self.enterContext(patch.object(gate, "_nft"))
         self.nft.return_value = tables()
 
@@ -39,6 +40,35 @@ class TrafficRulesTests(unittest.TestCase):
         self.assertIsNone(self.apply("monitor"))
         self.nft.assert_called_once_with("-j", "list", "tables")
         self.assertEqual(gate.current(), "monitor")
+        self.tc.assert_not_called()
+
+    def test_startup_guard_cannot_overwrite_a_running_gate(self):
+        self.nft.return_value = tables(owned("quota"))
+        with self.assertRaises(RuntimeError):
+            self.apply("block", install_only=True)
+        self.assertFalse(any(call.kwargs for call in self.nft.call_args_list))
+
+    def test_foreign_vlan_return_table_and_filter_are_preserved(self):
+        self.nft.return_value = tables(owned("quota"), dict(
+            family="netdev", name=gate.portal_vlan.TABLE, handle=9, comment="other"))
+        self.assertEqual(gate.current(), "unknown")
+        with self.assertRaises(RuntimeError):
+            self.apply("monitor")
+        self.tc.assert_not_called()
+        self.nft.return_value = tables()
+        self.tc.side_effect = [[{"kind": "clsact"}], [{"pref": 57123, "options": {}}]]
+        with self.assertRaises(RuntimeError):
+            self.apply("quota", networks=[ip_network("10.0.0.0/24")],
+                       prompt=gate.Prompt("br-test", "10.0.0.1", MAC))
+        self.assertTrue(all(call.args[1] == "show" for call in self.tc.call_args_list))
+
+    def test_failed_transaction_rolls_back_only_new_reply_filters(self):
+        self.nft.side_effect = [tables(), RuntimeError()]
+        with patch.object(gate.portal_vlan.ReturnPath, "remove") as undo:
+            with self.assertRaises(RuntimeError):
+                self.apply("quota", networks=[ip_network("10.0.0.0/24")],
+                           prompt=gate.Prompt("br-test", "10.0.0.1", MAC))
+            undo.assert_called_once()
 
     def test_monitor_recovers_even_with_broken_grants(self):
         for mode in ("quota", "block"):
@@ -100,7 +130,9 @@ class TrafficRulesTests(unittest.TestCase):
         data = self.apply("quota", **cases)
         for line in ("iifname != @lease return", "ip daddr @local4 return",
                      "ether saddr @exempt return", "ether saddr . ip saddr @native4 return",
-                     f"ether saddr {MAC} ip saddr @local4", "tcp dport 80 dnat to 10.0.0.1:80"):
+                     f"ether saddr {MAC} ip saddr {{ 10.0.0.0/8", "dnat to 10.0.0.1:80",
+                     "vlan id . ether saddr . ip saddr @tagged4 return",
+                     "vlan id set 0 accept", "create table netdev libertybridge_return"):
             self.assertIn(line, data)
         self.assertNotIn("443", data)
         for invalid in (gate.Prompt("br-test", "10.0.1.1", MAC),

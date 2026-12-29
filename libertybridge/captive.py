@@ -4,7 +4,6 @@ import asyncio
 import sqlite3
 from contextlib import nullcontext
 from dataclasses import dataclass
-from ipaddress import ip_address
 
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
@@ -110,7 +109,7 @@ def _probe(client, host, last):
         if not settings.includes(mac):
             return Response(status_code=404)
         networks, bypass = traffic.policy(db)
-        if not 0 <= vlan <= 4094 or not any(ip_address(address) in net for net in networks):
+        if not 0 <= vlan <= 4094 or not traffic.client_address(address, networks):
             return _unavailable()
         allowed = mac in bypass or peer in traffic.allowed(db, cfg, networks, bypass, attachment=peer)
         return _document(not allowed, f"https://{host}/")

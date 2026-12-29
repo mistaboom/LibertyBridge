@@ -5,34 +5,86 @@ set -euo pipefail
 umask 022
 cd "$(dirname "$(realpath "$0")")/.."
 [[ $EUID == 0 ]] || exit 2
+mode=monitor
 case "$#:${1:-}" in
     0:) update=false ;;
     1:--update) update=true ;;
-    *) echo "Usage: sudo bash deploy/enable-monitor.sh [--update]" >&2; exit 2 ;;
+    1:--quota-update) update=true; mode=quota ;;
+    *) echo "Usage: sudo bash deploy/enable-monitor.sh [--update | --quota-update]" >&2; exit 2 ;;
 esac
 test -f /etc/libertybridge-ports/lan-enabled
 test -f /etc/libertybridge-crew/current/portal.env
 test -x /usr/sbin/nft
 systemctl is-active --quiet libertybridge-crew.service
 base=/opt/libertybridge/current
+exec 7>/opt/libertybridge/.worker-update-lock
+flock -n 7 || { echo "Another worker update is in progress." >&2; exit 1; }
 
-# Never activate a stale restrictive request or remove existing rules.
-verify_monitor() (
-    cd "$base"
-    runuser -u libertybridge -- env -i LIBERTYBRIDGE_DATA=/var/lib/libertybridge /usr/bin/python3 -B -s -E - "$update" <<'PY'
+# Commissioning arms the next boot only. Never execute the hook on a live bridge.
+ports_hook=/etc/network/if-pre-up.d/libertybridge
+check_ports_hook() {
+    local previous=7bc049ef9abb82ddffb9d8b0a9e66301290ef63d65e532397abd3d742d5cc276
+    if [[ -f deploy/bridge/ports && ! -L deploy/bridge/ports &&
+          -f $ports_hook && ! -L $ports_hook && -x $ports_hook ]]; then
+        cmp -s deploy/bridge/ports "$ports_hook" && return 0
+        [[ $(sha256sum "$ports_hook" | cut -d' ' -f1) == "$previous" ]] && return 0
+    fi
+    echo "Review the missing or customized bridge pre-up hook before commissioning." >&2
+    return 1
+}
+install_ports_hook() (
+    exec 8>/etc/libertybridge-ports/.lock
+    flock -w 10 8
+    check_ports_hook
+    marker=/etc/libertybridge-ports/guard-enabled
+    if [[ ! -f $marker ]]; then install -m 0600 /dev/null "$marker"; fi
+    if ! cmp -s deploy/bridge/ports "$ports_hook"; then
+        replacement=$(mktemp "${ports_hook%/*}/.libertybridge.XXXXXXXX")
+        trap 'rm -f -- "$replacement"' EXIT
+        install -m 0755 deploy/bridge/ports "$replacement"
+        mv -Tf "$replacement" "$ports_hook"
+    fi
+)
+
+# Require agreement between the requested, confirmed and actual kernel modes.
+verify_mode() (
+    cd "$base" || exit 1
+    runuser -u libertybridge -- env -i LIBERTYBRIDGE_DATA=/var/lib/libertybridge /usr/bin/python3 -B -s -E - "$1" "${2:-true}" <<'PY' || exit 1
 import sys
 from libertybridge import state, traffic
 with state.database() as db:
     info = traffic.status(db, state.config(db))
-    if info["mode"] != "monitor" or info["requested"] != "monitor" or not traffic.policy(db)[0]:
-        raise SystemExit("Check internet mode and local networks before enabling the monitor.")
-    if sys.argv[1] == "true" and not info["ready"]:
+    if info["mode"] != sys.argv[1] or info["requested"] != sys.argv[1] or not traffic.policy(db)[0]:
+        raise SystemExit("Check internet mode and local networks before maintenance.")
+    if sys.argv[2] == "true" and not info["ready"]:
         raise SystemExit("Check the monitor and controller heartbeats before updating.")
 PY
-    /usr/bin/python3 -B -s -E - <<'PY'
+    /usr/bin/python3 -B -s -E - "$1" <<'PY'
+import sys
 from libertybridge import traffic_rules
-if traffic_rules.current() != "monitor":
-    raise SystemExit("Expected no active LibertyBridge rules.")
+if traffic_rules.current() != sys.argv[1]:
+    raise SystemExit("Unexpected LibertyBridge firewall state.")
+PY
+)
+
+# Only the controller applies rules. Persist the block before interrupting
+# either worker so even a reboot cannot resume grants during migration.
+request_gate() (
+    cd "$base" || exit 1
+    runuser -u libertybridge -- env -i LIBERTYBRIDGE_DATA=/var/lib/libertybridge /usr/bin/python3 -B -s -E - "$1" <<'PY'
+import sys
+from libertybridge import state, traffic
+target = sys.argv[1]
+with state.database(write=True) as db:
+    if target == "recover":
+        target = "block"
+    else:
+        previous = {"block": "quota", "quota": "block"}[target]
+        info = traffic.status(db, state.config(db))
+        if not (info["mode"] == info["requested"] == previous and info["ready"] and traffic.policy(db)[0]):
+            raise SystemExit("Internet controls changed during maintenance.")
+    if db.execute("UPDATE traffic_state SET requested=? WHERE id=1 AND requested<>?", (target, target)).rowcount:
+        state.audit(db, "maintenance", f"Worker update requested · {traffic.MODES[target]}")
 PY
 )
 
@@ -44,10 +96,12 @@ wait_for_worker() {
         if runuser -u libertybridge -- /usr/bin/python3 -IB -c 'import sqlite3,time,sys
 db=sqlite3.connect("file:/var/lib/libertybridge/libertybridge.sqlite3?mode=ro",uri=True)
 db.row_factory=sqlite3.Row
-stamp=db.execute("SELECT capture,controller FROM traffic_state WHERE id=1").fetchone()[sys.argv[2]]
-assert int(sys.argv[1]) < stamp and 0 <= time.time()-stamp < 5' "$started" "$field" 2>/dev/null; then
-            systemctl is-active --quiet "$unit"
-            return
+row=db.execute("SELECT * FROM traffic_state WHERE id=1").fetchone()
+stamp=row[sys.argv[2]]
+assert not sys.argv[3] or (row["mode"]==row["requested"]==sys.argv[3] and not row["fault"])
+assert int(sys.argv[1]) < stamp and 0 <= time.time()-stamp < 5' "$started" "$field" "${3:-}" 2>/dev/null; then
+            systemctl is-active --quiet "$unit" || return 1
+            return 0
         fi
         sleep .5
     done
@@ -55,9 +109,24 @@ assert int(sys.argv[1]) < stamp and 0 <= time.time()-stamp < 5' "$started" "$fie
     return 1
 }
 
+recover_block() {
+    trap - EXIT
+    trap '' HUP INT TERM
+    echo "Quota update interrupted. Check both workers and internet mode before resuming access." >&2
+    systemctl stop libertybridge-controller.service || true
+    systemctl start libertybridge-monitor.service || true
+    if request_gate recover && systemctl start libertybridge-controller.service &&
+        wait_for_worker libertybridge-controller.service controller block && verify_mode block false; then
+        echo "Block all internet confirmed. An operator must restore quota enforcement." >&2
+    else
+        echo "Cannot confirm the block. Check the appliance immediately." >&2
+    fi
+    exit 1
+}
+
 if "$update"; then
+    check_ports_hook
     # Never commission an inactive worker or overwrite customized units.
-    # The controller stays up during migration.
     redirect=libertybridge-redirect.service
     installed=/etc/systemd/system/$redirect
     migrate_redirect=false
@@ -75,16 +144,28 @@ if "$update"; then
         fi
         cmp "deploy/$unit" "/etc/systemd/system/$unit"
     done
-    verify_monitor
+    verify_mode "$mode"
     /usr/local/sbin/libertybridge backup
-    verify_monitor
-    # Drain the old writer before changing schema. Attempt to resume
-    # collection even on installer failure or a lost SSH session.
-    trap 'systemctl start libertybridge-monitor.service' EXIT
+    install_ports_hook
+    verify_mode "$mode"
+    if [[ $mode == quota ]]; then
+        echo "Pausing external traffic while the quota workers update. Onboard services remain available."
+        trap recover_block EXIT
+        trap 'exit 1' HUP INT TERM
+        request_gate block
+        wait_for_worker libertybridge-controller.service controller block
+        verify_mode block
+        # Older portals do not honor the update lock. Freeze the verified
+        # gate and recheck it once the old controller has drained.
+        systemctl stop libertybridge-controller.service
+        verify_mode block false
+    else
+        trap 'systemctl start libertybridge-monitor.service' EXIT
+    fi
     systemctl stop libertybridge-monitor.service
     bash deploy/install.sh --app-only
     systemctl start libertybridge-monitor.service
-    trap - EXIT
+    if [[ $mode == monitor ]]; then trap - EXIT; fi
     wait_for_worker libertybridge-monitor.service capture
     if "$migrate_redirect"; then
         install -m 0644 "deploy/$redirect" "$installed"
@@ -97,15 +178,31 @@ fi
 for file in libertybridge/*.py libertybridge/schema.sql; do
     cmp "$file" "$base/$file"
 done
-verify_monitor
 if "$update"; then
+    if [[ $mode == quota ]]; then
+        verify_mode block false
+        systemctl is-active --quiet libertybridge-crew.service
+        systemctl start libertybridge-controller.service
+        wait_for_worker libertybridge-controller.service controller block
+        verify_mode block
+        systemctl is-active --quiet libertybridge-monitor.service
+        request_gate quota
+        wait_for_worker libertybridge-controller.service controller quota
+        verify_mode quota
+        trap - EXIT HUP INT TERM
+        echo "Traffic workers updated. Verified fresh heartbeats and Enforce quotas."
+        exit 0
+    fi
+    verify_mode monitor
     systemctl try-restart libertybridge-controller.service
     wait_for_worker libertybridge-controller.service controller
-    verify_monitor
+    verify_mode monitor
     echo "Traffic workers updated. Verified fresh heartbeats and Monitor only."
     exit 0
 fi
 
+verify_mode monitor false
+install_ports_hook
 if getent passwd libertybridge-catalog >/dev/null; then
     [[ "$(getent passwd libertybridge-catalog | cut -d: -f6-)" = /var/lib/libertybridge-catalog:/usr/sbin/nologin ]]
     [[ "$(id -gn libertybridge-catalog)" = libertybridge ]]

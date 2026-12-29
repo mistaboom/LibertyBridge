@@ -49,6 +49,17 @@ wait_for_port() {
     done
     return 1
 }
+guard_ports() (
+    # Installed at commissioning, retained on disarm and independent of service state.
+    [[ -e guard-enabled ]] || exit 0
+    [[ $mode == arm-lan || -d /sys/class/net/$br/brif/$lan || ( $mode == boot && -f lan-enabled ) ]] || exit 0
+    cd /opt/libertybridge/current || exit 1
+    command=(/usr/bin/python3 -B -s -E -m libertybridge.boot_guard)
+    # Only the unprivileged reader opens SQLite. An absent or unreadable store
+    # yields private LAN access until the controller takes over.
+    { timeout 5 runuser -u libertybridge -- env -i LIBERTYBRIDGE_DATA=/var/lib/libertybridge "${command[@]}" --networks 9>&- 2>/dev/null || echo unavailable; } |
+        env -i "${command[@]}" "$lan" "$router"
+)
 case "$mode" in
     boot|upstream)
         wait_for_port "$router" || fail 'Router interface missing'
@@ -59,11 +70,18 @@ case "$mode" in
             ip link set dev "$br" alias LibertyBridge
         fi
         check_bridge
+        allow_lan=true
+        if ! guard_ports; then
+            # The LAN may already be attached during upstream adapter recovery.
+            [[ ! -e /sys/class/net/$br/brif/$lan ]] || ip link set dev "$lan" nomaster
+            allow_lan=false
+            echo 'Forwarding gate unavailable. Retaining upstream management only.' >&2
+        fi
         # The router and switch own VLAN membership. Preserve tags end to end.
         ip link set dev "$br" type bridge vlan_filtering 0
         attach_port "$router" router
         ip link set dev "$br" up
-        if [[ "$mode" == boot && -f lan-enabled ]]; then
+        if [[ "$mode" == boot && -f lan-enabled && $allow_lan == true ]]; then
             # Restore only the pair explicitly armed at commissioning.
             if cmp -s lan-enabled <(cat router lan) && wait_for_port "$lan"; then
                 set +e
@@ -84,6 +102,7 @@ case "$mode" in
         [[ $(cat "/sys/class/net/$router/carrier") == 1 ]] || fail 'Router side is disconnected'
         # Require a tested, administratively up port and a physically disconnected cable.
         [[ $(cat "/sys/class/net/$lan/carrier") == 0 && $(cat "/sys/class/net/$lan/carrier_up_count") -gt 0 ]] || fail 'Unplug the tested LAN cable first'
+        guard_ports
         attach_port "$lan" LAN
         cat router lan >.arm
         mv -T .arm lan-enabled

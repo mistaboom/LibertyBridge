@@ -8,6 +8,17 @@ if [[ $# -eq 0 ]]; then
     [[ $EUID != 0 ]] || exit 2
     work=$(mktemp -d)
     trap 'rm -r -- "$work"' EXIT
+    # Run the real read-only query as the ordinary user. A single-UID namespace
+    # cannot switch to the service account during the hook test below.
+    export LIBERTYBRIDGE_DATA="$work"
+    python3 -B -s -E - <<'PY'
+from libertybridge import state
+with state.database(write=True) as db:
+    db.execute("CREATE TABLE policy(category TEXT, address TEXT)")
+    db.execute("INSERT INTO policy VALUES('network','10.10.0.0/16')")
+PY
+    python3 -B -s -E -m libertybridge.boot_guard --networks >"$work/networks"
+    grep -qx '10.10.0.0/16' "$work/networks"
     unshare --map-root-user --net --mount --propagation private --pid --fork --mount-proc \
         bash tools/test-ports.sh "$work" "$(readlink /proc/self/ns/net)" "$(readlink /proc/self/ns/mnt)"
     exit
@@ -15,7 +26,11 @@ fi
 [[ $$ == 1 && $EUID == 0 && $(readlink /proc/self/ns/net) != "$2" && $(readlink /proc/self/ns/mnt) != "$3" ]]
 [[ $(ip -o link | cut -d: -f2) == ' lo' ]]
 mount -t sysfs sysfs /sys
-sed 's|^cd /etc/libertybridge-ports$|cd -- "$(dirname "$0")"|' deploy/bridge/ports >"$1/ports"
+export checkout="$PWD" testdir="$1"
+sed -e 's|^cd /etc/libertybridge-ports$|cd -- "$(dirname "$0")"|' \
+    -e 's|^    cd /opt/libertybridge/current |    cd "$checkout" |' \
+    -e '/^    { timeout 5 runuser/c\    cat "$testdir/networks" |' \
+    deploy/bridge/ports >"$1/ports"
 cd "$1"
 export IFACE=br-lb
 for role in router lan; do
@@ -80,6 +95,68 @@ ip link set isolated-a up
 other ip link set isolated-b up
 if ping -n -q -c 1 -W 1 -I isolated-a 198.51.100.2 >/dev/null; then exit 1; fi
 echo 'PASS  Full-MTU native, VLANs 1, 2, 77, 4094 and mismatched tags remain separate'
+
+# Observe the exact instant the LAN would become a bridge member.
+ip() {
+    if [[ $* == "link set dev lan master br-lb" && -f guard-enabled ]]; then
+        nft list table bridge libertybridge_access >/dev/null || exit 1
+    fi
+    command ip "$@"
+}
+export -f ip
+gate() (
+    cd "$checkout"
+    python3 -B -s -E - "$1" <<'PY'
+import sys
+from ipaddress import ip_network
+from libertybridge import traffic_rules
+traffic_rules.apply(sys.argv[1], "lan", "router", (ip_network("10.10.0.0/16"),), (), ())
+PY
+)
+blocked() {
+    if ping -n -q -c 1 -W 1 192.0.2.2 >/dev/null; then exit 1; fi
+}
+touch guard-enabled
+ip link del br-lb
+bash ports
+test -d /sys/class/net/br-lb/brif/lan
+[[ $(nft list table bridge libertybridge_access) == *'LibertyBridge access v1 block'* ]]
+blocked
+other ping -n -q -c 1 -W 1 -I down1 10.10.1.1 >/dev/null
+gate quota
+installed=$(nft -a list tables)
+bash ports
+test "$installed" = "$(nft -a list tables)"
+[[ $(nft list table bridge libertybridge_access) == *'LibertyBridge access v1 quota'* ]]
+echo 'PASS  Startup blocks external traffic before joining LAN, keeps local VLANs and preserves a live gate'
+gate monitor
+ip link del br-lb
+echo unavailable > networks
+bash ports
+ip addr add 198.18.0.1/24 dev br-lb
+other ip addr add 198.18.0.2/24 dev lan-peer
+other ping -n -q -c 1 -W 1 198.18.0.1 >/dev/null
+other ping -n -q -c 1 -W 1 -I down1 10.10.1.1 >/dev/null
+blocked
+echo 'PASS  Missing database keeps management and private LAN reachable while denying external traffic'
+gate monitor
+ip link del br-lb
+nft create table bridge libertybridge_access
+bash ports
+test -d /sys/class/net/br-lb/brif/router
+test ! -e /sys/class/net/lan/master
+test -f lan-enabled
+bash ports disarm-lan
+other ip link set lan-peer down
+ip link set lan up
+sleep .2
+if bash ports arm-lan; then exit 1; fi
+test ! -e /sys/class/net/lan/master
+nft delete table bridge libertybridge_access
+bash ports arm-lan
+test -d /sys/class/net/br-lb/brif/lan
+[[ $(nft list table bridge libertybridge_access) == *'LibertyBridge access v1 block'* ]]
+echo 'PASS  Unknown gate refuses boot and arming without losing upstream management, then guarded rearm succeeds'
 bash ports disarm-lan
 test ! -e /sys/class/net/lan/master
 test ! -e lan-enabled

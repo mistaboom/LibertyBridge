@@ -31,7 +31,7 @@ def register(db, account, browser, address, form):
         (browser, address, account["id"]),
     ).fetchone()
     networks, bypass = traffic.policy(db)
-    check(peer and any(ip_address(address) in net for net in networks),
+    check(peer and traffic.client_address(address, networks),
           "We couldn’t match this connection. Open My usage on the onboard network, "
           "wait a few seconds and try again.")
     reserved = db.execute(
@@ -71,7 +71,7 @@ def match(db, previous, attachments, networks, bypass):
             continue
         scope, device = current[mac]
         ip = ip_address(address)
-        if vlan != scope or ip.version != 4 or not any(ip in net for net in networks):
+        if vlan != scope or ip.version != 4 or not traffic.client_address(address, networks):
             continue
         addresses[device].add((vlan, mac, address))
         seen[vlan, address] += 1

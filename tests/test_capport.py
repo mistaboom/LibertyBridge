@@ -84,6 +84,13 @@ class CapportTests(unittest.TestCase):
             self.assertFalse(db.execute("SELECT 1 FROM sessions").fetchone())
             self.assertEqual(db.execute("SELECT count(*) FROM portal_peers").fetchone()[0], 1)
 
+    def test_new_single_tag_private_network_can_discover_the_portal(self):
+        self.configure()
+        self.peer = ("192.168.72.11", 40567)
+        with state.database(write=True) as db:
+            portal_peers.record(db, {self.peer: (4094, MAC)})
+        self.check()
+
     def test_missing_stale_or_conflicting_evidence_makes_no_claim(self):
         self.configure()
         self.peer = (CLIENT[0], CLIENT[1] + 1)

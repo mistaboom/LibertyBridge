@@ -35,7 +35,7 @@
   {% endif %}
   <details>
     <summary>How devices find the portal</summary>
-    <p>On the native (untagged) IPv4 network, LibertyBridge redirects external HTTP requests, including connectivity checks, to the HTTPS portal. Local DNS must resolve the names used by these checks. Leave UniFi Hotspot off.</p>
+    <p>LibertyBridge redirects external HTTP checks on the native network and every single-tag VLAN, including new VLANs. Each network needs private IPv4 addresses, working DNS and access to the HTTPS portal. Leave UniFi Hotspot off.</p>
     <p>Optional DHCP option 114 uses the HTTPS API at <code>{% if portal_host %}https://{{portal_host}}{% endif %}/{{portal_api}}</code>. Clients must trust the portal certificate. Never enter credentials through a certificate warning.</p>
   </details>
 {% endcall %}

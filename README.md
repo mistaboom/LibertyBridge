@@ -1,6 +1,6 @@
 # LibertyBridge
 
-LibertyBridge 0.14 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
+LibertyBridge 0.15 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
 
 [Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Dell stress tests](docs/performance.md) · [Inline deployment plan](docs/inline.md)
 
@@ -18,7 +18,7 @@ bash tools/open-onboard.sh
 4. Select **Create account**, sign the draft agreement and submit. Normal registration requires no code. Correct a mistyped name or an incomplete drawing in place. The same inline messages appear when renewing an agreement. Once signed, bring your ID and request number to one of the listed administrators. From **Accounts**, compare ID and request number in person, resolve possible duplicate identities and approve. Return to the pending request, then select **Check status**.
 5. Sign into the same account on a second downstream device to try naming, pausing and removal. Visit **My usage** after approval to link a connection. For a TV or console, [add its built-in hardware MAC](docs/operations.md#devices-without-a-browser) under **Your devices**. Review any private address warning before enabling quotas. Device pauses and the [hardware address requirement](docs/monitoring.md#matching-and-limitations) apply to internet access only in **Enforce quotas**.
 6. Under **Network**, review all routed local prefixes and the infrastructure bypass list. Edits affect live measurement when the monitor is enabled.
-7. [Captive portal prompts](docs/operations.md#captive-portal) are optional. Set the scope under **Network → Captive portal**. They run only during **Enforce quotas**. Direct HTTPS access works in every mode.
+7. [Captive portal prompts](docs/operations.md#captive-portal) are optional. Set the scope under **Network → Captive portal**. They run on untagged and single-tag private IPv4 networks during **Enforce quotas**, including new VLANs. Direct HTTPS access works in every mode.
 
 The prepared laptop stores the SSH target under `local/ssh-target`. The optional, untracked `tools/local-known-hosts` pins this Dell's public key on the setup laptop. For another installation pass `user@host` as the first argument and verify the SSH host key. Never put the Debian password in the crew portal.
 

@@ -10,9 +10,10 @@ from ipaddress import ip_address, ip_network
 from . import attribution, grants, state
 from .classify import LABELS
 from .network import canonical_mac
+from .portal import is_lan
 
 MODES = {"monitor": "Monitor only", "quota": "Enforce quotas", "block": "Block all internet"}
-STALE = 15
+STALE = 8
 PEER_SECONDS = 30
 
 
@@ -95,10 +96,25 @@ def capture_delta(before, after):
                 observed=sum(groups.values()), coverage=groups)
 
 
+def worker_update_active():
+    """The root installer owns this lock, which the web process can only read."""
+    try:
+        with open("/opt/libertybridge/.worker-update-lock", "rb") as lock:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return False
+
+
 def request_mode(db, actor, current, mode, previous):
     from .identity import check
 
     check(mode in MODES, "Choose an internet mode.")
+    check(not worker_update_active(), "A traffic worker update is in progress. Try again after it finishes.", 409)
     check(previous == current["requested"], "Another operator changed the mode. Refresh first.", 409)
     if mode != "monitor":
         check(current["ready"], "The bridge is not ready for internet controls.", 409)
@@ -112,6 +128,11 @@ def request_mode(db, actor, current, mode, previous):
 def policy(db):
     networks, infrastructure = grants.exceptions(db)
     return tuple(ip_network(net) for net in networks), frozenset(m.lower() for m in infrastructure)
+
+
+def client_address(address, networks):
+    """Accept private clients on new VLANs without exempting new destinations."""
+    return is_lan(address) or any(ip_address(address) in net for net in networks)
 
 
 def queue_peer(db, device, client):
@@ -145,7 +166,7 @@ def match_peers(db, peers, networks, bypass):
                          WHERE d.revoked=0 ORDER BY created,device""").fetchall()
     for device, address, port, _ in rows:
         peer = peers.get((address, port))
-        if not peer or not any(ip_address(address) in net for net in networks):
+        if not peer or not client_address(address, networks):
             continue
         vlan, mac = peer
         mac = canonical_mac(mac).lower()
@@ -170,7 +191,7 @@ def bindings(db, cfg, networks, bypass, *, attachment=None):
     if attachment is not None:
         query += " WHERE vlan=? AND mac=? AND address=?"
     for device, vlan, mac, address in db.execute(query, attachment or ()):
-        if mac in bypass or not any(ip_address(address) in net for net in networks):
+        if mac in bypass or not client_address(address, networks):
             continue
         record = grants.eligible_device(db, device, cfg["patrol"], cfg["terms"]["version"], cfg["as_of"])
         if record is not None and not record["is_sample"]:

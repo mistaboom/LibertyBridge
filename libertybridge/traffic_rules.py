@@ -7,12 +7,13 @@ mode. A lease limits stale grants, but it is not a byte-exact kernel quota.
 """
 
 import json
-import re
 import subprocess
 from dataclasses import dataclass
 from ipaddress import IPv4Network, IPv6Network, collapse_addresses, ip_address, ip_network
 
+from . import portal_vlan
 from .network import canonical_mac
+from .portal_vlan import interface as _interface
 from .portal import LAN_NETWORKS, require_address
 
 TABLE = "libertybridge_access"
@@ -21,7 +22,8 @@ _OWNER = "LibertyBridge access v1 "
 _PROMPT_OWNER = "LibertyBridge HTTP v1"
 _PROMPT_MARK = "0x4c424350"
 _MODES = ("monitor", "quota", "block")
-LEASE_SECONDS = 20
+# Two missed three-second reconciliations leave no grants in the kernel.
+LEASE_SECONDS = 7
 
 
 @dataclass(frozen=True)
@@ -49,7 +51,7 @@ def _inspect():
     entries = document.get("nftables") if isinstance(document, dict) else None
     if not isinstance(entries, list) or not entries:
         raise RuntimeError("Invalid table inventory")
-    mode, handles = "monitor", {}
+    mode, handles, path = "monitor", {}, None
     for entry in entries:
         if isinstance(entry, dict) and "metainfo" in entry:
             continue
@@ -57,7 +59,7 @@ def _inspect():
         if not isinstance(row, dict) or not row.get("name") or not row.get("family"):
             raise RuntimeError("Invalid table entry")
         family = row["family"]
-        if (family, row["name"]) not in (("bridge", TABLE), ("ip", PORTAL)):
+        if (family, row["name"]) not in (("bridge", TABLE), ("ip", PORTAL), ("netdev", portal_vlan.TABLE)):
             continue
         if family in handles or type(row.get("handle")) is not int:
             raise RuntimeError("Invalid table handle")
@@ -66,11 +68,13 @@ def _inspect():
             if row.get("comment") not in (_OWNER + "quota", _OWNER + "block"):
                 raise RuntimeError("Bridge table ownership is unknown")
             mode = row["comment"][len(_OWNER):]
+        elif family == "netdev":
+            path = portal_vlan.ReturnPath.inspect(row.get("comment"))
         elif row.get("comment") != _PROMPT_OWNER:
             raise RuntimeError("Portal table ownership is unknown")
-    if "ip" in handles and mode != "quota":
+    if ("ip" in handles or path) and mode != "quota":
         raise RuntimeError("Unexpected HTTP redirect without a quota gate")
-    return mode, handles
+    return mode, handles, path
 
 
 def current():
@@ -142,6 +146,14 @@ def _direction(mode, upload):
             match = (f"ether type {tag} vlan type " if tag else "ether type ") + proto
             rules.append(f"{match} {proto} daddr {multicast} accept")
             rules.append(f"{match} {proto} {remote} @local{version} accept")
+            if version == 4:
+                # Newly added VLANs can get a lease and resolve connectivity
+                # checks through their private gateway before enrollment.
+                private = f"{match} ip {remote} {portal_vlan.PRIVATE}"
+                service, client = ("dport", "sport") if upload else ("sport", "dport")
+                rules.append(f"{private} udp {service} 67 udp {client} 68 accept")
+                for transport in ("tcp", "udp"):
+                    rules.append(f"{private} {transport} {service} 53 accept")
             if mode == "quota":
                 rules.append(f"{match} iifname != @lease drop")
                 rules.append(f"{match} ether {local} @exempt accept")
@@ -152,14 +164,8 @@ def _direction(mode, upload):
     return rules
 
 
-def _interface(port):
-    if not isinstance(port, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,14}", port):
-        raise ValueError("Invalid interface name")
-    return port
-
-
 def _prompts(lan, networks, prompt):
-    """Divert only otherwise denied native HTTP to the bridge's port 80.
+    """Divert only otherwise denied IPv4 HTTP to the bridge's port 80.
 
     Bridge prerouting checks the same expiring lease and grants as forwarding.
     Local delivery lets the kernel handle both directions of the translation.
@@ -172,31 +178,45 @@ def _prompts(lan, networks, prompt):
     mac = canonical_mac(prompt.bridge_mac).lower()
     scope = f"ether saddr {canonical_mac(prompt.test_mac).lower()} " if prompt.test_mac else ""
     private = ", ".join(map(str, LAN_NETWORKS))
-    match = f'iifname "{bridge}" meta mark {_PROMPT_MARK}'
+    marks = "{ " + ", ".join([_PROMPT_MARK, *(row[2] for row in portal_vlan.TAGS)]) + " }"
+    match = f'iifname "{bridge}" meta mark {marks}'
     ingress = [
         "chain prompts {",
         "type filter hook prerouting priority -310; policy accept;",
         f'iifname != "{lan}" return',
         "iifname != @lease return",
-        "ether type != ip return",
-        "ip daddr @local4 return",
-        f"ip daddr {{ {private}, 0.0.0.0/8, 127.0.0.0/8, 224.0.0.0/3 }} return",
         "ether saddr @exempt return",
-        "ether saddr . ip saddr @native4 return",
-        f"{scope}ip saddr @local4 ip saddr {{ {private} }} tcp dport 80 "
-        f"meta mark set {_PROMPT_MARK} ether daddr set {mac} meta pkttype set host",
-        "}",
     ]
+    for tag, mark in [("", _PROMPT_MARK), *((t, m) for t, _, m, _ in portal_vlan.TAGS)]:
+        frame = f"ether type {tag} vlan type ip" if tag else "ether type ip"
+        grant = ("vlan id . ether saddr . ip saddr @tagged4" if tag
+                 else "ether saddr . ip saddr @native4")
+        # Save the original TCI on LAN ingress. Only the copy sent to the
+        # local IP stack is converted to a priority frame (VID zero).
+        strip = "vlan id set 0 " if tag else ""
+        ingress.extend([
+            f"{frame} ip daddr @local4 return",
+            f"{frame} ip daddr {{ {private}, 0.0.0.0/8, 127.0.0.0/8, 224.0.0.0/3 }} return",
+            f"{frame} {grant} return",
+            f"{frame} {scope}ip saddr {{ {private} }} tcp dport 80 "
+            f"meta mark set {mark} ether daddr set {mac} meta pkttype set host {strip}accept",
+        ])
+    ingress.append("}")
     translation = [
         f"create table ip {PORTAL} {{",
         f'comment "{_PROMPT_OWNER}"',
         "chain prompt {",
         "type nat hook prerouting priority dstnat; policy accept;",
-        f"{match} tcp dport 80 dnat to {address}:80",
+        f"{match} tcp dport 80 ct mark set meta mark dnat to {address}:80",
         "}",
         "chain guard {",
         "type filter hook prerouting priority -90; policy accept;",
         f"{match} ip daddr != {address} drop",
+        "}",
+        "chain replies {",
+        "type filter hook postrouting priority 120; policy accept;",
+        f'ct direction reply ct status dnat ct reply ip saddr {address} tcp sport 80 '
+        f'ct mark {portal_vlan.MARKS} meta mark set ct mark',
         "}",
         "}",
     ]
@@ -247,7 +267,7 @@ def _compile(mode, lan, router, networks, allowed, bypass, prompt=None):
     return "\n".join(lines + translation) + "\n"
 
 
-def apply(mode, lan, router, networks, allowed, bypass, *, prompt=None):
+def apply(mode, lan, router, networks, allowed, bypass, *, prompt=None, install_only=False):
     """Atomically install a requested policy, or remove just our own tables.
 
     Call often enough for a fresh quota snapshot to arrive within LEASE_SECONDS.
@@ -256,8 +276,29 @@ def apply(mode, lan, router, networks, allowed, bypass, *, prompt=None):
     if mode not in _MODES:
         raise ValueError("Unknown traffic mode")
     rules = "" if mode == "monitor" else _compile(mode, lan, router, networks, allowed, bypass, prompt)
-    _, handles = _inspect()
-    for family, handle in handles.items():
-        rules = f"delete table {family} handle {handle}\n" + rules
-    if rules:
-        _nft("-f", "-", data=rules)
+    _, handles, path = _inspect()
+    if install_only and (mode != "block" or handles):
+        raise RuntimeError("Boot protection requires an empty gate")
+    tagged = mode == "quota" and prompt is not None
+    new_path = None
+    if tagged:
+        target = portal_vlan.ReturnPath(prompt.bridge, lan, router)
+        if path:
+            if (path.bridge, path.lan, path.router) != (target.bridge, lan, router):
+                raise RuntimeError("Unexpected VLAN return interfaces")
+            del handles["netdev"]  # Keep the learned replies across renewals.
+        else:
+            new_path = target.prepare()
+    try:
+        for family, handle in handles.items():
+            rules = f"delete table {family} handle {handle}\n" + rules
+        if new_path:
+            rules += new_path.rules()
+        if rules:
+            _nft("-f", "-", data=rules)
+    except Exception:
+        if new_path:
+            new_path.remove()
+        raise
+    if path and not tagged:
+        path.remove()

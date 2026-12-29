@@ -79,8 +79,12 @@ class MaintenanceTests(unittest.TestCase):
         state.init()
         with closing(sqlite3.connect(cli.backup())) as copy:
             self.assertEqual(portal_settings.read(copy), portal_settings.Settings())
+            self.assertEqual(copy.execute("SELECT requested,mode FROM traffic_state").fetchone(),
+                             ("block", "block"))
             self.assertIsNone(copy.execute("SELECT * FROM portal_peers").fetchone())
         with state.database() as db:
+            self.assertEqual(tuple(db.execute("SELECT requested,mode FROM traffic_state").fetchone()),
+                             ("quota", "quota"))
             self.assertEqual(portal_settings.read(db), portal_settings.Settings("test", mac))
             self.assertIsNotNone(db.execute("SELECT * FROM portal_peers").fetchone())
 

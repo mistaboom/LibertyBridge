@@ -131,7 +131,7 @@ class AccountingTests(unittest.TestCase):
             device = self.add_manual(db, console[1])
             watched = manual_devices.match(db, {}, {console}, *self.policy)
             self.assertEqual(list(traffic.allowed(db, cfg, *self.policy)), [DEVICE])
-            for wrong in ((0, *console[1:]), (7, console[1], "10.0.1.1"),
+            for wrong in ((0, *console[1:]), (7, console[1], "198.51.100.1"),
                           (7, console[1], CLIENT), (7, console[1], "2001:db8::1")):
                 manual_devices.match(db, watched, {wrong}, *self.policy)
                 self.assertEqual(list(traffic.allowed(db, cfg, *self.policy)), [DEVICE])
@@ -150,6 +150,20 @@ class AccountingTests(unittest.TestCase):
                                        (DEVICE, "example.com"): (10, 50)}, owners)
             self.assertEqual([row[0] for row in db.execute("SELECT domain FROM personal_sites")],
                              ["example.com"])
+
+    def test_unlisted_private_subnet_supports_login_and_manual_grants_on_new_vlan(self):
+        browser = (4094, DEVICE[1], "172.20.45.14")
+        console = (4094, "00:00:00:00:00:4a", "172.20.45.19")
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            endpoint = browser[2], 42424
+            traffic.queue_peer(db, 3, endpoint)
+            traffic.match_peers(db, {endpoint: browser[:2]}, *self.policy)
+            account = db.execute("SELECT * FROM accounts WHERE id=4").fetchone()
+            manual_devices.register(db, account, 3, browser[2], {"name": "TV", "mac": console[1]})
+            manual_devices.match(db, manual_devices.watch(db), {console}, *self.policy)
+            self.assertCountEqual(traffic.allowed(db, cfg, *self.policy), [browser, console])
+            self.assertEqual(traffic.policy(db), self.policy)
 
     def test_manual_dhcp_and_browser_precedence(self):
         mac = "00:00:00:00:00:4a"
@@ -214,6 +228,8 @@ class AccountingTests(unittest.TestCase):
             db.execute("UPDATE traffic_state SET capture=?, requested='quota'", (int(time.time()),))
         gate.current.side_effect = ["monitor", "quota", "quota", "quota", "quota", "monitor"]
         runtime.reconcile(PORTS)
+        self.assertEqual(gate.apply.call_args_list[0].args[0], "block")
+        self.assertTrue(gate.apply.call_args_list[0].kwargs["install_only"])
         self.assertEqual(gate.apply.call_args.args[4], (DEVICE,))
         with state.database(write=True) as db:
             db.execute("UPDATE traffic_state SET capture=0")
@@ -224,7 +240,32 @@ class AccountingTests(unittest.TestCase):
         runtime.reconcile(PORTS)
         self.assertEqual(gate.apply.call_args.args[0], "monitor")
 
-    def test_prompt_requires_live_quota_and_failure_keeps_the_quota_gate(self):
+    def test_default_monitor_row_without_policy_cannot_release_a_boot_block(self):
+        gate = self.enterContext(patch.object(runtime, "traffic_rules"))
+        gate.current.return_value = "block"
+        with state.database(write=True) as db:
+            db.execute("DELETE FROM policy")
+        with self.assertRaises(ValueError):
+            runtime.reconcile(PORTS)
+        gate.apply.assert_not_called()
+
+    def test_new_controller_requires_a_new_meter_sample_and_blocks_on_stop(self):
+        from threading import Event
+
+        gate = self.enterContext(patch.object(runtime, "traffic_rules"))
+        gate.current.return_value = "quota"
+        start = int(time.time())
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=?,requested='quota'", (start,))
+        runtime.reconcile(PORTS, started=start)
+        self.assertEqual(gate.apply.call_args.args[4:], ((), ()))
+        stop = Event()
+        stop.set()
+        runtime.control(PORTS, stop)
+        self.assertEqual(gate.apply.call_args.args[0], "block")
+        self.assertEqual(gate.apply.call_args.args[4:], ((), ()))
+
+    def test_prompt_requires_live_quota_and_failure_blocks_external_access(self):
         ports = runtime.Ports("lan", "wan", (), "10.0.0.1", "br-test", "02:00:00:00:00:03")
         gate = runtime.traffic_rules
         mode = self.enterContext(patch.object(gate, "current", return_value="monitor"))
@@ -241,8 +282,9 @@ class AccountingTests(unittest.TestCase):
         runtime.reconcile(ports)
         attempt, fallback = apply.call_args_list
         self.assertEqual(attempt.kwargs["prompt"].test_mac, DEVICE[1])
-        self.assertEqual(attempt.args, fallback.args)
-        self.assertEqual(fallback.args[4], (DEVICE,))
+        self.assertEqual(attempt.args[4], (DEVICE,))
+        self.assertEqual(fallback.args[0], "block")
+        self.assertEqual(fallback.args[4:], ((), ()))
         self.assertFalse(fallback.kwargs.get("prompt"))
         with state.database() as db:
             self.assertFalse(traffic.status(db, None)["ready"])

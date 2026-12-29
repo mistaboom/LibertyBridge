@@ -8,7 +8,9 @@ case "$#:${1:-}:${2:-}" in
     0::) release=portal ;;
     1:--monitor-update:) release=monitor ;;
     2:--monitor-update:--coverage) release=monitor; coverage=yes ;;
-    *) echo "Usage: bash tools/upload-portal.sh [--monitor-update [--coverage]]" >&2; exit 2 ;;
+    1:--quota-update:) release=quota ;;
+    2:--quota-update:--coverage) release=quota; coverage=yes ;;
+    *) echo "Usage: bash tools/upload-portal.sh [--monitor-update | --quota-update] [--coverage]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$(realpath "$0")")/.."
 target=$(cat local/ssh-target)
@@ -37,10 +39,12 @@ check_portal() {
     read_portal health |
         python3 -c 'import json,sys
 data = json.load(sys.stdin)
-if data.get("status") != "ok" or data.get("mode") not in ("monitor", "preview") or data.get("enforcement") is not False:
+release = sys.argv[1]
+expected = ("monitor", "preview") if release == "portal" else (release,)
+if data.get("status") != "ok" or data.get("mode") not in expected or data.get("enforcement") is not (release == "quota"):
     sys.exit("Check portal health and internet mode before maintenance.")
-if sys.argv[1] == "monitor" and (data["mode"] != "monitor" or data.get("monitoring") is not True):
-    sys.exit("A commissioned bridge with active monitoring in Monitor only is required.")
+if release != "portal" and data.get("monitoring") is not True:
+    sys.exit("A commissioned bridge with active monitoring is required.")
 print(data["mode"])' "$release"
 }
 mode=$(check_portal)
@@ -48,8 +52,8 @@ echo "Verified onboard HTTPS. Current mode is $mode."
 # Copy only application files, never the checkout, local configuration or data.
 files=(deploy/install.sh libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql
     libertybridge/templates/*.html libertybridge/static/*.{css,js,svg})
-if [[ $release == monitor ]]; then
-    files+=(deploy/enable-monitor.sh deploy/libertybridge{,-crew,-monitor,-controller,-redirect}.service)
+if [[ $release != portal ]]; then
+    files+=(deploy/enable-monitor.sh deploy/bridge/ports deploy/libertybridge{,-crew,-monitor,-controller,-redirect}.service)
 fi
 for file in "${files[@]}"; do [[ -f $file && ! -L $file ]]; done
 stage=$(ssh "${options[@]}" -T "$target" 'umask 077; mktemp -d /tmp/libertybridge.XXXXXXXX')
@@ -60,12 +64,18 @@ remote_install=$(cat <<'REMOTE'
 set -eu
 work=$PWD
 trap "rm -r -- $work" EXIT
-if [[ $1 == monitor ]]; then
-    sudo bash deploy/enable-monitor.sh --update
+if [[ $1 != portal ]]; then
+    update=--update
+    if [[ $1 == quota ]]; then update=--quota-update; fi
+    sudo bash deploy/enable-monitor.sh "$update"
     if [[ $2 == yes ]]; then
         sudo /usr/local/sbin/libertybridge coverage || echo "Update complete. Coverage sample unavailable." >&2
     fi
     exit
+fi
+if [[ -e /opt/libertybridge/.worker-update-lock ]]; then
+    exec 7</opt/libertybridge/.worker-update-lock
+    flock -n -s 7 || { echo "A worker update is in progress." >&2; exit 1; }
 fi
 for file in libertybridge/schema.sql libertybridge/*.py; do
     case "$file" in
