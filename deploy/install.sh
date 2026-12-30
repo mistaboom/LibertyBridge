@@ -75,7 +75,7 @@ for dest in "${queue_files[@]}"; do
 done
 release=$(mktemp -d "$base/release.XXXXXXXX")
 chmod 0755 "$release"
-for file in libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql libertybridge/templates/*.html libertybridge/static/*; do
+for file in libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql libertybridge/policy_defaults.json libertybridge/templates/*.html libertybridge/static/*; do
     test -f "$file" && test ! -L "$file" || exit 1
     install -D -m 0644 "$file" "$release/$file"
 done

@@ -8,13 +8,6 @@
 {% endcall %}
 
 {% include "review_banner.html" %}
-{% set issue = traffic.enabled and (catalog.failed or catalog.overdue) %}
-{% if issue %}
-  <p class="notice caution" role="status">
-    {% if catalog.failed %}Policy catalog update failed. The current copy stays active. The appliance retries daily.
-    {% else %}Policy catalog update overdue. Check the catalog timer and internet connection.{% endif %}
-  </p>
-{% endif %}
 {% include "policy_directory.html" %}
 {% include "warning_settings.html" %}
 
@@ -46,22 +39,7 @@
   </div>
 {% endcall %}
 
-{% call disclosure('How alerts work', id='alert-details') %}
-  <p>A single connection must download at least 64 KiB from a domain that matches an enabled policy. DNS lookups and handshakes alone cannot trigger alerts.</p>
-  <p>TLS and HTTP use visible server names. A DNS match with a two-way QUIC transfer is less certain. Encrypted names, VPNs and shared hosts can hide traffic. Local addresses may be shared.</p>
-  <small>Up to 250 groups appear here. Alerts expire after 30 days or at patrol end, whichever comes first.</small>
-{% endcall %}
-
-{% call disclosure('Policy catalog', id='policy-catalog', meta='Update needed' if issue else '') %}
-  <small>
-    {% if catalog.source == 'online' %}Last successful refresh {{catalog.updated|date(plan.zone)}}
-    {% elif catalog.source == 'seed' %}Imported {{catalog.updated|date(plan.zone)}}
-    {% else %}Packaged copy dated {{catalog.updated[:10]}}{% endif %}
-    {% if traffic.enabled %} · Weekly updates with daily retries{% endif %}
-  </small>
-{% endcall %}
-
-{% call disclosure('Recent downloads', id='policy-history', meta='Includes reviewed alerts', opened=show_history) %}
+{% call disclosure('Alert history', id='policy-history', meta='Includes reviewed alerts', opened=show_history) %}
   <div class="line">
     <small>Latest {{alerts|length}} · 15-minute groups · {{plan.zone}}</small>
     <a href="/admin/alerts?history=1#policy-history">Refresh</a>

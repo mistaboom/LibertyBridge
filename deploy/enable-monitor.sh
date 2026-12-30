@@ -188,7 +188,7 @@ if "$update"; then
     systemctl is-active --quiet "$redirect"
 fi
 
-for file in libertybridge/*.py libertybridge/schema.sql; do
+for file in libertybridge/*.py libertybridge/schema.sql libertybridge/policy_defaults.json; do
     cmp "$file" "$base/$file"
 done
 if "$update"; then

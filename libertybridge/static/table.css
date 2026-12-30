@@ -193,7 +193,15 @@
 .policy-editor fieldset.stack { gap: 12px; }
 .policy-editor fieldset.stack > legend { margin-bottom: 4px; }
 .policy-editor label + small { margin-top: 5px; }
-.policy-editor .grid > .check { align-self: start; }
+.policy-editor input[name=threshold_kib] { max-width: 14rem; }
+.policy-editor textarea[name=urls] {
+  font-family: ui-monospace, monospace;
+  line-height: 1.5;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+  overflow-x: auto;
+}
 .policy-coverage { border-block: 1px solid var(--line); padding-block: 14px; }
 .policy-coverage h3 { font-size: 16px; }
 .policy-coverage button {

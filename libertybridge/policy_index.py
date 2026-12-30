@@ -75,6 +75,7 @@ class Rule:
             self.sources.append(
                 dict(
                     name="Manual domains",
+                    manual=True,
                     updated=None,
                     failed=False,
                     count=len(data) // _ENTRY.size,
@@ -84,25 +85,16 @@ class Rule:
         self.total = len(self.sources)
         self.required = {"any": 1, "all": self.total, "minimum": item["minimum"]}[item["rule"]]
         self.ready = sum(bool(data) for data in self.indexes)
-        pair = policies.PAIRS.get(tuple(item["known"]))
-        if self.ready != self.total and pair and self.required == self.total == 2:
-            # Old installs and packaged indexes contain only the intersection.
-            # Never count that as either source on its own or guess the union.
-            try:
-                info, data = catalog.read(directory)
-            except (OSError, ValueError, RecursionError):
-                info, data = catalog.status(directory), domains._snapshot()
-            self.fallback = pair, data, info["counts"][pair]
-            self.labels = [s["name"] for s in self.sources]
-            if info["source"] != "online":
-                self.labels[1] = "The Block List Project · " + pair.title()
+        if self.ready < 2 and self.required == self.total == 2:
+            # A combined index cannot provide votes for a single source or a union.
+            self.fallback = catalog.saved_pair(item["urls"].splitlines(), directory)
+        if self.fallback:
+            self.labels = [source["name"] for source in self.sources]
             self.message = (
-                "Using the saved two-list intersection ("
-                + ", ".join(self.labels)
-                + "). Individual lists need a successful refresh."
+                "Using a saved match from both lists until individual copies are available."
             )
         elif self.ready < self.required:
-            self.message = "Waiting for enough usable lists. This rule cannot trigger yet."
+            self.message = "Waiting for list downloads. This rule needs more available lists before it can trigger."
         elif self.ready < self.total:
             self.message = (
                 "Coverage uses available lists. The required number of matches stays the same."
@@ -175,7 +167,17 @@ class Index:
                     continue
                 labels = rule.hits(name, key, cache)
                 if len(labels) >= rule.required:
-                    matches.append(dict(name=rule.item["name"], lists=labels, total=rule.total))
+                    threshold = rule.item.get("threshold_kib", policies.DEFAULT_THRESHOLD_KIB)
+                    if (
+                        type(threshold) is not int
+                        or not 1 <= threshold <= policies.MAX_THRESHOLD_KIB
+                    ):
+                        continue
+                    item = dict(name=rule.item["name"], lists=labels, total=rule.total)
+                    # Default snapshots retain their historical JSON and grouping keys.
+                    if threshold != policies.DEFAULT_THRESHOLD_KIB:
+                        item["threshold_kib"] = threshold
+                    matches.append(item)
             if matches:
                 return json.dumps(matches, ensure_ascii=False, separators=(",", ":")), name.decode(
                     "ascii"

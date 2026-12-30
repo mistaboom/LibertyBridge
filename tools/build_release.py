@@ -18,7 +18,7 @@ from tools import check_public
 ROOT = Path(__file__).resolve().parents[1]
 PIN = "deploy/release-signing.pub"
 PRODUCT = re.compile(
-    r"libertybridge/(?:(?:guides/)?[a-z_][a-z0-9_]*\.py|schema\.sql"
+    r"libertybridge/(?:(?:guides/)?[a-z_][a-z0-9_]*\.py|schema\.sql|policy_defaults\.json"
     r"|templates/[\w-]+\.html|static/[\w-]+\.(?:js|css|svg))"
     r"|deploy/(?:apply-release\.sh|enable-monitor\.sh|install(?:-updater)?\.sh|setup\.sh"
     r"|libertybridge|bridge/ports|tls/configure-lan\.sh|release-signing\.pub"
@@ -101,6 +101,7 @@ def build(output, tag):
             "deploy/apply-release.sh",
             "deploy/install-updater.sh",
             "libertybridge/schema.sql",
+            "libertybridge/policy_defaults.json",
             "libertybridge/update_service.py",
             "deploy/libertybridge-catalog.path",
             "deploy/policy-requests.conf",

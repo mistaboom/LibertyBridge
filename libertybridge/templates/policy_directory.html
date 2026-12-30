@@ -1,5 +1,17 @@
 {% from "table.html" import directory, search, filter, summary, expand, details, empty %}
 <div id="policy-directory" data-refresh="policy-directory admin-tabs">
+  {% if catalog.issue %}
+    <p class="notice caution" role="status">
+      <strong>{{'Policy list update failed.' if catalog.failed else 'Policy list update overdue.'}}</strong>
+      {% if catalog.last_success %}
+        The oldest affected list in an enabled policy last refreshed successfully on
+        <time datetime="{{catalog.last_success}}">{{catalog.last_success|date(plan.zone)}}</time>.
+      {% else %}
+        At least one list in an enabled policy has no recorded successful update.
+      {% endif %}
+      Check the appliance’s internet connection and the list URLs under <b>Manage</b>. The updater retries daily.
+    </p>
+  {% endif %}
   {% if policy_error and not adding and policy_form.id|string not in policies|map(attribute='id')|map('string') %}
     {% call feedback('Check this policy', 'policy-error') %}{{policy_error}}{% endcall %}
   {% endif %}
@@ -22,7 +34,7 @@
         {% set status = 'enabled' if policy.enabled else 'disabled' %}
         {% set editing = policy_open and policy_form.id|string==policy.id|string %}
         <tbody data-row data-id="{{policy.id}}" data-name="{{policy.name}}" data-status="{{status}}"
-               data-lists="{{c.sources|length}}" data-sources="{{c.sources|map(attribute='name')|join(' ')}}"
+               data-lists="{{c.sources|length}}" data-sources="{{c.sources|map(attribute='name')|join(' ')}} {{policy.urls|replace('\n', ' ')}}"
                data-rule="{{policy.rule}}" data-domains="{{c.count if c.count is not none else -1}}"
                {% if editing %}data-expanded{% endif %}>
           <tr class="record policy-summary">

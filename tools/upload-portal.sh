@@ -59,7 +59,7 @@ fi
 echo "Verified onboard HTTPS. Current mode is $mode."
 # Copy only application files, never the checkout, local configuration or data.
 files=(deploy/install.sh deploy/libertybridge-catalog.path deploy/policy-requests.conf
-    libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql
+    libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql libertybridge/policy_defaults.json
     libertybridge/templates/*.html libertybridge/static/*.{css,js,svg})
 if [[ $release != portal ]]; then
     files+=(deploy/enable-monitor.sh deploy/bridge/ports deploy/libertybridge{,-crew,-monitor,-controller,-redirect}.service)
@@ -87,7 +87,7 @@ if [[ -e /opt/libertybridge/.worker-update-lock ]]; then
     exec 7</opt/libertybridge/.worker-update-lock
     flock -n -s 7 || { echo "A worker update is in progress." >&2; exit 1; }
 fi
-for file in libertybridge/schema.sql libertybridge/*.py; do
+for file in libertybridge/schema.sql libertybridge/policy_defaults.json libertybridge/*.py; do
     case "$file" in
         libertybridge/web.py|libertybridge/charts.py|libertybridge/pace.py|libertybridge/attribution.py|libertybridge/state.py) continue ;;
     esac

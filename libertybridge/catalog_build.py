@@ -1,20 +1,17 @@
 """Build compact two-list policy indexes from domain-only feeds."""
 
 import io
+import json
+from functools import cache
+from pathlib import Path
 
 from . import policy_domains as domains
 
-_BASE = "https://raw.githubusercontent.com/"
-PRIMARY = {
-    "sw_a": _BASE + "ShadowWhisperer/BlockLists/master/Lists/Adult",
-    "sw_g": _BASE + "ShadowWhisperer/BlockLists/master/Lists/Gambling",
-    "psl": "https://publicsuffix.org/list/public_suffix_list.dat",
-}
-LIVE = {
-    **PRIMARY,
-    "hz_a": _BASE + "hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt",
-    "hz_g": _BASE + "hagezi/dns-blocklists/main/wildcard/gambling-onlydomains.txt",
-}
+
+@cache
+def defaults():
+    """One source of data for upgrades, initial settings and offline snapshot provenance."""
+    return json.loads(Path(__file__).with_name("policy_defaults.json").read_text(encoding="utf-8"))
 
 
 def _eligible(name, suffixes):

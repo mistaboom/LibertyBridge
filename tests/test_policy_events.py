@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from libertybridge import cli, policies, policy_events as alerts, policy_index, state, traffic
 from libertybridge.identity import Problem
+from libertybridge.observe import Observer
 
 CLIENT = (2, "02:00:00:00:00:12", "10.0.0.12")
 OTHER = (2, "02:00:00:00:00:13", "10.0.0.12")
@@ -210,6 +211,69 @@ class PolicyEventTests(unittest.TestCase):
         )
         self.assertEqual([r["matches"][0]["name"] for r in self.recent()], ["Renamed", "Étude"])
 
+    def test_partial_match_requires_complete_unchanged_catalog_and_all_qualified_labels(self):
+        items = [
+            dict(policies.blank(), name=name, manual=TLS[3], threshold_kib=limit)
+            for name, limit in (("Small", 2), ("Same size", 2), ("Large", 64))
+        ]
+        index = policy_index.Index(items)
+        observer = Observer.__new__(Observer)
+        observer._policy_match = index.match
+        observer.events = {}
+        download = observer.download(TLS[3].encode(), "tls")
+
+        def packet(size):
+            observer.delivery(CLIENT, download, download.advance(size))
+            key, count = observer.events.popitem()
+            return (*key, count)
+
+        def record(*events):
+            return alerts.record(self.db, self.cfg, events, {}, policy_match=index.match)
+
+        partial = packet(2048)
+        full = packet(65536 - 2048)
+        tail = packet(3)
+        # A bare subset, a missing tied label and an unqualified label are invalid.
+        incomplete = policy_index.Index(items[:1]).match(TLS[3].encode())[0]
+        high_only = policy_index.Index(items[2:]).match(TLS[3].encode())[0]
+        self.assertEqual(record((*partial[:4], partial[-1])), 0)
+        for forged in (incomplete, high_only, full[1]):
+            self.assertEqual(record((CLIENT, forged, *partial[2:])), 0)
+        self.assertEqual(record(partial), 1)
+        (early,) = self.pending()
+        self.assertEqual([m["name"] for m in early["matches"]], ["Small", "Same size"])
+        self.assertEqual(record(full, tail), 2)
+        latest, older = self.pending()
+        self.assertEqual([m["name"] for m in latest["matches"]], ["Small", "Same size", "Large"])
+        self.assertEqual(latest["downloaded"] + older["downloaded"], 65539)
+        self.assertEqual(older["downloaded"], 2048)
+
+        # Changing only a threshold, even one not yet met, invalidates stale deltas.
+        index.refresh([*items[:2], dict(items[2], threshold_kib=65)])
+        self.assertEqual(record(partial, full), 0)
+        index.refresh(items[:2])
+        self.assertEqual(record(partial, full), 0)
+        self.assertEqual(self.pending(), [latest, older])
+
+    def test_one_packet_crossing_several_limits_uses_one_snapshot(self):
+        index = policy_index.Index(
+            [
+                dict(policies.blank(), name=str(limit), threshold_kib=limit, manual=TLS[3])
+                for limit in (64, 2, 3, 8)
+            ]
+        )
+        observer = Observer.__new__(Observer)
+        observer._policy_match = index.match
+        observer.events = {}
+        download = observer.download(TLS[3].encode(), "tls")
+        for size in (8192, 80):
+            observer.delivery(CLIENT, download, download.advance(size))
+        events = [(*key, count) for key, count in observer.events.items()]
+        self.assertEqual(alerts.record(self.db, self.cfg, events, {}, policy_match=index.match), 1)
+        (row,) = self.pending()
+        self.assertEqual(row["downloaded"], 8272)
+        self.assertEqual([entry["name"] for entry in row["matches"]], ["2", "3", "8"])
+
     def test_invalid_snapshots_never_enter_evidence(self):
         item = dict(name="Policy", lists=["Source"], total=1)
         invalid = [None, "unknown", "[", "[]", "[null]", json.dumps([item] * 17)]
@@ -223,6 +287,10 @@ class PolicyEventTests(unittest.TestCase):
                 dict(lists=["Source", "Extra"]),
                 dict(total=True),
                 dict(total=9),
+                dict(threshold_kib=True),
+                dict(threshold_kib="1"),
+                dict(threshold_kib=0),
+                dict(threshold_kib=1_048_577),
                 dict(url="unexpected"),
             )
         )

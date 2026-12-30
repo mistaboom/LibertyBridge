@@ -73,6 +73,9 @@
         updateRule();
         form.addEventListener("input", event => {
             if (["name", "enabled"].includes(event.target.name)) return;
+            // Threshold edits only need a new coverage check to clear a
+            // validation error or supersede an in-flight response.
+            if (event.target.name === "threshold_kib" && !request && !output.querySelector(".form-result")) return;
             cancel();
             if (!preview) {
                 output.replaceChildren();

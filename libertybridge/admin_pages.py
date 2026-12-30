@@ -9,7 +9,6 @@ from . import (
     admins,
     appliance,
     captive,
-    catalog,
     charts,
     health,
     inbox,
@@ -17,6 +16,7 @@ from . import (
     patrols,
     policies,
     policy_events,
+    policy_feeds,
     policy_index,
     portal_settings,
     state,
@@ -154,7 +154,12 @@ def _alerts(db, query, ctx):
     # Keep any form restored after a failed HTML submission.
     ctx.setdefault("warning_form", usage_warnings.read(db).form())
     items = policies.read(db)
-    ctx.update(known=policies.KNOWN, policies=items, new_policy=policies.blank())
+    ctx.update(
+        policies=items,
+        new_policy=policies.blank(),
+        threshold_default=policies.DEFAULT_THRESHOLD_KIB,
+        threshold_max=policies.MAX_THRESHOLD_KIB,
+    )
     ctx.setdefault("policy_form", policies.blank())
     ctx.setdefault("policy_delete", False)
     ctx.setdefault("policy_open", False)
@@ -162,7 +167,6 @@ def _alerts(db, query, ctx):
     ctx.setdefault("domain", "")
     ctx.setdefault("test_error", "")
     ctx.setdefault("test_results", [])
-    ctx["catalog"] = catalog.status()
     ctx["alerts"] = policy_events.recent(db, cfg, limit=250)
     ctx["show_history"] = query.get("history") == "1"
     # All database rows are materialized. A large list merge must never
@@ -171,6 +175,9 @@ def _alerts(db, query, ctx):
         db.commit()
     for item in ctx["policies"]:
         item["coverage"] = policy_index.Rule(item).coverage()
+    ctx["catalog"] = policy_feeds.list_health(
+        items, monitoring=ctx["traffic"]["enabled"], now=cfg["as_of"]
+    )
 
 
 def _network(db, query, ctx, portal_host):

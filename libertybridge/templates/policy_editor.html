@@ -21,19 +21,15 @@
     </div>
     <fieldset class="stack">
       <legend>Blocklists</legend>
-      <small>Choose up to eight lists. Each URL counts as one list. All manual domains form a single list.</small>
-      <div class="grid">
-        {% for source in known %}
-          <label class="check"><input type="checkbox" name="known_{{source.key}}" value="yes"
-            {% if source.key in draft.known %}checked{% endif %}>{{source.name}}</label>
-        {% endfor %}
-      </div>
+      <small>Use up to eight lists. Each URL counts as one list. All manual domains count as one more.</small>
       <div>
         <label>Public list URLs
-          <textarea rows="2" name="urls" spellcheck="false" autocapitalize="none" autocomplete="off"
-                    placeholder="One HTTPS URL per line">{{draft.urls}}</textarea>
+          <textarea rows="4" name="urls" wrap="off" spellcheck="false" autocapitalize="none" autocomplete="off"
+                    aria-describedby="{{anchor}}-url-help" placeholder="One HTTPS URL per line">{{draft.urls}}</textarea>
         </label>
-        <small>Use plain domains, hosts files or simple <code>||domain^</code> rules. Leave out credentials, query strings and fragments.</small>
+        <small id="{{anchor}}-url-help">Enter one public HTTPS URL per line. Scroll sideways to see the full address.
+          Use plain domains, hosts files or simple <code>||domain^</code> rules.
+          Leave out credentials, query strings and fragments.</small>
       </div>
       <div class="grid">
         {% for key, label in (('manual', 'Manual domains'), ('exceptions', 'Exceptions')) %}
@@ -56,6 +52,14 @@
       <label class="policy-minimum">Minimum lists
         <input type="number" name="minimum" min="1" max="8" value="{{draft.minimum}}">
       </label>
+    </div>
+    <div>
+      <label>Download threshold (KiB)
+        <input type="number" name="threshold_kib" inputmode="numeric" min="1" max="{{threshold_max}}" step="1"
+               required aria-describedby="{{anchor}}-threshold-help" value="{{draft.threshold_kib}}">
+      </label>
+      <small id="{{anchor}}-threshold-help">An alert requires a single connection to download at least this much from a matching domain.
+        The recommended default is {{threshold_default}} KiB.</small>
     </div>
     <div class="policy-coverage">
       <div class="line">

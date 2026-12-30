@@ -1,31 +1,20 @@
-"""Unprivileged scheduled and on-demand list updates. No device data."""
+"""Refresh only the HTTPS lists requested by the portal, independently per URL."""
 
 import gzip
-import hashlib
 import io
 import ipaddress
-import json
 import socket
 import ssl
 import time
-import urllib.request
 import zlib
 from datetime import UTC, datetime
 from http.client import HTTPException, HTTPSConnection
 from urllib.parse import urlsplit
 
 from . import catalog, domain_names, policy_feeds
-from .catalog_build import LIVE, _agreement, _pack
-from .domain_names import parse_suffixes
-from .policy_feeds import _write
 
 _MAX_FEED = 32 * 1024**2
 _ERRORS = (OSError, ValueError, EOFError, HTTPException, zlib.error, RecursionError)
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args):
-        raise ValueError("Unexpected feed redirect")
 
 
 def _body(response):
@@ -51,15 +40,6 @@ def _body(response):
     if not data or len(data) > _MAX_FEED or b"\0" in data:
         raise ValueError("Invalid domain feed")
     return data
-
-
-def download(key):
-    url = LIVE[key]
-    request = urllib.request.Request(url, headers={"Accept-Encoding": "gzip"})
-    with urllib.request.build_opener(_NoRedirect).open(request, timeout=90) as response:
-        if response.geturl() != url:
-            raise ValueError("Unexpected response")
-        return _body(response)
 
 
 def _public(address):
@@ -102,96 +82,50 @@ def download_url(url):
         conn.close()
 
 
-def build(fetch, source, now, previous=None, *, indexes=None):
-    suffixes = parse_suffixes(fetch("psl"))
-
-    def feed(key):
-        raw = fetch(key)
-        if indexes is not None:
-            indexes[LIVE[key]] = policy_feeds.compile_feed(raw, suffixes, plain=True)
-        return raw
-
-    groups = [_agreement(feed("sw_" + k), feed("hz_" + k), suffixes) for k in ("a", "g")]
-    data, counts = _pack(groups)
-    catalog.validate_counts(counts, previous)
-    info = {
-        "format": 1,
-        "source": source,
-        "updated": now.isoformat(),
-        "counts": counts,
-        "sha256": hashlib.sha256(data).hexdigest(),
-    }
-    return json.dumps(info, sort_keys=True).encode("ascii") + b"\n" + data
-
-
-def _builtin(directory, fetch, now):
-    try:
-        info, _ = catalog.read(directory)
-    except (OSError, ValueError, RecursionError):
-        info = None
-    if not catalog.due(info, now) and all(
-        policy_feeds.read(url, directory)["updated"] == info["updated"]
-        for url in policy_feeds.KNOWN
-    ):
-        return True
-    try:
-        indexes = {}
-        blob = build(fetch, "online", now, info and info["counts"], indexes=indexes)
-        updated, _ = catalog.decode(blob)
-        for url, data in indexes.items():
-            policy_feeds.publish(url, data, directory, now)
-        _write(directory / catalog.INDEX, blob)
-        (directory / catalog.FAILURE).unlink(missing_ok=True)
-    except _ERRORS as exc:
-        _write(directory / catalog.FAILURE, now.isoformat().encode("ascii"))
-        # Never log arbitrary remote content, URLs or domain entries.
-        print(
-            f"Policy refresh failed ({type(exc).__name__}). Keeping prior catalog for daily retry."
-        )
-        return False
-    print("Policy catalog updated", updated["counts"])
-    return True
-
-
-def _custom(directory, urls, fetch, now):
-    # Use the operating system's installed PSL, including during a default source
-    # outage. Custom sources can update independently of one another.
+def _refresh(directory, urls, fetch, now):
     current = {url: policy_feeds.read(url, directory) for url in urls}
     total = sum(len(item["data"]) // policy_feeds.WIDTH for item in current.values())
     ok = True
     for url, item in current.items():
-        if item["updated"] and not catalog.due(
-            {"source": "online", "updated": item["updated"]}, now
-        ):
+        if item["updated"] and not catalog.due(item["updated"], now):
             continue
         try:
+            # Use installed suffix data. A refresh never requests a separate suffix list.
             data = policy_feeds.compile_feed(fetch(url), domain_names._public())
             previous = len(item["data"]) // policy_feeds.WIDTH
             count = len(data) // policy_feeds.WIDTH
-            if total - previous + count > policy_feeds.MAX_CUSTOM:
-                raise ValueError("Custom source limit exceeded")
+            if total - previous + count > policy_feeds.MAX_TOTAL_DOMAINS:
+                raise ValueError("Combined list limit exceeded")
             if previous and not previous * 0.70 <= count <= max(previous * 2, previous + 100):
                 raise ValueError("Unexpected feed size change")
             policy_feeds.publish(url, data, directory, now)
             total += count - previous
         except _ERRORS as exc:
-            policy_feeds.mark_failed(url, directory, now)
-            print(
-                f"Custom feed refresh failed ({type(exc).__name__}). Keeping prior copy for daily retry."
-            )
+            # A failed edition never replaces a working copy or advances its
+            # timestamp. The next daily run retries only sources still due.
             ok = False
+            try:
+                policy_feeds.mark_failed(url, directory, now)
+            except OSError:
+                print("Unable to record list failure.")
+            print(
+                f"List refresh failed ({type(exc).__name__}). Keeping prior copy for daily retry."
+            )
     return ok
 
 
-def update(directory=catalog.DIRECTORY, fetch=download, now=None, *, custom_fetch=download_url):
+def update(directory=catalog.DIRECTORY, fetch=None, now=None):
     now = now or datetime.now(UTC)
-    defaults_ok = _builtin(directory, fetch, now)
     try:
         urls = policy_feeds.requested(now)
+        if urls is None:
+            # During installation or an upgrade the portal may not have
+            # synchronized its saved URLs yet. Only a manifest authorizes pruning.
+            return True
         policy_feeds.prune(urls, directory)
-        return _custom(directory, urls, custom_fetch, now) and defaults_ok
+        return _refresh(directory, urls, download_url if fetch is None else fetch, now)
     except _ERRORS as exc:
-        print(f"Unable to refresh custom feeds ({type(exc).__name__}).")
+        print(f"Unable to refresh lists ({type(exc).__name__}).")
         return False
 
 

@@ -4,7 +4,7 @@ import json
 import sqlite3
 import unittest
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -30,20 +30,20 @@ PATH = "/admin/alerts"
 SAVED = PATH + "?saved=1"
 MANUAL = dict(action="save", name="Research", rule="all", manual="example.org", enabled="yes")
 URL = "https://lists.example.org/one.txt"
+FIRST = "https://lists.example.org/first.txt"
+SECOND = "https://lists.example.org/second.txt"
 
 
 class IndexTests(unittest.TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(TemporaryDirectory()))
-        self.feed("sw_a", ["one.org", "two.org", "three.org"])
-        self.feed("hz_a", ["two.org", "three.org", "four.org"])
-        self.form = MANUAL | dict(known_sw_a="yes", known_hz_a="yes", manual="three.org\nfive.org")
+        self.feed(FIRST, ["one.org", "two.org", "three.org"])
+        self.feed(SECOND, ["two.org", "three.org", "four.org"])
+        self.form = MANUAL | dict(urls=FIRST + "\n" + SECOND, manual="three.org\nfive.org")
 
-    def feed(self, key, names):
+    def feed(self, url, names):
         data = b"".join(sorted(policy_domains._digest(name.encode()) for name in names))
-        policy_feeds.publish(
-            catalog_build.LIVE.get(key, key), data, self.directory, datetime.now(UTC)
-        )
+        policy_feeds.publish(url, data, self.directory, datetime.now(UTC))
 
     def test_preview_matches_live_rule_and_domain_tester(self):
         for rule, count in (("any", 5), ("all", 1), ("minimum", 2)):
@@ -102,14 +102,26 @@ class IndexTests(unittest.TestCase):
 
     def test_only_exact_pairs_may_use_a_legacy_catalog(self):
         with TemporaryDirectory() as folder:
-            item = policies.validate(dict(self.form, manual=""))
-            coverage = policy_index.Rule(item, Path(folder)).coverage()
+            pair = policies._selected_urls(["sw_a", "hz_a"])
+            item = policies.validate(dict(self.form, manual="", urls=pair))
+            # The packaged snapshot used a different second list. Never give it
+            # a vote on behalf of an unrequested source.
+            self.assertIsNone(policy_index.Rule(item, Path(folder)).coverage()["count"])
+            bundled = dict(item, urls=policies._selected_urls(["sw_a", "bl_a"]))
+            coverage = policy_index.Rule(bundled, Path(folder)).coverage()
             self.assertEqual(coverage["count"], policy_data.COUNTS["adult"])
             self.assertIsNone(coverage["any"])
+            replaced = dict(item, urls=pair.splitlines()[0] + "\n" + URL)
+            self.assertIsNone(policy_index.Rule(replaced, Path(folder)).coverage()["count"])
+            reversed_pair = dict(item, urls="\n".join(reversed(pair.splitlines())))
             data, _ = catalog_build._pack(({b"example.org"}, set()))
             with patch.object(
                 catalog, "read", return_value=(dict(source="online", counts={"adult": 1}), data)
             ):
+                self.assertIsNone(policy_index.Rule(replaced, Path(folder)).coverage()["count"])
+                self.assertEqual(
+                    policy_index.Rule(reversed_pair, Path(folder)).coverage()["count"], 1
+                )
                 index = policy_index.Index([item], Path(folder))
                 self.assertEqual(index.match(b"cdn.example.org")[1], "example.org")
                 self.assertIsNone(
@@ -127,7 +139,7 @@ class IndexTests(unittest.TestCase):
             dict(rule="minimum", minimum="2"),
             dict(rule="typo"),
             dict(name=" "),
-            dict(known_hz_a="yes", urls=catalog_build.LIVE["hz_a"]),
+            dict(known_hz_a="yes", urls=URL),
             dict(urls=URL + "\n" + URL),
             dict(manual=""),
             dict(exceptions="co.uk"),
@@ -145,6 +157,129 @@ class EditorTests(PortalCase):
     def items(self):
         with state.database() as db:
             return policies.read(db)
+
+    def test_upgrade_moves_only_selected_lists_and_preserves_customizations(self):
+        selected = ["hz_g", "sw_a"]
+        legacy = dict(
+            name="Custom",
+            known=selected,
+            enabled=False,
+            rule="minimum",
+            minimum=3,
+            manual="example.org",
+            exceptions="example.net",
+            urls=URL,
+        )
+        with state.database(write=True) as db:
+            db.execute("DELETE FROM alert_policies")
+            db.execute(
+                "INSERT INTO alert_policies(id,revision,settings) VALUES(17,6,?)",
+                (json.dumps(legacy),),
+            )
+            db.execute("PRAGMA user_version=19")
+        state.init()
+        (item,) = self.items()
+        self.assertEqual((item["id"], item["revision"], item["threshold_kib"]), ("17", "7", 64))
+        self.assertNotIn("known", item)
+        self.assertEqual(
+            item["urls"].splitlines(),
+            [catalog_build.defaults()["sources"][key]["url"] for key in selected] + [URL],
+        )
+        for key in ("name", "enabled", "rule", "minimum", "manual", "exceptions"):
+            self.assertEqual(item[key], legacy[key])
+        self.post(self.admin, PATH, 409, **dict(MANUAL, id="17", revision="6"))
+        state.init()
+        self.assertEqual(self.items(), [item])
+        self.post(self.admin, PATH, SAVED, id="17", revision="7", action="delete", confirm="yes")
+        state.init()
+        self.assertEqual(self.items(), [])
+
+    def test_url_editor_and_download_threshold_round_trip(self):
+        page = self.get(self.admin, PATH).text
+        self.assertNotIn("How alerts work", page)
+        self.assertNotIn("Policy catalog", page)
+        self.assertNotIn('name="known_', page)
+        for policy in self.items():
+            self.assertIn(">" + policy["urls"] + "</textarea>", page)
+        self.assertEqual(page.count('name="threshold_kib"'), 3)
+        self.assertIn("64 KiB", page)
+        for raw in ("", "0", "-5", "3.5", "1e2", "1048577", "7" * 1000):
+            with self.subTest(raw=raw[:10]):
+                result = self.post(self.admin, PATH, 400, **dict(MANUAL, threshold_kib=raw))
+                self.assertIn("whole download threshold", result.text)
+                self.assertIn(">example.org</textarea>", result.text)
+        self.assertEqual(len(self.items()), 2)
+        for raw in ("1", "1048576"):
+            self.assertEqual(
+                policies.validate(dict(MANUAL, threshold_kib=raw))["threshold_kib"], int(raw)
+            )
+        self.post(self.admin, PATH, SAVED, **dict(MANUAL, threshold_kib="96"))
+        item = self.items()[-1]
+        self.assertEqual(item["threshold_kib"], 96)
+        self.assertIn('value="96"', self.get(self.admin, PATH).text)
+        state.init()
+        self.assertEqual(self.items()[-1], item)
+
+    def test_warning_is_only_for_enabled_lists_needing_attention(self):
+        now = datetime.now(UTC)
+        old = (now - timedelta(days=9)).isoformat()
+        fresh = now.isoformat()
+
+        def check(updated, failed=False, *, enabled=True, monitoring=True):
+            sources = [
+                dict(updated=updated, failed=failed),
+                dict(updated=None, failed=False, manual=True),
+            ]
+            item = dict(enabled=enabled, urls=URL, coverage=dict(sources=sources))
+            return policy_feeds.list_health([item], monitoring=monitoring, now=now)
+
+        self.assertFalse(check(fresh)["issue"])
+        self.assertFalse(check(old, True, enabled=False)["issue"])
+        self.assertFalse(check(old, True, monitoring=False)["issue"])
+        self.assertEqual(check(old), dict(issue=True, failed=False, last_success=old))
+        self.assertEqual(check(None, True), dict(issue=True, failed=True, last_success=None))
+        self.assertEqual(check(fresh, True), dict(issue=True, failed=True, last_success=fresh))
+        with patch.object(policy_feeds, "list_health", return_value=check(old)):
+            page = self.get(self.admin, PATH).text
+            self.assertLess(page.index("Policy list update overdue"), page.index("data-table"))
+            self.assertIn(old, page)
+        with patch.object(policy_feeds, "list_health", return_value=check(None, True)):
+            self.assertIn("Policy list update failed", self.get(self.admin, PATH).text)
+        self.assertNotIn("Policy list update", self.get(self.admin, PATH).text)
+
+    def test_first_refresh_has_a_grace_period_and_ignores_manual_domains(self):
+        with (
+            TemporaryDirectory() as work,
+            patch.object(policy_feeds, "REQUEST", Path(work) / "feeds.json"),
+        ):
+            item = policies.validate(dict(MANUAL, urls=URL))
+            item["coverage"] = policy_index.Rule(item, Path(work)).coverage()
+            policy_feeds.request([URL])
+            now = datetime.now(UTC)
+            self.assertFalse(policy_feeds.list_health([item], monitoring=True, now=now)["issue"])
+            later = now + timedelta(hours=26)
+            self.assertTrue(policy_feeds.list_health([item], monitoring=True, now=later)["issue"])
+            manual = policies.validate(MANUAL)
+            manual["coverage"] = policy_index.Rule(manual, Path(work)).coverage()
+            self.assertFalse(
+                policy_feeds.list_health([manual], monitoring=True, now=later)["issue"]
+            )
+
+    def test_removing_a_previously_checked_url_updates_worker_requests(self):
+        with (
+            TemporaryDirectory() as work,
+            patch.object(policy_feeds, "REQUEST", Path(work) / "feeds.json"),
+        ):
+            adult, gambling = self.items()
+            original = adult["urls"].splitlines()
+            edit = dict(
+                MANUAL, id=adult["id"], revision=adult["revision"], urls=original[1], manual=""
+            )
+            self.post(self.admin, PATH, SAVED, **edit)
+            queue = json.loads(policy_feeds.REQUEST.read_bytes())
+            self.assertEqual(queue["saved"], sorted([original[1], *gambling["urls"].splitlines()]))
+            self.assertEqual(self.items()[0]["urls"], original[1])
+            self.assertNotIn(original[0], self.get(self.admin, PATH).text)
 
     def test_stale_delete_cannot_adopt_the_new_policy_revision(self):
         adult, _ = self.items()
@@ -245,6 +380,6 @@ class EditorTests(PortalCase):
             self.post(self.admin, PATH, 200, action="test", domain="test.org")
             self.assertEqual(
                 json.loads(policy_feeds.REQUEST.read_bytes()),
-                dict(saved=[URL], preview=[], expires=0),
+                dict(saved=policies.list_urls(self.items()), preview=[], expires=0),
             )
             self.assertFalse(self.row("SELECT 1 FROM audit WHERE event LIKE '%https%'"))

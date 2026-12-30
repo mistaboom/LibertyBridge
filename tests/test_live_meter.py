@@ -289,7 +289,7 @@ class AccountingTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 19)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 20)
             self.assertEqual(db.execute("SELECT * FROM acceptance").fetchone(), receipt)
             self.assertEqual(list(traffic.allowed(db, state.config(db), *self.policy)), [DEVICE])
             self.assertFalse(manual_devices.watch(db))
@@ -416,7 +416,7 @@ class AccountingTests(unittest.TestCase):
         from threading import Event
         from unittest.mock import Mock
 
-        from libertybridge import catalog
+        from libertybridge import policy_index
 
         stop = Event()
         source = Mock(drops=0, unsupported=0, attachments=set())
@@ -445,7 +445,7 @@ class AccountingTests(unittest.TestCase):
         with state.database(write=True) as db:
             db.execute("UPDATE traffic_state SET unsupported=2")
         source.poll_billing.side_effect = poll
-        self.enterContext(patch.object(catalog, "Index"))
+        self.enterContext(patch.object(policy_index, "Index"))
         self.enterContext(patch.object(runtime.Ports, "load", return_value=PORTS))
         self.enterContext(patch.object(runtime, "Observer", return_value=source))
         with self.assertLogs(runtime.LOG, "INFO") as logs:
@@ -504,7 +504,7 @@ class AccountingTests(unittest.TestCase):
         from threading import Event
         from unittest.mock import Mock
 
-        from libertybridge import catalog
+        from libertybridge import policy_index
         from libertybridge.observe import Interval
 
         original = replace(PORTS, indices=(3, 4, 5))
@@ -531,7 +531,7 @@ class AccountingTests(unittest.TestCase):
         second.poll_billing.side_effect = recovered
         with state.database(write=True) as db:
             db.execute("UPDATE traffic_state SET capture=unixepoch(),capture_seq=8")
-        self.enterContext(patch.object(catalog, "Index"))
+        self.enterContext(patch.object(policy_index, "Index"))
         self.enterContext(patch.object(runtime.Ports, "load", return_value=restored))
         factory = self.enterContext(patch.object(runtime, "Observer", side_effect=[first, second]))
         with self.assertLogs(runtime.LOG, "WARNING"):
@@ -644,7 +644,7 @@ class AccountingTests(unittest.TestCase):
         state.init()
         with state.database(write=True) as db:
             cfg = state.config(db)
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 19)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 20)
             self.assertEqual(attribution.usage_month(db, cfg, 1)[0].key, "example.org")
             live_meter.record(db, cfg, {(*DEVICE, "site"): (3, 5)}, *self.policy, self.owners)
             live_meter.sites(db, cfg, {(DEVICE, "example.org"): (3, 5)}, self.owners)

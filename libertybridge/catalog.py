@@ -2,16 +2,15 @@
 
 import hashlib
 import json
-import logging
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 
+from . import catalog_build
 from . import policy_domains as domains
 
 DIRECTORY = Path("/var/lib/libertybridge-catalog")
 INDEX = "catalog.bin"
-FAILURE = "failed"
 MAX_BYTES = 16 * 1024**2
 _INTERVAL = timedelta(days=7)
 _CATEGORIES = domains._CATEGORIES
@@ -69,58 +68,35 @@ def read(directory):
     return _read(path, st.st_ino, st.st_mtime_ns)
 
 
-def due(info, now):
-    if not info or info["source"] == "seed":
-        return True
-    age = now - datetime.fromisoformat(info["updated"])
+def due(updated, now):
+    age = now - datetime.fromisoformat(updated)
     # Allow for the daily timer's randomized schedule.
     return age < timedelta(0) or age >= _INTERVAL - timedelta(hours=1)
 
 
-def status(directory=DIRECTORY):
-    from .policy_data import BUILT, COUNTS
-
-    failed = False
-    try:
-        info, _ = read(directory)
-    except (OSError, ValueError, RecursionError) as err:
-        failed = not isinstance(err, FileNotFoundError)
-        info = dict(source="bundled", counts=COUNTS, updated=BUILT + "T00:00:00+00:00")
-    try:
-        failed = failed or (directory / FAILURE).is_file()
-    except OSError:
-        failed = True
-    return dict(
-        info,
-        failed=failed,
-        overdue=datetime.now(UTC) - datetime.fromisoformat(info["updated"])
-        > _INTERVAL + timedelta(days=1),
-    )
+def overdue(updated, now):
+    return now - datetime.fromisoformat(updated) > _INTERVAL + timedelta(days=1)
 
 
-class Index:
-    """Reload after an atomic rename, with no disk access on the packet path."""
+def saved_pair(urls, directory):
+    """Only use an existing intersection for its actual input URLs, in either order."""
+    if len(urls) != 2:
+        return None
+    config = catalog_build.defaults()
+    for policy in config["policies"]:
+        category = policy["category"]
+        for origin in ("sources", "bundled"):
+            pair = [config["sources"][key] for key in policy[origin]]
+            if set(urls) != {s["url"] for s in pair}:
+                continue
+            if origin == "bundled":
+                from .policy_data import COUNTS
 
-    def __init__(self, directory=DIRECTORY):
-        self.directory = directory
-        self.data = None
-        self._error = False
-        self.refresh()
-
-    def refresh(self):
-        try:
-            info, data = read(self.directory)
-        except FileNotFoundError:
-            return
-        except (OSError, ValueError, RecursionError):
-            if not self._error:
-                logging.warning("Catalog unavailable. Keeping previous policy index.")
-            self._error = True
-            return
-        self._error = False
-        if self.data is not data:
-            self.data = data
-            logging.info("Using %s policy catalog from %s", info["source"], info["updated"])
-
-    def match(self, name):
-        return domains.match(name, self.data)
+                return category, domains._snapshot(), COUNTS[category]
+            try:
+                info, data = read(directory)
+            except (OSError, ValueError, RecursionError):
+                return None
+            if info["source"] == "online":
+                return category, data, info["counts"][category]
+    return None

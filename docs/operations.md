@@ -86,11 +86,14 @@ In **Inbox**, check the person's ID and username in person before using **Help w
 Open **Settings → Policy alerts**. Adult and Gambling start enabled with **All lists** selected. Use **Manage** on either row to rename it, change its lists or matching rule, disable it or confirm deletion. These controls work the same for every policy. Saved settings persist across patrols, and removing a default keeps it removed.
 
 1. Select **+ Policy** at the top right. Give the policy a unique name of up to 60 characters.
-2. Choose one or more built-in lists, enter public HTTPS list addresses one per line or add **Manual domains**. Manual entries together count as one list. A policy supports up to eight lists. An installation supports 16 policies and 16 distinct custom list addresses.
+2. Enter one blocklist address per line in **Public list URLs**. Use direct public HTTPS links. Scroll horizontally inside the field to see the rest of a long address. Each line counts as one list. **Manual domains** together count as another list and also work on their own. Each policy supports up to eight lists. The appliance supports 16 policies and 20 distinct list URLs.
 3. Choose **Any list**, **All lists** or **At least a set number of lists**. For example, requiring two of three sources lets one source miss a domain. Each list gets one vote. Sources can share upstream data.
 4. Add **Exceptions** to ignore specific domains for this policy. Manual domains and exceptions each accept up to 500 registrable names such as `example.org`. The rule also covers child hosts such as `www.example.org`. Enter the parent domain without a wildcard, scheme or path.
-5. Compare the domain counts under **Domain coverage**. Local previews show the effect of the rule and exceptions. Select **Check lists** to request missing sources or to update the preview without JavaScript. A dash means a count is unavailable. Expand **Manage** after refreshing the page to check individual [source status](domain-sources.md#automatic-updates).
-6. Choose **Save policy**. Saving also queues new lists. An enabled policy needs enough usable lists to meet its threshold. Check **Test a domain** against the saved policies, including disabled policies. It shows which lists matched without visiting the site, recording an alert or sending the domain to a provider.
+5. Set **Download threshold (KiB)**. The recommended default is **64 KiB** on a single connection. Enter a whole number from 1 to 1,048,576. Lower values can pick up more background activity. Larger values require a bigger transfer before an alert appears.
+6. Compare the domain counts under **Domain coverage**. Local previews show the effect of the rule and exceptions. Select **Check lists** to request missing sources or to update the preview without JavaScript. A dash means a count is unavailable. Expand **Manage** after refreshing the page to check individual [source status](domain-sources.md#automatic-updates).
+7. Choose **Save policy**. Saving also queues new lists. An enabled policy needs enough usable lists to meet its match rule. Check **Test a domain** against the saved policies, including disabled policies. It shows which lists matched without visiting the site, recording an alert or sending the domain to a provider.
+
+On a commissioned appliance, a warning above the table appears if a list in an enabled policy fails to refresh or becomes overdue. Check the last successful refresh, internet access and the addresses under **Manage**. The updater retries daily. Removing a URL from all policies ends scheduled downloads for that URL.
 
 The monitor picks up saved rules between capture batches. Downloaded lists can take another minute after refresh. Changes apply to new connections. Review the [crew agreement](agreement.md) when changing what the vessel monitors.
 
@@ -100,7 +103,7 @@ In **Inbox**, the most recent 25 unreviewed alert groups appear first. A downloa
 
 Select **Review** to open the confirmation. Enter an optional note of up to 500 characters, then choose **Mark reviewed for all admins**. **Cancel** leaves the alert pending. No password is required. This clears only the displayed activity for everyone. New activity reopens the alert, even in the same 15-minute group. Reviews leave access and usage unchanged.
 
-**View history** opens **Settings → Policy alerts → Recent downloads**. Previous matches retain their policy names even after edits or deletion. The reviewing username, time and note are visible to administrators and expire with the alert. Avoid including sensitive information in notes. See [how the monitor identifies transfers](monitoring.md#policy-alerts).
+**View alert history** opens **Settings → Policy alerts → Alert history**. Previous matches retain their policy names even after edits or deletion. The reviewing username, time and note are visible to administrators and expire with the alert. Avoid including sensitive information in notes. See [how the monitor identifies transfers](monitoring.md#policy-alerts).
 
 #### Usage warning settings
 
@@ -222,6 +225,8 @@ Schema 16 preserves verified links, existing usage, signatures, and settings. In
 **Schema 18 (0.21)** adds shared policy reviews, crew reset requests and signing names for corrected profiles. Existing retained policy events enter the Inbox for review. Existing administrator privileges, signatures, allowances and usage carry over. A previously disabled administrator appears as suspended. An earlier personal-only suspension is labeled separately so an operator can still recover management access.
 
 **Schema 19 (0.22)** creates the editable alert policies and preserves existing pending and reviewed alerts. Earlier reviews have no individual note, reviewer or timestamp on the alert. Existing agreements and signatures stay unchanged. Install the portal, monitor and catalog worker together. The installer adds a list request directory and a systemd path unit so the web portal can request downloads without accessing external sites.
+
+**Schema 20** moves each selected blocklist into the policy’s URL field and keeps existing URLs and manual entries. Each existing policy starts at the former 64 KiB threshold. Earlier alerts and review notes stay unchanged. Reload editors that were open during the upgrade. Update the portal, monitor and list updater together.
 
 For a portal-only update on a configured workstation, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 

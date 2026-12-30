@@ -18,16 +18,17 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import catalog, policy_domains
-from .catalog_build import LIVE, _eligible
+from .catalog_build import _eligible
 
 REQUEST = Path("/var/lib/libertybridge-policy-requests/feeds.json")
-KNOWN = frozenset(url for key, url in LIVE.items() if key != "psl")
-MAX_URLS = 16
+# Existing deployments may have 16 entered URLs plus four former checkboxes.
+MAX_URLS = 20
 MAX_PREVIEW = 8
 MAX_DOMAINS = 1_250_000
-MAX_CUSTOM = 4_000_000
+MAX_TOTAL_DOMAINS = 9_000_000
 WIDTH = policy_domains._WIDTH - 1
-_MAX_REQUEST = 32 * 1024
+# All saved and preview addresses may each require 2 KiB after JSON escaping.
+_MAX_REQUEST = 64 * 1024
 
 
 def validate_url(url):
@@ -87,30 +88,27 @@ def _manifest():
 
 
 def _urls(urls, limit):
-    addresses = sorted({validate_url(url) for url in urls} - KNOWN)
+    addresses = sorted({validate_url(url) for url in urls})
     if len(addresses) > limit:
-        raise ValueError(f"Use at most {limit} custom blocklist URLs.")
+        raise ValueError(f"Use at most {limit} blocklist URLs.")
     return addresses
 
 
 def request(urls, preview=()):
-    """Queue all saved custom sources, plus short-lived previews, only on change."""
+    """Queue all saved sources, plus short-lived previews, only on change."""
     saved = _urls(urls, MAX_URLS)
     extra = sorted(set(_urls(preview, MAX_PREVIEW)) - set(saved))
     now = int(datetime.now(UTC).timestamp())
     try:
         prior = _manifest()
-    except FileNotFoundError:
-        if not saved and not extra:
-            return
-        prior = None
-    except (ValueError, RecursionError):
+    except (FileNotFoundError, ValueError, RecursionError):
         prior = None
     if (
         isinstance(prior, dict)
         and prior.get("saved") == saved
         and prior.get("preview") == extra
-        and (not extra or type(prior.get("expires")) is int and prior["expires"] > now)
+        and type(prior.get("expires")) is int
+        and (not extra or now < prior["expires"] <= now + 86400)
     ):
         return
     data = {"saved": saved, "preview": extra, "expires": now + 86400 if extra else 0}
@@ -118,10 +116,11 @@ def request(urls, preview=()):
 
 
 def requested(now):
+    """None means no manifest. An explicit empty list releases all feed caches."""
     try:
         data = _manifest()
     except FileNotFoundError:
-        return []
+        return None
     if (
         not isinstance(data, dict)
         or type(data.get("expires")) is not int
@@ -129,32 +128,66 @@ def requested(now):
     ):
         raise ValueError("Invalid feed request.")
     saved = _urls(data["saved"], MAX_URLS)
+    preview = _urls(data["preview"], MAX_PREVIEW)
     if now.timestamp() < data["expires"] <= (now + timedelta(days=1, minutes=5)).timestamp():
-        saved.extend(url for url in _urls(data["preview"], MAX_PREVIEW) if url not in saved)
+        saved.extend(url for url in preview if url not in saved)
     return saved
 
 
-def _names(raw, suffixes, plain):
+def _first_refresh_late(now):
+    # Give a newly queued URL one scheduled run, including the timer's jitter.
+    try:
+        requested_at = datetime.fromtimestamp(REQUEST.stat().st_mtime, UTC)
+    except OSError:
+        return True
+    return now - requested_at > timedelta(hours=25)
+
+
+def list_health(items, *, monitoring, now):
+    """Report failed or overdue downloads only for configured, enabled policies."""
+    affected = []
+    late = None
+    if monitoring:
+        for item in items:
+            if not item["enabled"]:
+                continue
+            for source in item["coverage"]["sources"]:
+                if source.get("manual"):
+                    continue
+                updated = source["updated"]
+                if source["failed"] or (updated and catalog.overdue(updated, now)):
+                    affected.append(source)
+                elif not updated:
+                    if late is None:
+                        late = _first_refresh_late(now)
+                    if late:
+                        affected.append(source)
+    return dict(
+        issue=bool(affected),
+        failed=any(s["failed"] for s in affected),
+        last_success=min((s["updated"] or "" for s in affected), default="") or None,
+    )
+
+
+def _names(raw, suffixes):
     for line in io.BytesIO(raw):
         if len(line) > 1024:
             continue
-        name = line.strip()
-        if not plain:
-            name = name.partition(b"#")[0].strip()
-            if name.startswith(b"||") and name.endswith(b"^"):
-                name = name[2:-1]
-            else:
-                fields = name.split()
-                if len(fields) == 2 and fields[0] in (b"127.0.0.1", b"0.0.0.0", b"::", b"::1"):
-                    name = fields[1]
+        name = line.partition(b"#")[0].strip()
+        if name.startswith(b"||") and name.endswith(b"^"):
+            name = name[2:-1]
+        else:
+            fields = name.split()
+            if len(fields) == 2 and fields[0] in (b"127.0.0.1", b"0.0.0.0", b"::", b"::1"):
+                name = fields[1]
         if (domain := policy_domains._name(name)) and _eligible(domain, suffixes):
             yield domain
 
 
-def compile_feed(raw, suffixes, *, plain=False):
+def compile_feed(raw, suffixes):
     """One bounded, sorted index of unique registrable domain digests per source."""
     values = set()
-    for name in _names(raw, suffixes, plain):
+    for name in _names(raw, suffixes):
         values.add(policy_domains._digest(name))
         if len(values) > MAX_DOMAINS:
             raise ValueError("Too many domains in one feed.")
@@ -182,13 +215,13 @@ def mark_failed(url, directory, now):
 
 
 def prune(urls, directory):
-    wanted = {_path(url, directory).stem for url in (*KNOWN, *urls)}
+    wanted = {_path(url, directory).stem for url in urls}
     for path in directory.glob("feed-*"):
         if re.fullmatch(r"feed-[0-9a-f]{64}\.(bin|failed)", path.name) and path.stem not in wanted:
             path.unlink(missing_ok=True)
 
 
-@lru_cache(maxsize=MAX_URLS + MAX_PREVIEW + len(KNOWN))
+@lru_cache(maxsize=MAX_URLS + MAX_PREVIEW)
 def _load(path, inode, mtime):
     # The worker publishes by rename. Readers keep the previous mapping alive
     # until their current index goes away, without copying huge lists into RAM.
@@ -218,8 +251,7 @@ def read(url, directory=catalog.DIRECTORY):
     path = _path(url, directory)
     data, revision, updated = b"", None, None
     try:
-        marker = catalog.FAILURE if url in KNOWN else path.with_suffix(".failed").name
-        failed = (directory / marker).is_file()
+        failed = path.with_suffix(".failed").is_file()
         st = path.stat()
         data, revision, updated = _load(path, st.st_ino, st.st_mtime_ns)
     except FileNotFoundError:

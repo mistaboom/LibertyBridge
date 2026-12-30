@@ -238,11 +238,68 @@ def exercise_updates(page, password):
     print("PASS  Admin update check, maintenance confirmation, progress and interruption feedback")
 
 
+def check_url_lines(urls):
+    """Long URLs stay on separate rows and scroll inside the field."""
+    assert urls.get_attribute("wrap") == "off"
+    assert urls.evaluate("""field => {
+        const style = getComputedStyle(field);
+        const visible = style.whiteSpace === "pre" && field.scrollHeight <= field.clientHeight;
+        field.scrollLeft = field.scrollWidth;
+        const scrolled = field.scrollLeft > 0;
+        field.scrollLeft = 0;
+        return visible && scrolled;
+    }""")
+
+
+def check_policy_edit(page, source):
+    row = page.locator('tbody[data-name="Example policy"]')
+    row.locator("[data-expand]").click()
+    threshold = row.locator("[name=threshold_kib]")
+    assert threshold.input_value() == "32"
+    threshold.fill("48")
+    row.locator("[name=rule]").select_option("any")
+    row.locator("[name=urls]").fill(source)
+    row.get_by_role("button", name="Save changes").click()
+    row.locator(".policy-lists").filter(has_text="2").wait_for()
+    assert threshold.input_value() == "48"
+    assert row.locator("[name=urls]").input_value() == source
+
+    # Verify the saved values in a separate, script-free session and exercise
+    # a server-side retry without requesting any external list downloads.
+    basic = page.context.browser.new_page(
+        java_script_enabled=False,
+        storage_state=page.context.storage_state(),
+        viewport={"width": 390, "height": 844},
+    )
+    basic.set_default_timeout(5000)
+    basic.goto(page.url)
+    fallback = basic.locator('tbody[data-name="Example policy"]')
+    urls = fallback.locator("[name=urls]")
+    assert urls.input_value() == source
+    assert fallback.locator("[name=threshold_kib]").input_value() == "48"
+    duplicate = source + "\n" + source
+    urls.fill(duplicate)
+    fallback.locator("[name=threshold_kib]").fill("50")
+    fallback.get_by_role("button", name="Save changes").click()
+    check_feedback(fallback.locator("[role=alert]"))
+    assert urls.input_value() == duplicate
+    check_url_lines(urls)
+    assert fallback.locator("[name=threshold_kib]").input_value() == "50"
+    assert basic.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    basic.close()
+
+
 def exercise_policies(page):
     page.set_viewport_size({"width": 320, "height": 740})
     assert not page.locator(".pending-banner").count()
+    assert not page.locator("#policy-catalog, #alert-details, [name^=known_]").count()
     existing = page.locator("tbody[data-name=Adult]")
     existing.locator("[data-expand]").click()
+    urls = existing.locator("[name=urls]")
+    sources = urls.input_value().splitlines()
+    assert len(sources) == 2 and all(url.startswith("https://") for url in sources)
+    check_url_lines(urls)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     name = existing.locator("[name=name]")
     name.fill("Unsaved edit")
     page.locator("[data-query]").fill("No such policy")
@@ -253,6 +310,12 @@ def exercise_policies(page):
     editor = page.locator("#new-policy")
     editor.locator("summary").click()
     editor.locator("[name=name]").fill("Example policy")
+    threshold = editor.locator("[name=threshold_kib]")
+    assert threshold.input_value() == "64"
+    for invalid in ("", "0", "1.5", "1048577"):
+        threshold.fill(invalid)
+        assert not threshold.evaluate("field => field.validity.valid")
+    threshold.fill("32")
     editor.locator("[name=manual]").fill("example.org")
     editor.locator("[data-policy-preview]").get_by_text("1 domain with this rule").wait_for()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -264,6 +327,7 @@ def exercise_policies(page):
     page.locator("[data-discard]").click()
     page.locator("[data-reset]").click()
     assert name.input_value() == "Adult"
+    check_policy_edit(page, sources[0])
     page.locator("#policy-test summary").click()
     page.locator("#policy-test [name=domain]").fill("cdn.example.org")
     page.locator("#policy-test button").click()
@@ -305,7 +369,7 @@ def exercise_policies(page):
     assert not page.locator(".pending-banner").count()
     page.locator("#policy-history").get_by_text("Checked in the lab").wait_for()
     page.set_viewport_size({"width": 1340, "height": 880})
-    print("PASS  Create and test a policy, cancel a review and acknowledge an alert with a note")
+    print("PASS  Policy URLs, thresholds, script-free retry, domain checks and shared reviews")
 
 
 def exercise_inbox(page):

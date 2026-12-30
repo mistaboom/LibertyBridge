@@ -1,0 +1,32 @@
+{
+  "sources": {
+    "sw_a": {
+      "name": "ShadowWhisperer · Adult",
+      "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Adult"
+    },
+    "hz_a": {
+      "name": "HaGeZi · Adult",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt"
+    },
+    "sw_g": {
+      "name": "ShadowWhisperer · Gambling",
+      "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Gambling"
+    },
+    "hz_g": {
+      "name": "HaGeZi · Gambling",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling-onlydomains.txt"
+    },
+    "bl_a": {
+      "name": "The Block List Project · Adult",
+      "url": "https://raw.githubusercontent.com/blocklistproject/Lists/main/alt-version/porn-nl.txt"
+    },
+    "bl_g": {
+      "name": "The Block List Project · Gambling",
+      "url": "https://raw.githubusercontent.com/blocklistproject/Lists/main/alt-version/gambling-nl.txt"
+    }
+  },
+  "policies": [
+    {"name": "Adult", "category": "adult", "sources": ["sw_a", "hz_a"], "bundled": ["sw_a", "bl_a"]},
+    {"name": "Gambling", "category": "gambling", "sources": ["sw_g", "hz_g"], "bundled": ["sw_g", "bl_g"]}
+  ]
+}

@@ -358,7 +358,7 @@ def _policy(db, cfg, *, details):
         link.title,
         message,
         "/admin/alerts?history=1#policy-history",
-        "View history",
+        "View alert history",
         policy=tuple(events[:POLICY_BATCH]),
         review=link,
     )

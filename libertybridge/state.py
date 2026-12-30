@@ -246,6 +246,11 @@ def init():
             policies.initialize(db)
             policy_events.initialize(db)
             db.execute("PRAGMA user_version=19")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 20:
+            from . import policies
+
+            policies.migrate_lists(db)
+            db.execute("PRAGMA user_version=20")
         if legacy:
             from .patrols import migrate_archives
 

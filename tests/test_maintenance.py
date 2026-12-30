@@ -113,7 +113,7 @@ class MaintenanceTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 19)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 20)
             self.assertEqual([web.session(db, token) for token in tokens], sessions)
             self.assertEqual(
                 list(traffic.allowed(db, state.config(db), *traffic.policy(db))), [link]
@@ -192,7 +192,7 @@ class MaintenanceTests(unittest.TestCase):
         cli.backup()  # A pre-migration backup must still work.
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 19)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 20)
             self.assertEqual(portal_settings.read(db), portal_settings.Settings())
             self.assertEqual(db.execute("SELECT mode FROM traffic_state").fetchone()[0], "quota")
             self.assertEqual(

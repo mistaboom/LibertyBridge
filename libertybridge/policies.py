@@ -5,17 +5,12 @@ from urllib.parse import urlsplit
 
 from . import catalog_build, domain_names, policy_domains, policy_feeds, state
 from .identity import Problem, check, text
+from .policy_thresholds import DEFAULT_THRESHOLD_KIB, MAX_THRESHOLD_KIB
 
 MAX_POLICIES = 16
 MAX_LISTS = 8
 MAX_NAME = 60
 MAX_SOURCE_NAME = 80
-KNOWN = [
-    dict(key=key, name=provider + " · " + subject, url=catalog_build.LIVE[key])
-    for subject, suffix in (("Adult", "a"), ("Gambling", "g"))
-    for provider, key in (("ShadowWhisperer", "sw_" + suffix), ("HaGeZi", "hz_" + suffix))
-]
-PAIRS = {("sw_a", "hz_a"): "adult", ("sw_g", "hz_g"): "gambling"}
 
 
 def blank():
@@ -26,7 +21,7 @@ def blank():
         name="",
         rule="all",
         minimum=2,
-        known=[],
+        threshold_kib=DEFAULT_THRESHOLD_KIB,
         urls="",
         manual="",
         exceptions="",
@@ -45,8 +40,24 @@ def initialize(db):
         revision INTEGER NOT NULL DEFAULT 1,
         settings TEXT NOT NULL
     )""")
-    for keys, subject in PAIRS.items():
-        _store(db, dict(blank(), name=subject.title(), known=list(keys)))
+    for seed in catalog_build.defaults()["policies"]:
+        _store(db, dict(blank(), name=seed["name"], urls=_selected_urls(seed["sources"])))
+
+
+def _selected_urls(keys):
+    sources = catalog_build.defaults()["sources"]
+    return "\n".join(sources[key]["url"] for key in keys)
+
+
+def migrate_lists(db):
+    """Convert exactly the checked sources. Invalidate forms open before the upgrade."""
+    for item in read(db):
+        if "known" not in item and "threshold_kib" in item:
+            continue
+        previous = _selected_urls(item.pop("known", []))
+        item["urls"] = "\n".join(part for part in (previous, item["urls"]) if part)
+        item.setdefault("threshold_kib", DEFAULT_THRESHOLD_KIB)
+        _store(db, item)
 
 
 def _store(db, item):
@@ -82,7 +93,7 @@ def draft(form):
     fields = ("id", "revision", "name", "rule", "minimum", "urls", "manual", "exceptions")
     return dict(
         {key: form.get(key, "") for key in fields},
-        known=[entry["key"] for entry in KNOWN if form.get("known_" + entry["key"]) == "yes"],
+        threshold_kib=form.get("threshold_kib", str(DEFAULT_THRESHOLD_KIB)),
         enabled=form.get("enabled") == "yes",
         coverage=None,
     )
@@ -105,7 +116,7 @@ def _domains(value, label):
     return "\n".join(sorted(result))
 
 
-def _urls(value, known):
+def _urls(value):
     urls = []
     for i, line in enumerate(value.splitlines(), 1):
         if not line.strip():
@@ -118,13 +129,8 @@ def _urls(value, known):
                 "a query or a fragment."
             ) from exc
         check(url not in urls, "Each list can only be counted once.")
-        key = next((k["key"] for k in KNOWN if k["url"] == url), None)
-        if key:
-            check(key not in known, "Each list can only be counted once.")
-            known.append(key)
-        else:
-            urls.append(url)
-        check(len(urls) + len(known) <= MAX_LISTS, f"Choose up to {MAX_LISTS} lists per policy.")
+        urls.append(url)
+        check(len(urls) <= MAX_LISTS, f"Use up to {MAX_LISTS} lists per policy.")
     return "\n".join(urls)
 
 
@@ -132,11 +138,24 @@ def validate(form, *, preview=False):
     item = draft(form)
     item["name"] = text(item["name"], "policy name", MAX_NAME, optional=preview)
     check(item["rule"] in ("all", "any", "minimum"), "Choose a matching rule.")
-    item["urls"] = _urls(item["urls"], item["known"])
-    item["known"] = [s["key"] for s in KNOWN if s["key"] in item["known"]]
+    check(
+        not any(key.startswith("known_") for key in form),
+        "The blocklist editor changed. Reload policies before saving.",
+        409,
+    )
+    value = item["threshold_kib"].strip()
+    check(
+        0 < len(value) <= len(str(MAX_THRESHOLD_KIB))
+        and value.isascii()
+        and value.isdecimal()
+        and 1 <= int(value) <= MAX_THRESHOLD_KIB,
+        f"Enter a whole download threshold between 1 and {MAX_THRESHOLD_KIB:,} KiB.",
+    )
+    item["threshold_kib"] = int(value)
+    item["urls"] = _urls(item["urls"])
     item["manual"] = _domains(item["manual"], "Manual domains")
     item["exceptions"] = _domains(item["exceptions"], "Exceptions")
-    size = len(item["known"]) + len(item["urls"].splitlines()) + bool(item["manual"])
+    size = len(item["urls"].splitlines()) + bool(item["manual"])
     check(
         1 <= size <= MAX_LISTS,
         f"Choose between 1 and {MAX_LISTS} lists. Manual domains count as one list.",
@@ -153,24 +172,23 @@ def validate(form, *, preview=False):
 
 def sources(item):
     """Return display names and addresses in the same order as the editor."""
-    for src in KNOWN:
-        if src["key"] in item["known"]:
-            yield src["name"], src["url"]
+    # Keep familiar labels in existing alerts. Only URLs saved on this policy vote.
+    labels = {s["url"]: s["name"] for s in catalog_build.defaults()["sources"].values()}
     for n, url in enumerate(item["urls"].splitlines(), 1):
         host = urlsplit(url).hostname
-        yield f"List {n} · {host}"[:MAX_SOURCE_NAME], url
+        yield labels.get(url, f"List {n} · {host}")[:MAX_SOURCE_NAME], url
 
 
-def custom_urls(items):
+def list_urls(items):
     return sorted({url for item in items for url in item["urls"].splitlines()})
 
 
 def request(items, preview=()):
     """The restricted updater only receives list URLs, never test domains or activity."""
-    urls = custom_urls(items)
+    urls = list_urls(items)
     check(
         len(urls) <= policy_feeds.MAX_URLS,
-        f"Use at most {policy_feeds.MAX_URLS} different custom addresses.",
+        f"Use at most {policy_feeds.MAX_URLS} different list addresses.",
     )
     try:
         policy_feeds.request(urls, preview=preview)
@@ -209,7 +227,7 @@ def change(db, operator, form):
         )
         updated = [*others, item]
 
-    if custom_urls(items) or custom_urls(updated):
+    if list_urls(items) or list_urls(updated):
         request(updated)
     if deleting:
         db.execute("DELETE FROM alert_policies WHERE id=?", (key,))

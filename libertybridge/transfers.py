@@ -1,13 +1,14 @@
 """Evidence of actual downloads rather than DNS requests or handshake attempts."""
 
+import json
 import struct
 from collections import OrderedDict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from . import classify, protocols
+from . import classify, policy_thresholds, protocols
 from .datagram_evidence import DatagramEvidence
 
-MIN_BYTES = 64 * 1024
+MIN_BYTES = policy_thresholds.DEFAULT_THRESHOLD_KIB * 1024
 _MAX_UDP = 2048
 _UDP = struct.Struct("!HHH")
 
@@ -33,10 +34,28 @@ class Download:
     received: int = 0
     reported: int = 0
 
+    pending: tuple[int, ...] = field(init=False, default=(MIN_BYTES,))
+    qualified: str = field(init=False)
+
+    def __post_init__(self):
+        self.qualified = self.category
+        if self.category.startswith("["):
+            items = json.loads(self.category)
+            self.pending = tuple(sorted({policy_thresholds.required_bytes(item) for item in items}))
+
     def advance(self, count):
         self.received += count
-        if self.received < MIN_BYTES:
+        if self.pending and self.received >= self.pending[0]:
+            self.pending = tuple(limit for limit in self.pending if limit > self.received)
+            self.qualified = (
+                policy_thresholds.qualified(json.loads(self.category), self.received)
+                if self.pending
+                else self.category
+            )
+        elif not self.reported:
             return 0
+        # One running total per connection, even if another policy just qualified
+        # or an earlier portion was committed in a different meter interval.
         delta = self.received - self.reported
         self.reported = self.received
         return delta

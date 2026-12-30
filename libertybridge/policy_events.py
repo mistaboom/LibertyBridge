@@ -13,7 +13,7 @@ from datetime import UTC, timedelta
 from ipaddress import ip_address
 from itertools import chain, islice
 
-from . import policy_domains, state, traffic
+from . import policy_domains, policy_thresholds, state, traffic
 from .identity import check, text
 from .network import canonical_mac
 
@@ -92,13 +92,17 @@ def matches(category):
         return []
     if not isinstance(items, list) or not 1 <= len(items) <= MAX_POLICIES:
         return []
+    required = {"name", "lists", "total"}
     for item in items:
-        if not isinstance(item, dict) or item.keys() != {"name", "lists", "total"}:
+        if not isinstance(item, dict) or item.keys() - {"threshold_kib"} != required:
             return []
         sources, total = item["lists"], item["total"]
+        threshold = item.get("threshold_kib", policy_thresholds.DEFAULT_THRESHOLD_KIB)
         if (
             not label(item["name"], MAX_NAME)
             or not isinstance(sources, list)
+            or type(threshold) is not int
+            or not 1 <= threshold <= policy_thresholds.MAX_THRESHOLD_KIB
             or type(total) is not int
             or not 1 <= len(sources) <= total <= MAX_LISTS
             or not all(label(source, MAX_SOURCE_NAME) for source in sources)
@@ -109,9 +113,10 @@ def matches(category):
 
 def _validated(event, networks, match):
     """Keep only exact catalog entries. Discard invalid observations before SQL."""
-    if not isinstance(event, (tuple, list)) or len(event) != 5:
+    if not isinstance(event, (tuple, list)) or len(event) not in (5, 6):
         return
-    attachment, category, evidence, site, downloaded = event
+    attachment, category, evidence, site, *original, downloaded = event
+    snapshot = original[0] if original else category
     if (
         not isinstance(attachment, (tuple, list))
         or len(attachment) != 3
@@ -140,8 +145,21 @@ def _validated(event, networks, match):
         ip = ip_address(address)
         if not any(ip in net for net in networks):
             return
-        if match(site.encode("ascii")) != (category, site) or not matches(category):
+        if match(site.encode("ascii")) != (snapshot, site):
             return
+        items = matches(category)
+        if not items:
+            return
+        if original:
+            # Deltas alone do not indicate the connection total. Only accept an
+            # exact threshold group from the original, still-current snapshot.
+            complete = matches(snapshot)
+            limit = max(policy_thresholds.required_bytes(item) for item in items)
+            if (
+                len(items) >= len(complete)
+                or policy_thresholds.qualified(complete, limit) != category
+            ):
+                return
     except (ValueError, ImportError, IndexError):
         # The optional catalog may be missing or invalid after an interrupted
         # upgrade. No match is safer than blocking a meter commit.

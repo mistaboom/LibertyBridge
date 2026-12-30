@@ -7,7 +7,7 @@ import unittest
 from ipaddress import ip_address, ip_network
 from unittest.mock import MagicMock, patch
 
-from libertybridge import classify, observe, providers
+from libertybridge import classify, observe, policies, policy_events, policy_index, providers
 
 LOCAL = (ip_network("192.0.2.0/24"), ip_network("2001:db8:1::/64"))
 CLIENT = "192.0.2.8"
@@ -464,6 +464,66 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(list(self.observe.events.values()), [65536])
         self.assertEqual(next(iter(self.observe.events))[1:], ("adult", "tls", "example.com"))
         self.read(first)
+        self.assertFalse(self.observe.events)
+
+    def test_overlapping_download_thresholds_count_once_across_polls(self):
+        policies_by_limit = [
+            dict(policies.blank(), name=name, manual="example.org", threshold_kib=limit)
+            for name, limit in (("Large", 4), ("First", 1), ("Second", 1))
+        ]
+        self.start(policy_match=policy_index.Index(policies_by_limit).match)
+        self.read(
+            packet(flags=2, seq=0),
+            packet(data=hello("www.example.org")),
+            packet(reply=True, data=b"server handshake" + bytes(4096)),
+            packet(data=b"client followup"),
+        )
+        self.assertFalse(self.observe.events)
+        first = packet(reply=True, seq=5000, data=b"\x17\x03" + bytes(1021))
+        self.read(first, first)
+        self.assertFalse(self.observe.events)
+        total = 0
+        offset = 1023
+        for size, expected in ((1, 1024), (3071, 3071), (1, 1), (7, 7)):
+            part = packet(reply=True, seq=5000 + offset, data=bytes(size))
+            rows = self.read(part, part)
+            self.assertEqual(rows, {(0, MAC, CLIENT, "policy"): (0, 2 * (40 + size))})
+            ((key, delta),) = self.observe.events.items()
+            offset += size
+            total += delta
+            self.assertEqual(delta, expected)
+            names = [item["name"] for item in policy_events.matches(key[1])]
+            self.assertEqual(names, (["Large"] if offset >= 4096 else []) + ["First", "Second"])
+            self.assertFalse(self.observe.sites)
+        self.assertEqual(total, offset)
+
+    def test_http_policy_can_require_more_than_the_default_threshold(self):
+        policy = dict(policies.blank(), name="Large", manual="example.org", threshold_kib=96)
+        self.start(policy_match=policy_index.Index([policy]).match)
+        self.read(
+            packet(port=80, flags=2, seq=0),
+            packet(port=80, data=b"GET / HTTP/1.1\r\nHost: example.org\r\n\r\n"),
+            packet(port=80, reply=True, data=b"HTTP/1.1 206 Partial\r\n\r\n".ljust(32768)),
+            packet(port=80, reply=True, seq=32769, data=bytes(32768)),
+        )
+        self.assertFalse(self.observe.events)
+        self.read(packet(port=80, reply=True, seq=65537, data=bytes(32768)))
+        self.assertEqual(list(self.observe.events.values()), [96 * 1024])
+
+    def test_small_udp_threshold_still_requires_two_way_quic_and_live_dns(self):
+        policy = dict(policies.blank(), name="Small", manual="example.org", threshold_kib=1)
+        self.start(policy_match=policy_index.Index([policy]).match)
+        peer = "198.51.100.10"
+        initial = (
+            struct.pack("!BIB", 0xC0, 1, 8) + bytes(10) + struct.pack("!H", 0x449E) + bytes(1182)
+        )
+        response = udp(True, 443, peer, b"\x40" + bytes(1023))
+        with patch.object(self.observe.dns, "site", return_value="example.org"):
+            self.read(udp(False, 443, peer, initial), udp(True, 443, peer, initial), response)
+            self.assertFalse(self.observe.events)
+            self.read(udp(False, 443, peer, b"\x40" + bytes(100)), response)
+            self.assertEqual(list(self.observe.events.values()), [1024])
+        self.read(response)
         self.assertFalse(self.observe.events)
 
     def test_denial_and_lookups_are_not_downloads(self):

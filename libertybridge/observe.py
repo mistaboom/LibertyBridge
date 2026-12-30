@@ -426,7 +426,10 @@ class Observer:
         if not item.received or (sensitive and not item.reported):
             return "unknown"
         if sensitive and delta:
-            key = (device, item.category, item.evidence, item.site)
+            key = (device, item.qualified, item.evidence, item.site)
+            if item.pending:
+                # Revalidate the full match, including policies still below threshold.
+                key += (item.category,)
             if key in self.events or len(self.events) < 1024:
                 self.events[key] = self.events.get(key, 0) + delta
             else:

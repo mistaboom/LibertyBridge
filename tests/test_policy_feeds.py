@@ -29,10 +29,7 @@ class SourceTests(unittest.TestCase):
         self.enterContext(patch.object(updater.domain_names, "_public", return_value=SUFFIXES))
 
     def update(self, fetch, days=0):
-        with patch.object(updater, "_builtin", return_value=True):
-            return updater.update(
-                self.directory, now=self.now + timedelta(days=days), custom_fetch=fetch
-            )
+        return updater.update(self.directory, fetch=fetch, now=self.now + timedelta(days=days))
 
     def test_validation_without_lookups(self):
         with patch.object(socket, "getaddrinfo") as resolve:
@@ -56,11 +53,11 @@ class SourceTests(unittest.TestCase):
                     feeds.validate_url(url)
             resolve.assert_not_called()
 
-    def test_redirects_lengths_and_gzip_are_checked_for_custom_downloads(self):
-        def fetch(blob, status=200):
+    def test_redirects_lengths_and_gzip_are_checked_for_all_downloads(self):
+        def fetch(blob, status=200, **headers):
             stream = io.BytesIO(blob)
             stream.status = status
-            stream.headers = {"Content-Encoding": "gzip"}
+            stream.headers = {"Content-Encoding": "gzip", **headers}
             with patch.object(updater, "_PublicHTTPS") as client:
                 client.return_value.getresponse.return_value = stream
                 result = updater.download_url(URL)
@@ -72,8 +69,15 @@ class SourceTests(unittest.TestCase):
         self.assertEqual(fetch(gzip.compress(b"one.test")), b"one.test")
         with self.assertRaises(ValueError):
             fetch(b"", 302)
-        with patch.object(updater, "_MAX_FEED", 64), self.assertRaises(ValueError):
-            fetch(gzip.compress(b"b" * 1024))
+        with self.assertRaises(ValueError):
+            fetch(gzip.compress(b"one.test"), **{"Content-Length": "4"})
+        with self.assertRaises(ValueError):
+            fetch(b"one.test", **{"Content-Encoding": "br"})
+        with patch.object(updater, "_MAX_FEED", 64):
+            with self.assertRaises(ValueError):
+                fetch(gzip.compress(b"b" * 1024))
+            with self.assertRaises(ValueError):
+                fetch(b"x" * 65, **{"Content-Encoding": "identity"})
 
     def test_resolver_checks_every_answer_and_connects_only_to_pinned_endpoint(self):
         client = updater._PublicHTTPS("lists.example.org", timeout=10)
@@ -138,7 +142,7 @@ class SourceTests(unittest.TestCase):
             feeds.compile_feed(b"# empty list", SUFFIXES)
 
     def test_manifest_deduplication_expiring_previews_and_cache_cleanup(self):
-        feeds.request([URL, updater.LIVE["sw_a"], URL], [SECOND])
+        feeds.request([URL, URL], [URL, SECOND])
         first = feeds.REQUEST.stat()
         self.assertEqual(first.st_mode & 0o777, 0o640)
         feeds.request([URL], [SECOND])
@@ -158,14 +162,66 @@ class SourceTests(unittest.TestCase):
         self.assertFalse(feeds.read(URL, self.directory)["data"])
         self.assertTrue(feeds.REQUEST.is_file())
 
+    def test_missing_manifest_keeps_caches_until_explicitly_cleared(self):
+        fetch = Mock()
+        data = feeds.compile_feed(b"one.test", SUFFIXES)
+        feeds.publish(URL, data, self.directory, self.now)
+        feeds.mark_failed(URL, self.directory, self.now)
+        self.assertTrue(self.update(fetch, 8))
+        self.assertEqual(feeds.read(URL, self.directory)["data"], data)
+        self.assertTrue(feeds.read(URL, self.directory)["failed"])
+        self.assertFalse(feeds.REQUEST.exists())
+
+        feeds.request([])
+        self.assertEqual(feeds.requested(self.now), [])
+        self.assertTrue(self.update(fetch, 9))
+        self.assertFalse(feeds.read(URL, self.directory)["data"])
+        self.assertFalse(feeds.read(URL, self.directory)["failed"])
+        fetch.assert_not_called()
+
+    def test_saved_and_preview_limits_allow_all_upgraded_sources(self):
+        # URL paths may expand to twice their size when serialized to JSON.
+        urls = [(URL + f"/{i:02d}/").ljust(1024, '"') for i in range(28)]
+        feeds.request(urls[:20], urls[20:])
+        self.assertEqual(feeds.requested(self.now), urls)
+        self.assertEqual(feeds.requested(self.now + timedelta(days=2)), urls[:20])
+        self.assertGreaterEqual(feeds.MAX_TOTAL_DOMAINS, 4_000_000 + 4 * feeds.MAX_DOMAINS)
+        with self.assertRaises(ValueError):
+            feeds.request(urls[:21])
+        with self.assertRaises(ValueError):
+            feeds.request(urls[:19], urls[19:])
+        self.assertEqual(feeds.requested(self.now), urls)
+
+    def test_worker_downloads_only_requested_urls_and_reuses_saved_indexes(self):
+        feeds.request([URL], [SECOND])
+        feeds.publish(URL, feeds.compile_feed(b"one.test", SUFFIXES), self.directory, self.now)
+        stream = io.BytesIO(b"two.test")
+        stream.status, stream.headers = 200, {}
+        with patch.object(updater, "_PublicHTTPS") as client:
+            client.return_value.getresponse.return_value = stream
+            self.assertTrue(updater.update(self.directory, now=self.now))
+            client.assert_called_once()
+            self.assertEqual(client.call_args.args[0], "lists.example.org")
+            client.return_value.request.assert_called_once_with(
+                "GET", "/adult.txt", headers={"Accept-Encoding": "gzip"}
+            )
+            client.return_value.close.assert_called_once()
+        self.assertEqual(
+            feeds.read(URL, self.directory)["data"], policy_domains._digest(b"one.test")
+        )
+        self.assertEqual(
+            feeds.read(SECOND, self.directory)["data"], policy_domains._digest(b"two.test")
+        )
+
     def test_reject_untrusted_manifest_retain_previous_indexes(self):
         with self.assertRaises(ValueError):
             feeds.request([URL + str(i) for i in range(feeds.MAX_URLS + 1)])
         feeds.request([URL])
         self.assertTrue(self.update(lambda _: b"one.test\n"))
         bad = {"saved": ["http://localhost/"], "preview": [], "expires": 0}
+        bad_preview = {"saved": [], "preview": ["http://localhost/"], "expires": 0}
         fetch = Mock()
-        for blob in (json.dumps(bad), "{", "[]" * 50_000):
+        for blob in (json.dumps(bad), json.dumps(bad_preview), "{", "[]" * 50_000):
             feeds.REQUEST.write_text(blob)
             self.assertFalse(self.update(fetch, 8))
             self.assertTrue(feeds.read(URL, self.directory)["data"])
@@ -201,9 +257,19 @@ class SourceTests(unittest.TestCase):
         self.assertFalse(feeds.read(URL, self.directory)["data"])
         self.assertTrue(self.update(fetch, days=9))
 
+    def test_invalid_or_oversized_replacement_keeps_last_working_copy(self):
+        feeds.request([URL])
+        self.assertTrue(self.update(lambda _: b"one.test"))
+        previous = feeds.read(URL, self.directory)
+        oversized = b"".join(f"new{i}.test\n".encode() for i in range(102))
+        for replacement in (b"", oversized):
+            with self.subTest(size=len(replacement)), redirect_stdout(io.StringIO()):
+                self.assertFalse(self.update(lambda _: replacement, days=7))
+                self.assertEqual(feeds.read(URL, self.directory), previous | {"failed": True})
+
     def test_total_budget_and_source_failures_do_not_suppress_other_updates(self):
         feeds.request([URL, SECOND])
-        with patch.object(feeds, "MAX_CUSTOM", 2):
+        with patch.object(feeds, "MAX_TOTAL_DOMAINS", 2):
             self.assertFalse(self.update(lambda _: b"first.test\nsecond.test"))
             self.assertEqual(
                 sum(bool(feeds.read(url, self.directory)["data"]) for url in [URL, SECOND]), 1

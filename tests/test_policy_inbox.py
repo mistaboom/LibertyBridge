@@ -115,6 +115,7 @@ class PolicyInboxTests(PortalCase):
         self.assertIn("MORGAN STONE", page)
         self.assertIn(f"/admin/people?account={self.uid}#user-{self.uid}", page)
         self.assertIn(HISTORY + "#policy-history", page)
+        self.assertIn("View alert history", page)
         self.assertNotIn(CLIENT[1], page)
         self.assertNotIn("adult.test", self.get(self.admin, "/admin").text)
         self.assertNotIn("adult.test", self.get(self.member, "/dashboard").text)
@@ -134,6 +135,7 @@ class PolicyInboxTests(PortalCase):
         self.assertIn("already reviewed", result.json()["message"])
         history = self.get(self.admin, HISTORY).text
         self.assertIn('id="policy-history" open', history)
+        self.assertIn("Alert history", history)
         self.assertIn("adult.test", history)
         self.assertNotIn('name="kind" value="policy"', history)
         self.activity("adult")
