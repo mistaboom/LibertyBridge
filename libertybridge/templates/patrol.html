@@ -1,4 +1,6 @@
-{% from 'sections.html' import disclosure %}
+{% from "identity.html" import confirm_operator %}
+{% from "sections.html" import disclosure %}
+{% from "table.html" import empty, list_tools %}
 <section class="panel stack">
   <div class="line"><h2>Current patrol</h2><small>Started {{cfg.patrol_started|date(plan.zone)}}</small></div>
   <div class="line">
@@ -8,17 +10,27 @@
 </section>
 
 {% call disclosure('Current signed agreements', id='receipts', meta=receipts|length ~ (' PDF' if receipts|length == 1 else ' PDFs')) %}
-  {% if receipts %}<input id="search" type="search" aria-label="Filter signed agreements" placeholder="Find a crew member">{% endif %}
-  <div>
-  {% for item in receipts %}
-  <div class="row" data-search="{{item.full_name|admin_name}} {{item.username}}">
-    <div><b>{{item.full_name|admin_name}}</b> {% if item.is_sample %}<span class="tag">Simulated</span>{% endif %}
-      {% if item.record_status in ('deleted','denied') %}<span class="tag">{{item.record_status|capitalize}}</span>{% endif %}
-      <small>{{item.username}} · #{{item.id}} · Signed {{item.accepted_at|date(plan.zone)}}</small></div>
-    <a href="/record/{{item.id}}/{{item.version}}.pdf" download>Download PDF · v{{item.version}}</a>
-  </div>
-  {% else %}<p>Signed agreements will appear here until you close the patrol.</p>{% endfor %}
-  </div>
+  {% if receipts %}
+    <div data-list>
+      {{list_tools('Filter signed agreements', 'Find a crew member', receipts|length, 'PDF', 'PDFs', 'search')}}
+      {% for item in receipts %}
+        <div class="row" data-search="{{item.full_name|admin_name}} {{item.username}} #{{item.id}}">
+          <div>
+            <b>{{item.full_name|admin_name}}</b>
+            {% if item.is_sample %}<span class="tag muted">Simulated</span>{% endif %}
+            {% if item.record_status in ('deleted', 'denied') %}
+              <span class="tag muted">{{item.record_status|capitalize}}</span>
+            {% endif %}
+            <small>{{item.username}} · #{{item.id}} · Signed {{item.accepted_at|date(plan.zone)}}</small>
+          </div>
+          <a href="/record/{{item.id}}/{{item.version}}.pdf" download>Download PDF · v{{item.version}}</a>
+        </div>
+      {% endfor %}
+      {{empty('No signed agreements match this search.', receipts|length)}}
+    </div>
+  {% else %}
+    <p>Signed agreements will appear here until you close the patrol.</p>
+  {% endif %}
 {% endcall %}
 
 {% call disclosure('Patrol archives', id='archives', refresh='archives', meta=archives|length ~ ' saved') %}
@@ -30,13 +42,13 @@
       <small>{{item.accounts}} accounts · {{item.agreements}} signed PDFs · {{item.size|volume}}</small>
     </div>
     <a class="button secondary" href="/admin/archives/{{item.sha256}}.zip" download>Download ZIP</a>
-    <details class="archive-detail"><summary>Verify or delete archive</summary>
+    <details class="row-detail"><summary>Verify or delete archive</summary>
       <small>SHA-256</small><code>{{item.sha256}}</code>
       <form class="stack" action="/admin/archives/delete" method="post">{{csrf()}}
         <input type="hidden" name="archive" value="{{item.sha256}}">
         <p class="warning">Deleting “{{item.label}}” removes this ZIP and its signed PDFs from the archive. Download a copy first if you need it. Existing backups, identity records and billing history are separate.</p>
         <label>Type DELETE to confirm<input name="confirm" autocomplete="off" required></label>
-        <label>Current administrator password<input name="current_password" type="password" autocomplete="current-password" maxlength="128" required></label>
+        {{confirm_operator()}}
         <button class="danger">Delete this ZIP</button>
       </form>
     </details>

@@ -1,11 +1,11 @@
 """Automatic, current-cycle assignment of earlier usage on verified hardware links."""
 
-import os
 import sqlite3
 import unittest
 from datetime import datetime, timedelta
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
+
+from isolated_state import writable_database
 
 from libertybridge import (
     attribution,
@@ -26,10 +26,7 @@ IP = "10.0.0.3"
 
 class UnassignedTests(unittest.TestCase):
     def setUp(self):
-        folder = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=folder))
-        state.init()
-        self.db = self.enterContext(state.database(write=True))
+        self.db = writable_database(self)
         self.cfg = state.config(self.db)
         # Use a timestamp before approval, within this same provider cycle.
         start = datetime.fromisoformat(self.cfg["start"])

@@ -1,0 +1,6 @@
+{% from "sections.html" import review_banner %}
+<div id="review-banner"{% if scope in ('overview', 'alerts') %} data-review-url="/admin/review-banner?section={{scope}}"{% endif %}>
+  {%- if review -%}
+    {{review_banner(review.title, review.label, review.url, switch=scope == 'people')}}
+  {%- endif -%}
+</div>

@@ -76,3 +76,25 @@ class DirectoryRefreshTests(PortalCase):
             db.execute("UPDATE usage SET uploaded=30")
         changed = self.check_response(self.admin.get(self.path, headers=headers), 200)
         self.assertIn('data-used="34"', changed.text)
+
+    def test_overview_banner_matches_accounts_without_loading_directory_or_inbox(self):
+        path = "/admin/review-banner?section=overview"
+        self.get(self.member, path, "/")
+        self.get(self.admin, "/admin/review-banner?section=people", 404)
+        self.post(self.admin, path, 404)
+        empty = self.get(self.admin, path).text
+        self.assertIn(f'data-review-url="{path}"></div>', empty)
+        uid = self.join(self.member)
+        self.get(self.member, path, 403)
+        with patch("libertybridge.inbox.notices", side_effect=AssertionError), patch.object(
+            accounts, "cycle_usage", side_effect=AssertionError
+        ):
+            link = self.get(self.admin, path).text
+        self.assertIn('href="/admin/people?status=pending"', link)
+        self.assertIn("1 account pending approval", link)
+        self.assertIn(link, self.get(self.admin, "/admin").text)
+        accounts_page = self.get(self.admin, "/admin/people").text
+        self.assertIn("1 account pending approval", accounts_page)
+        self.assertNotIn("data-review-url=", accounts_page)
+        self.approve(uid)
+        self.assertEqual(self.get(self.admin, path).text, empty)

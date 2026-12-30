@@ -1,29 +1,34 @@
 {% extends "base.html" %}
+{% from "feedback.html" import feedback %}
 {% from "identity.html" import login_fields %}
-{% block body %}
-<div class="hero">
-<section class="art">
-<div class="eyebrow">{{cfg.vessel}}</div>
-<h1>Welcome aboard.</h1>
-<p>Sign in to check your data usage.</p>
-</section>
-<section class="login">
-<h2>Sign in</h2>
+{% from "sections.html" import disclosure %}
 
-<form action="/login" method="post" class="stack">{{csrf()}}
-{{login_fields()}}
-<button>Sign in <span aria-hidden="true">→</span></button>
-<a class="button secondary" href="/join">Create account</a>
-<a class="button link" href="/setup">Set or reset password</a>
-</form>
-</section>
-</div>
-{% if monitoring %}
-<details class="panel">
-  <summary>How internet usage is monitored</summary>
-  <p>Monitoring can start before sign-in. The bridge counts internet data and estimates services and sites from visible network information. Administrators can review device conflicts and alerts that may include a domain, local address and linked account. A match can come from background activity.</p>
-  <p><a href="/terms.pdf">Read the current agreement</a> or ask an administrator about monitoring and retention.</p>
-</details>
-{% endif %}
-{% with service_hint="No sign-in required" %}{% include "services.html" %}{% endwith %}
+{% block body %}
+  <div class="hero">
+    <section class="art">
+      <div class="eyebrow">{{cfg.vessel}}</div>
+      <h1>Welcome aboard.</h1>
+      <p>Sign in to check your data usage.</p>
+    </section>
+    <section class="login">
+      <h2>Sign in</h2>
+      <form action="/login" method="post" class="stack">
+        {{csrf()}}
+        {{login_fields(username|default(''))}}
+        {% if login_error is defined %}
+          {% call feedback('Check your sign-in', 'login-error') %}{{login_error}}{% endcall %}
+        {% endif %}
+        <button>Sign in <span aria-hidden="true">→</span></button>
+        <a class="button secondary" href="/join">Create account</a>
+        <a class="button link" href="/setup">Set or reset password</a>
+      </form>
+    </section>
+  </div>
+  {% if monitoring %}
+    {% call disclosure('How internet usage is monitored') %}
+      <p>Monitoring can start before sign-in. The bridge counts internet data and estimates services and sites from visible network information. Administrators can review device conflicts and alerts that may include a domain, local address and linked account. A match can come from background activity.</p>
+      <p><a href="/terms.pdf">Read the current agreement</a> or ask an administrator about monitoring and retention.</p>
+    {% endcall %}
+  {% endif %}
+  {% with service_hint="No sign-in required" %}{% include "services.html" %}{% endwith %}
 {% endblock %}

@@ -1,9 +1,9 @@
-import os
 import sqlite3
 import unittest
 from contextlib import closing
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
+
+from isolated_state import fresh_state
 
 from libertybridge import (
     accounts,
@@ -18,9 +18,7 @@ from libertybridge import (
 
 class MaintenanceTests(unittest.TestCase):
     def setUp(self):
-        tmp = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=tmp))
-        state.init()
+        fresh_state(self)
 
     def test_waiting_writer_retries_only_begin_and_restores_timeout(self):
         with state.database(write=True) as other:

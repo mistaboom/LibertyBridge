@@ -1,3 +1,4 @@
+{% from "identity.html" import confirm_operator %}
 {% from "feedback.html" import feedback %}
 {% set modes = {
   'monitor': ('Monitor only', 'Record usage without blocking anyone.'),
@@ -19,24 +20,23 @@
     <input type="hidden" name="previous" value="{{traffic.requested}}">
     <input type="hidden" name="mode" value="{{key}}">
     {% if key == 'quota' %}<p class="notice warning">Quotas apply to every downstream network, even with sign-in prompts off.</p>{% endif %}
-    <label>Current administrator password<input type="password" name="password" required maxlength="128" autocomplete="current-password"></label>
+    {{confirm_operator("password")}}
     <button{% if key == 'block' %} class="danger"{% endif %}>Confirm {{ {'monitor':'monitor only', 'quota':'quota enforcement', 'block':'internet block'}[key] }}</button>
   </form>
 {% endmacro %}
 {% macro control() %}
 <div id="traffic-control" data-section="{{scope}}" data-refresh="traffic-control{{' traffic-totals' if scope == 'overview' else ''}}">
   <details class="mode-picker" data-mode="{{traffic.mode}}">
-    <summary class="mode-switch">
+    <summary class="mode-switch chevron">
       <svg viewBox="0 0 24 24" aria-hidden="true" width="27" height="27" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.1"><path d="M12 2v10m-5-7a9 9 0 1 0 10 0"/></svg>
       <span><small>{{'Internet mode' if traffic.ready else 'Last known mode'}}</small>{{modes[traffic.mode][0] if traffic.mode in modes else 'Unknown'}}</span>
-      <span class="mode-arrow" aria-hidden="true"></span>
     </summary>
     <div class="mode-options">
       {% for key in modes %}
         {% if key == traffic.requested %}
         <div class="mode-option selected">{{label(key)}}<span class="tag">{{'Requested' if changing or not traffic.ready else 'Current'}}</span></div>
         {% elif key == 'monitor' or (online and traffic.ready) %}
-          <details name="internet-mode"><summary class="mode-option">{{label(key)}}</summary>{{change(key)}}</details>
+          <details name="internet-mode"><summary class="mode-option chevron">{{label(key)}}</summary>{{change(key)}}</details>
         {% else %}
           <div class="mode-option" aria-disabled="true">{{label(key)}}</div>
         {% endif %}

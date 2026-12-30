@@ -6,7 +6,10 @@
     if (!window.fetch || !window.SubmitEvent || !("submitter" in SubmitEvent.prototype) ||
         !window.URLSearchParams || !window.AbortController || !window.DOMParser) return;
 
+    const bound = new WeakSet();
     function setupCheck(form) {
+        if (bound.has(form)) return;
+        bound.add(form);
         const preview = form.querySelector("[data-policy-preview]");
         const output = preview || document.getElementById("policy-test-results");
         const initial = output.cloneNode(true);
@@ -51,11 +54,7 @@
                 }
             } catch {
                 if (request !== controller || !form.isConnected) return;
-                const box = document.getElementById("result-template").content.firstElementChild.cloneNode(true);
-                box.dataset.kind = "error";
-                box.setAttribute("role", "alert");
-                box.querySelector("strong").textContent = "Check unavailable";
-                box.querySelector("[data-result-text]").textContent = "Try again or reload to check your session.";
+                const box = resultPanel("Check unavailable", "Try again or reload to check your session.");
                 output.replaceChildren(box);
             } finally {
                 clearTimeout(timeout);
@@ -102,13 +101,7 @@
         const {previous, current} = event.detail;
         if (current.id !== "policy-directory") return;
         current.querySelectorAll("[data-policy-editor]").forEach(setupCheck);
-        // A save refreshes the directory. Keep other unsaved editors with
-        // their original revision checks before table.js restores the filters.
-        for (const draft of previous.querySelectorAll("[data-policy-editor][data-draft]:not([aria-busy])")) {
-            const row = document.getElementById(draft.closest("tr").id);
-            row?.querySelector("[data-policy-editor]")?.replaceWith(draft);
-        }
         cancelTest();
         document.getElementById("policy-test-results").replaceChildren();
-    }, true);
+    });
 })();

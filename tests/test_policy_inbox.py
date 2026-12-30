@@ -136,3 +136,37 @@ class PolicyInboxTests(PortalCase):
             self.assertIn("1 policy alert", updated)
             self.assertIn("adult.test", updated)
             self.assertNotIn("gambling.test", updated)
+
+    def test_banner_counts_pending_groups_and_returns_after_activity(self):
+        path = "/admin/review-banner?section=alerts"
+        self.get(self.member, path, 403)
+        empty = self.get(self.admin, path).text
+        self.assertIn(f'data-review-url="{path}"></div>', empty)
+        self.assertIn(empty, self.get(self.admin, HISTORY).text)
+        self.activity("adult")
+        with patch.object(inbox, "notices", side_effect=AssertionError), patch.object(
+            policy_events, "recent", side_effect=AssertionError
+        ):
+            link = self.get(self.admin, path).text
+        self.assertIn('href="/admin/inbox#policy-reviews"', link)
+        self.assertIn("1 policy alert", link)
+        self.assertNotIn("adult.test", link)
+        page = self.get(self.admin, HISTORY).text
+        self.assertIn(link, page)
+        self.assertLess(page.index('id="review-banner"'), page.index('id="policy-directory"'))
+        review = self.get(self.admin, INBOX).text
+        self.assertIn('id="policy-reviews"', review)
+        self.post(self.admin, REVIEW, INBOX + "?saved=1", **self.review_form(review))
+        self.assertEqual(self.get(self.admin, path).text, empty)
+        history = self.get(self.admin, HISTORY).text
+        self.assertIn("adult.test", history)
+        self.assertIn(empty, history)
+        self.activity("adult")
+        self.assertEqual(self.get(self.admin, path).text, link)
+        self.activity("gambling")
+        self.assertIn("2 policy alerts", self.get(self.admin, path).text)
+        with patch.object(inbox, "POLICY_BATCH", 1):
+            self.assertIn("1+ policy alerts", self.get(self.admin, path).text)
+        with state.database(write=True) as db:
+            db.execute("UPDATE policy_events SET first='2025-11-15T12:00:00+00:00'")
+        self.assertEqual(self.get(self.admin, path).text, empty)

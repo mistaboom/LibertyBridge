@@ -131,7 +131,14 @@ def verify_checkpoint(engine, bridge, portal, member, phone, laptop, free, trans
     account = balance(member)
     check((account["up"], account["down"]) == (up, down), "Combined accounting mismatch")
     page = portal.dashboard(phone)
-    for label, amount in (("Total usage", up + down), ("Uploads", up), ("Downloads", down)):
+    limit = account["limit"]
+    check(limit is not None, "Expected a capped allowance")
+    check(
+        f"{state.volume(up + down)} of {state.volume(limit)} used" in page
+        and f'<strong class="number">{state.volume(max(0, limit - up - down))}</strong>' in page,
+        "Dashboard allowance mismatch",
+    )
+    for label, amount in (("Uploads", up), ("Downloads", down)):
         check(f"{label} <b>{state.volume(amount)}</b>" in page, "Dashboard mismatch")
     for amount in (sum(one), sum(two)):
         check(f"{state.volume(amount)} this cycle" in page, "Missing device balance")

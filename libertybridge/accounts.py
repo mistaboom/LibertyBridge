@@ -1,15 +1,13 @@
 """Registration, written acceptance and patrol access."""
 
-import re
 import secrets
 import sqlite3
 import time
 from dataclasses import dataclass
-from decimal import Decimal
 
 from . import account_removal
 from .agreements import render_pdf, validate_signature
-from .billing import GB, TB
+from .data_amounts import capacity
 from .identity import (
     Problem,
     check,
@@ -20,16 +18,6 @@ from .identity import (
 )
 from .identity import text as text
 from .state import allowance, audit, digest, now
-
-
-def capacity(value, unit):
-    check(
-        unit in ("GB", "TB") and re.fullmatch(r"[0-9]{1,7}([.][0-9]{1,6})?", value),
-        "Enter a positive data amount in GB or TB.",
-    )
-    n = int(Decimal(value) * (GB if unit == "GB" else TB))
-    check(0 < n <= 1_000_000 * TB, "Data amount is out of range.")
-    return n
 
 
 def quota(form):

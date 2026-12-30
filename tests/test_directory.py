@@ -1,20 +1,16 @@
 """Bounded account directory queries, comparison display and review options."""
 
-import os
 import unittest
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+
+from isolated_state import writable_database
 
 from libertybridge import accounts, samples, state, traffic, web
 
 
 class DirectoryTests(unittest.TestCase):
     def setUp(self):
-        temp = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=temp))
-        state.init()
-        self.db = self.enterContext(state.database(write=True))
+        self.db = writable_database(self)
         self.cfg = state.config(self.db)
 
     def add(self, index, middle=""):

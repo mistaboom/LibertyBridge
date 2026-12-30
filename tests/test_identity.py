@@ -1,10 +1,8 @@
 """Reusable identity fields, credentials and crew name matching."""
 
-import os
 import unittest
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
+from isolated_state import writable_database
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from libertybridge import accounts, admins, identity, state
@@ -117,10 +115,7 @@ class IdentityTests(unittest.TestCase):
 
 class CrewIdentityTests(unittest.TestCase):
     def setUp(self):
-        tmp = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=tmp))
-        state.init()
-        self.db = self.enterContext(state.database(write=True))
+        self.db = writable_database(self)
         self.cfg = state.config(self.db)
 
     def test_approval_preserves_structured_names_and_matching_signature(self):

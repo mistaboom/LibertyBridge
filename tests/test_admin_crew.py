@@ -1,10 +1,9 @@
 """An administrator's personal usage belongs to an ordinary patrol account."""
 
-import os
 import secrets
 import unittest
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
+
+from isolated_state import writable_database
 
 from libertybridge import accounts, admins, identity, state
 
@@ -23,10 +22,7 @@ def profile(username):
 
 class AdminCrewTests(unittest.TestCase):
     def setUp(self):
-        tmp = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=tmp))
-        state.init()
-        self.db = self.enterContext(state.database(write=True))
+        self.db = writable_database(self)
         self.cfg = state.config(self.db)
         self.form = profile("operator")
         self.operator = admins.bootstrap(self.db, self.form)

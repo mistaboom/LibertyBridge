@@ -127,6 +127,15 @@ class EditorTests(PortalCase):
         with state.database() as db:
             return policies.read(db)
 
+    def test_stale_delete_cannot_adopt_the_new_policy_revision(self):
+        adult, _ = self.items()
+        key = dict(id=adult["id"], revision=adult["revision"])
+        self.post(self.admin, PATH, SAVED, **dict(MANUAL, **key))
+        retry = self.post(self.admin, PATH, 409, **key, action="delete", confirm="yes").text
+        self.assertIn("Reload policies before deleting", retry)
+        self.assertEqual(retry.count('data-saved="Policy deleted"'), 1)
+        self.assertEqual(len(self.items()), 2)
+
     def test_defaults_upgrade_edit_remove_and_snapshot(self):
         with state.database(write=True) as db:
             db.execute("DROP TABLE alert_policies")

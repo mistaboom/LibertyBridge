@@ -25,13 +25,8 @@
 
     function feedback(form, title, message, kind, status) {
         clearResult(form);
-        const template = document.getElementById("result-template");
-        const box = template.content.firstElementChild.cloneNode(true);
-        box.dataset.kind = kind;
-        box.setAttribute("role", kind === "error" ? "alert" : "status");
-        box.querySelector("strong").textContent = title;
+        const box = resultPanel(title, message, kind);
         const text = box.querySelector("[data-result-text]");
-        text.textContent = message;
         if (status === 403 || status === 409) {
             const help = document.createElement("a");
             help.href = status === 403 ? "/" : location.href;
@@ -84,24 +79,9 @@
         const active = document.activeElement;
         return region.querySelector("[aria-busy], :active, [data-draft]") ||
             [...region.querySelectorAll(".form-result")].some(result => !result.closest("[hidden]")) ||
-            region.querySelector(region.dataset.directoryRevision ?
+            region.querySelector(region.querySelector("[data-table]") ?
                 "[data-row]:not([hidden]) [data-expand][aria-expanded=true]" : "details[open]") ||
             (region.contains(active) && !active.matches("[data-filter], [data-query], [data-sort], [data-expand]"));
-    }
-
-    let lastBalances = Date.now();
-    function pollHeaders(region) {
-        const headers = {};
-        if (region.dataset.directoryRevision) {
-            headers["X-Directory-Revision"] = region.dataset.directoryRevision;
-            // Only check balances once per minute, and only for visible accounts
-            // with usage. Waiting applicants have no personal traffic to check.
-            if (Date.now() - lastBalances >= 60000 &&
-                region.querySelector('[data-row]:not([hidden]):not([data-status="pending"])')) {
-                headers["X-Balance-Revision"] = region.dataset.balanceRevision;
-            }
-        }
-        return headers;
     }
 
     // Only replace named regions from a fresh, same-origin GET. Leave drafts in
@@ -112,14 +92,16 @@
             location.assign(target);
             return;
         }
-        const headers = background ? pollHeaders(region) : {};
+        const poll = {headers: {}};
+        if (background) region.dispatchEvent(new CustomEvent("lb:poll", {bubbles: true, detail: poll}));
+        const headers = poll.headers;
         const response = await fetch(target, {signal, mode: "same-origin", cache: "no-store", headers});
         if (response.redirected) {
             if (!background) location.assign(response.url);
             return;
         }
         if (!response.ok) throw Error("Refresh failed");
-        if (headers["X-Balance-Revision"]) lastBalances = Date.now();
+        poll.onSuccess?.();
         if (response.status === 204) return;
         const doc = new DOMParser().parseFromString(await response.text(), "text/html");
         const switching = form.hasAttribute("data-switch");
@@ -179,29 +161,13 @@
     // Poll only named regions. Recheck for drafts when the response arrives.
     const interval = document.querySelector("[data-poll]")?.dataset.poll;
     if (interval !== undefined) {
-        let polling = false;
-        setInterval(async () => {
+        refreshViews.watch(Number(interval) || 15000, async signal => {
             const region = document.querySelector("[data-poll]");
-            if (document.hidden || saving || polling || !region || busy(region)) return;
-            polling = true;
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 8000);
-            try {
-                await refresh(region, new URL(location.href), controller.signal, true);
-            } catch {
-                // Keep the last view and the manual refresh link until the next poll.
-            } finally {
-                clearTimeout(timer);
-                polling = false;
-            }
-        }, Number(interval) || 15000);
-    }
-
-    function clearPasswords(region) {
-        region.querySelectorAll('form[data-clear-password] input[type=password]').forEach(input => {
-            input.value = "";
+            if (saving || !region || busy(region)) return;
+            await refresh(region, new URL(location.href), signal, true);
         });
     }
+
     document.addEventListener("toggle", event => {
         if (event.target.matches("details:not([open])")) clearPasswords(event.target);
     }, true);
@@ -225,6 +191,7 @@
     }
     document.addEventListener("input", edited);
     document.addEventListener("change", edited);
+    document.addEventListener("reset", event => clearResult(event.target));
 
     document.addEventListener("submit", async event => {
         const form = event.target;
@@ -240,7 +207,7 @@
             return;
         }
         const body = new URLSearchParams(new FormData(form));
-        if (form.hasAttribute("data-clear-password")) clearPasswords(form);
+        clearPasswords(form);
         if (event.submitter?.name) body.append(event.submitter.name, event.submitter.value);
         const controller = new AbortController();
         const {signal} = controller;

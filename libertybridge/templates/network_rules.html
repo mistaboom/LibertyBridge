@@ -1,0 +1,111 @@
+{% from "table.html" import directory, list_tools, expand, details, empty %}
+{% from "feedback.html" import feedback %}
+{% from "sections.html" import disclosure %}
+
+{% macro rule_key(rule) %}
+  <input type="hidden" name="id" value="{{rule.id}}">
+  <input type="hidden" name="category" value="{{rule.category}}">
+  <input type="hidden" name="previous_label" value="{{rule.label}}">
+{% endmacro %}
+
+{% macro editor(category, rule=none) %}
+  {% set bypass = category == 'infrastructure' %}
+  {% set restore = rule_category|default('') == category and rule_id == (rule.id|string if rule else '') and rule_fields %}
+  <form method="post" action="/admin/settings" class="actions" autocomplete="off"{% if rule %} data-preserve{% endif %}>
+    {% if rule %}
+      {{action('edit')}}{{rule_key(rule)}}
+      <input type="hidden" name="previous_address" value="{{rule.address}}">
+    {% else %}
+      {{action(category)}}
+    {% endif %}
+    <label>{{'Server or container' if bypass else 'Network name'}}
+      <input name="label" required maxlength="60" value="{{rule_fields.label if restore else rule.label if rule else ''}}"
+             placeholder="{{'Media server' if bypass else 'Crew LAN'}}">
+    </label>
+    <label>{{'MAC address' if bypass else 'Local CIDR'}}
+      <input name="address" required maxlength="60" spellcheck="false" value="{{rule_fields.address if restore else rule.address if rule else ''}}"
+             placeholder="{{'02:00:00:00:00:01' if bypass else '192.168.10.0/24'}}">
+    </label>
+    <button>{{'Save changes' if rule else ('Add bypass' if bypass else 'Add network')}}</button>
+  </form>
+{% endmacro %}
+
+{% macro rule_table(rules, bypass, title, stale_id) %}
+  {% set columns = [
+    ('label', 'Name', '', 'ascending'),
+    ('address', 'MAC address' if bypass else 'Local CIDR', 'lexical' if bypass else '', '')
+  ] %}
+  {% call(part) directory(title, "label address", columns, panel=false) %}
+    {% if part == 'tools' %}
+      {{list_tools('Search bypasses' if bypass else 'Search networks',
+                   'Name or MAC address' if bypass else 'Name or CIDR', rules|length, 'saved', 'saved')}}
+    {% elif part == 'rows' %}
+      {% for rule in rules %}
+        <tbody data-row id="policy-{{rule.id}}" data-id="{{rule.id}}" data-label="{{rule.label}}" data-address="{{rule.address}}">
+          <tr class="record rule-summary">
+            <th scope="row" id="rule-name-{{rule.id}}">{{rule.label}}</th>
+            <td><code>{{rule.address}}</code></td>
+            <td class="record-controls">
+              {% if stale_id == rule.id %}
+                <a href="/admin/network#policy-{{rule.id}}">Reload rule</a>
+              {% else %}
+                {{expand("Edit", "edit-" ~ rule.id, "rule-name-" ~ rule.id)}}
+              {% endif %}
+            </td>
+          </tr>
+          {% if stale_id != rule.id %}
+            {% call details("edit-" ~ rule.id, columns) %}
+              {{editor(rule.category, rule)}}
+              <form method="post" action="/admin/settings">
+                {{action('remove')}}{{rule_key(rule)}}
+                <input type="hidden" name="address" value="{{rule.address}}">
+                <button class="link warning">Remove {{rule.label}}</button>
+              </form>
+            {% endcall %}
+          {% endif %}
+        </tbody>
+      {% endfor %}
+    {% else %}
+      {{empty('No entries match this search.', rules)}}
+    {% endif %}
+  {% endcall %}
+{% endmacro %}
+
+{% macro rule_list(category, anchor, title) %}
+  {% set bypass = category == 'infrastructure' %}
+  {% set rules = network_rules|selectattr('category', 'equalto', category)|sort(attribute='label') %}
+  {% call disclosure(title, id=anchor, meta=rules|length ~ ' saved', opened=bypass or rule_category|default('') == category, refresh=anchor) %}
+    {% if bypass %}
+      <p>Servers on this list skip sign-in and quotas. Their traffic counts toward the plan. Block all internet still applies.</p>
+      <details>
+        <summary>Which MAC addresses should I add?</summary>
+        <p>Add each trusted MAC visible to the bridge. A host and all containers sharing its MAC share one bypass. Avoid gateways and proxies that could bypass crew quotas.</p>
+      </details>
+    {% else %}
+      <p>Only add onboard networks. Traffic to or from these ranges bypasses sign-in, metering and quota restrictions.</p>
+    {% endif %}
+    {% set stale_id = none %}
+    {% if rule_category|default('') == category %}
+      {% if rule_previous %}
+        {% set current = rules|selectattr('id', 'equalto', rule_id|int)|first %}
+        {% if current is undefined or rule_previous != (current.label, current.address) %}
+          {% set stale_id = rule_id|int %}
+        {% endif %}
+      {% endif %}
+      {% call feedback('Check this network rule', 'rule-error') %}
+        {{rule_error}}
+        {% if stale_id is not none %}
+          {% if rule_fields %}Unsaved edit · {{rule_fields.label}} · {{rule_fields.address}}.{% endif %}
+          {% if current is undefined %}<a href="/admin/network#{{anchor}}">Reload rules</a>{% endif %}
+        {% endif %}
+      {% endcall %}
+    {% endif %}
+    {{editor(category)}}
+    {% if rules %}{{rule_table(rules, bypass, title, stale_id)}}
+    {% else %}<p>No {{'bypasses' if bypass else 'networks'}} saved.</p>{% endif %}
+  {% endcall %}
+{% endmacro %}
+
+{% if monitoring %}<small>Changes to bypasses and unmetered networks affect live accounting.</small>{% endif %}
+{{rule_list('infrastructure', 'bypass', 'Infrastructure bypass list')}}
+{{rule_list('network', 'local-networks', 'Unmetered networks')}}

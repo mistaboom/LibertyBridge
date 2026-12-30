@@ -1,16 +1,16 @@
-{% from 'sections.html' import disclosure %}
+{% from 'sections.html' import disclosure, page_heading %}
 {% from "feedback.html" import feedback %}
-{% from "table.html" import directory_heading, search, column, expand, details %}
 {% from "policy_editor.html" import editor with context %}
 {% from "policy_alert.html" import policy_alert with context %}
 {% set adding = policy_open and not policy_form.id and not policy_delete %}
-{% call directory_heading(heading, "Policy", "new-policy", adding) %}
+{% call page_heading(heading, saved, "Policy", "new-policy", adding) %}
   {{editor(new_policy, adding)}}
 {% endcall %}
 
+{% include "review_banner.html" %}
 {% set issue = traffic.enabled and (catalog.failed or catalog.overdue) %}
 {% if issue %}
-  <p class="notice" role="status">
+  <p class="notice caution" role="status">
     {% if catalog.failed %}Policy catalog update failed. The current copy stays active. The appliance retries daily.
     {% else %}Policy catalog update overdue. Check the catalog timer and internet connection.{% endif %}
   </p>
@@ -37,7 +37,7 @@
             <small>{{result.lists|length}} of {{result.total}} list{{'s' if result.total != 1 else ''}} matched{% if result.lists %} · {{result.lists|join(', ')}}{% endif %}</small>
             {% if result.message %}<small>{{result.message}}</small>{% endif %}
           </div>
-          <span class="tag">{{'Excluded' if result.excluded else 'Match' if result.matched else 'No match'}}</span>
+          <span class="tag{{' caution' if result.matched and not result.excluded else ' muted'}}">{{'Excluded' if result.excluded else 'Match' if result.matched else 'No match'}}</span>
         </div>
       {% else %}
         <p>No policies to test.</p>
@@ -45,11 +45,6 @@
     {% endif %}
   </div>
 {% endcall %}
-
-<a class="pending-banner" href="/admin/inbox">
-  <strong>Review policy alerts in the shared inbox</strong>
-  <span>Open Inbox <span aria-hidden="true">→</span></span>
-</a>
 
 {% call disclosure('How alerts work', id='alert-details') %}
   <p>A single connection must download at least 64 KiB from a domain that matches an enabled policy. DNS lookups and handshakes alone cannot trigger alerts.</p>

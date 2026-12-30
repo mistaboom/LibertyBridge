@@ -1,0 +1,212 @@
+/* Directory controls and lists with the same search behavior */
+.table-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; }
+.table-tools input[type=search] { max-width: none; font-size: 16px; }
+.table-tools label { flex: 1; min-width: 0; }
+.table-tools label:first-child { flex-grow: 2; }
+@media (max-width: 840px) {
+  .directory[data-search-id] .table-tools label:first-child { flex-basis: 100%; }
+}
+@media (max-width: 455px) {
+  .directory[data-search-id] .table-tools label:last-child { flex-basis: 100%; }
+}
+.table-tools > .line { min-height: var(--control-height); }
+.table-summary { margin: 14px 0; font-size: var(--text-small); }
+@media (min-width: 601px) {
+  .table-tools.table-summary label { max-width: 50%; margin-right: auto; }
+}
+.directory [data-empty], [data-list] [data-empty] { margin: 20px auto 8px; text-align: center; }
+.directory thead { position: sticky; top: 0; z-index: 1; }
+.directory thead th { padding-block: 0; white-space: nowrap; }
+.directory .action-heading { text-align: center; }
+.data-table [data-sort] {
+  font: inherit;
+  color: inherit;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.data-table [data-sort]:hover, .data-table [aria-sort] { color: var(--sea); }
+.data-table [data-sort]:hover { text-decoration: underline; text-underline-offset: 3px; }
+.data-table [data-sort]:disabled { cursor: default; }
+.data-table [data-sort]:enabled span::after { content: "↕"; font-size: var(--text-small); }
+.data-table [aria-sort=ascending] [data-sort]:enabled span::after { content: "↑"; }
+.data-table [aria-sort=descending] [data-sort]:enabled span::after { content: "↓"; }
+.record-controls button {
+  font-size: var(--text-caption);
+  padding: 8px 12px;
+  gap: 8px;
+  min-height: var(--compact-height);
+  white-space: nowrap;
+}
+.record-controls [data-expand] {
+  --arrow-size: 6px;
+  --arrow-line: 1.5px;
+  width: 98px;
+  padding-inline: 8px;
+}
+
+/* A record has a compact summary followed by its full-width controls. */
+.panel.directory { padding: clamp(16px, 2vw, 24px); }
+.panel > .directory { margin-top: var(--panel-gap); border-top: 1px solid var(--line); }
+.directory + small { margin-top: 14px; }
+.record > * { padding: 13px 9px; vertical-align: middle; }
+.record:hover, .record:has([aria-expanded=true]) { background: var(--tint); }
+.record > th { font-size: 15px; }
+.record-controls { width: 1%; text-align: center; }
+.data-table .expanded > td { padding: 0; border: 0; }
+.table-actions { padding: 20px; background: var(--mist); border-left: 3px solid var(--sea); }
+.table-actions form { max-width: 100%; }
+.rule-summary > th { width: 40%; }
+.rule-summary code { font-size: var(--text-small); }
+.account-summary > th { width: 21%; }
+.account-summary .username { width: 15%; color: var(--muted); }
+.account-summary .state { width: 14%; }
+.record small { font-size: var(--text-label); font-weight: 500; margin-top: 2px; }
+.account-summary .created { color: var(--muted); }
+@media (min-width: 981px) {
+  .account-summary .used { white-space: nowrap; }
+  .data-table .numeric + :not(.numeric) { padding-left: 18px; }
+}
+@media (max-width: 980px) {
+  .directory .data-table, .directory :is(thead, tbody, .expanded, .expanded > td) { display: block; }
+  .directory thead tr {
+    display: flex;
+    flex-wrap: wrap;
+    padding: 4px 8px;
+    gap: 0 16px;
+    border-radius: 8px;
+    background: var(--mist);
+  }
+  .directory thead th { padding: 0; }
+  .directory thead { position: static; background: none; }
+  .directory .action-heading { display: none; }
+  .record {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 3px 10px;
+    border-bottom: 1px solid var(--line);
+    padding: 16px 4px;
+  }
+  .data-table .record > * { padding: 0; border: 0; width: auto; min-width: 0; }
+  .record > th { font-size: 16px; }
+  .record-controls { grid-column: 2; text-align: right; }
+  .rule-summary .record-controls { grid-row: 1 / span 2; }
+  .record > th small { display: inline; margin-left: 8px; }
+  .record :is(.username, .policy-rule) { grid-column: 1; grid-row: 2; text-align: left; }
+  .record .state { grid-column: 2; grid-row: 1 / span 2; text-align: right; max-width: 100px; }
+  .record .numeric[data-label] {
+    grid-column: 1 / -1;
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    flex-wrap: wrap;
+    text-align: left;
+  }
+  .record .numeric[data-label]::before {
+    content: attr(data-label);
+    color: var(--muted);
+    min-width: 85px;
+  }
+  .account-summary .used, .policy-summary .policy-lists { margin-top: 8px; }
+  .account-summary .created { margin-top: 8px; font-size: var(--text-caption); }
+  :is(.account-summary, .policy-summary) .record-controls { margin-top: 6px; }
+  .table-actions { padding: 16px 12px; }
+}
+@media (max-width: 600px) {
+  .table-tools { gap: 12px; }
+  .table-tools input::placeholder { font-size: var(--text-small); }
+  .table-tools label:first-child { flex-basis: 100%; }
+  .table-tools > .line { width: 100%; min-height: 30px; }
+  .table-tools select { font-size: var(--text-small); padding-inline: 7px; }
+  .panel.directory thead tr {
+    display: grid;
+    grid-template-columns: auto auto auto;
+    gap: 0 5px;
+    justify-content: space-between;
+  }
+  .directory thead th { text-align: left; }
+  .data-table [data-sort] { font-size: var(--text-label); gap: 3px; min-height: var(--compact-height); }
+  .rule-summary { grid-template-columns: minmax(0, 1fr); }
+  .rule-summary .record-controls { grid-area: auto; margin-top: 8px; }
+}
+
+/* Show the relevant fields even when scripts are off. Older browsers see all fields. */
+[data-allowance][novalidate]:has(option:checked:not([value=custom])) .custom-amount,
+[data-role=crew] [novalidate]:has([data-role-change]:not(:checked)) [data-role-confirm],
+[data-role=administrator] [novalidate]:has([data-role-change]:checked) [data-role-confirm],
+[data-add-account][novalidate]:has([name=administrator]:checked) [data-for=crew],
+[data-add-account][novalidate]:has([name=administrator]:not(:checked)) [data-for=administrator] {
+  display: none;
+}
+
+/* Surface likely duplicates before opening a request. */
+.table-summary [data-preset=duplicates], .duplicate-flag {
+  border-radius: 6px;
+  font-size: var(--text-caption);
+  background: var(--blush);
+  color: var(--rust);
+  font-weight: 700;
+  padding: 4px 8px;
+}
+.table-summary [data-preset=duplicates] { margin-right: auto; line-height: 1.7; }
+.table-summary [data-preset=duplicates]:hover { background: var(--blush); }
+.table-summary [data-preset=duplicates][aria-current] { outline: 1px solid var(--rust); }
+[data-review=duplicates] .account-summary { background: var(--blush); }
+[data-review=duplicates] .account-summary:hover { background: var(--blush); }
+.duplicate-flag { display: block; width: fit-content; margin-top: 6px; font-size: var(--text-label); }
+.match-summary {
+  display: block;
+  font-weight: 500;
+  font-size: var(--text-label);
+  margin-top: 4px;
+  color: var(--rust);
+}
+.match-list {
+  padding: 16px;
+  background: var(--blush);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  min-width: 0;
+}
+.match-list strong { color: var(--rust); }
+.match-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(245px, 100%), 1fr));
+  gap: 16px;
+  margin: 12px 0;
+}
+.match-grid > div { display: grid; align-content: start; gap: 2px; min-width: 0; }
+.match-grid small, .match-grid strong { font-size: var(--text-caption); }
+.match-grid b { font-size: 16px; }
+.match-grid span { color: var(--muted); }
+@media (max-width: 980px) {
+  [data-review=duplicates] .account-summary { padding-inline: 10px; }
+  .match-list { padding: 12px; }
+  .match-grid { gap: 10px; }
+}
+
+/* Policy editors share the Accounts table and its compact records. */
+.policy-summary > th { width: 30%; }
+.policy-editor > .pair .check { align-self: center; flex: none; margin-top: 26px; }
+.policy-editor fieldset.stack { gap: 12px; }
+.policy-editor fieldset.stack > legend { margin-bottom: 4px; }
+.policy-editor label + small { margin-top: 5px; }
+.policy-editor .grid > .check { align-self: start; }
+.policy-coverage { border-block: 1px solid var(--line); padding-block: 14px; }
+.policy-coverage h3 { font-size: 16px; }
+.policy-coverage button {
+  min-height: var(--compact-height);
+  padding: 8px 12px;
+  font-size: var(--text-small);
+}
+[data-policy-preview] { margin-top: 10px; font-size: var(--text-small); }
+[data-policy-coverage] > small { margin-top: 4px; }
+.policy-source { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.policy-source small { font-variant-numeric: tabular-nums; }
+@media (max-width: 500px) {
+  .policy-editor > .pair { align-items: start; flex-direction: column; }
+  .policy-editor > .pair > label { width: 100%; flex: none; }
+  .policy-editor > .pair .check { margin-top: 0; }
+}

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from . import accounts, recent_usage, state
-from .billing import GB
+from .data_amounts import capacity, gb_input
 from .identity import check
 
 
@@ -17,7 +17,7 @@ class Settings:
     minutes: int
 
     def form(self):
-        amount = str(Decimal(self.rapid_bytes) / GB) if self.rapid_bytes else ""
+        amount = gb_input(self.rapid_bytes) if self.rapid_bytes else ""
         return {"previous": str(self.revision), "percent": str(self.percent or ""),
                 "rapid_gb": amount, "minutes": str(self.minutes)}
 
@@ -45,7 +45,7 @@ def save(db, operator, form):
                          and 0 < Decimal(amount) <= 10000),
           "Enter 0.001 to 10,000 GB with up to three decimal places or leave it blank.")
     percent = int(percent) if percent else None
-    rapid = accounts.capacity(amount, "GB") if amount else None
+    rapid = capacity(amount, "GB") if amount else None
     minutes = int(minutes)
     if (percent, rapid, minutes) == (current.percent, current.rapid_bytes, current.minutes):
         return

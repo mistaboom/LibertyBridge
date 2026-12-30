@@ -1,12 +1,12 @@
 """A passive label can describe counter bytes but can never create them."""
 
-import os
 import random
 import unittest
 from collections import Counter
 from datetime import UTC, datetime, timedelta
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
+
+from isolated_state import writable_database
 
 from libertybridge import (
     attribution,
@@ -25,10 +25,7 @@ RESET = datetime(2025, 1, 1, tzinfo=UTC)
 
 class ServiceEstimateTests(unittest.TestCase):
     def setUp(self):
-        work = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=work))
-        state.init()
-        self.db = self.enterContext(state.database(write=True))
+        self.db = writable_database(self)
         self.cfg = dict(state.config(self.db), as_of=RESET + timedelta(seconds=4),
                         start=RESET.isoformat(), end=billing.cycle_bounds(billing.Plan(), RESET)[1].isoformat())
 

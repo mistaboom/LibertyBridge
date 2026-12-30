@@ -1,5 +1,16 @@
-{% extends "base.html" %}{% block title %}One-time setup{% endblock %}
-{% block body %}<div class="narrow"><h1>One-time password setup</h1>
-<section class="panel stack">{% include "setup_receipt.html" %}
-{% if from_inbox %}<a class="button" href="/admin/inbox">Return to inbox</a>
-{% else %}<a class="button" href="/admin/people">Return to accounts</a>{% endif %}</section></div>{% endblock %}
+{% extends "base.html" %}
+{% block title %}One-time password setup{% endblock %}
+
+{% block body %}
+  <div class="narrow">
+    <h1>One-time password setup</h1>
+    <section class="panel stack">
+      {% include "setup_receipt.html" %}
+      {% if from_inbox %}
+        <a class="button" href="/admin/inbox">Return to inbox</a>
+      {% else %}
+        <a class="button" href="/admin/people">Return to accounts</a>
+      {% endif %}
+    </section>
+  </div>
+{% endblock %}

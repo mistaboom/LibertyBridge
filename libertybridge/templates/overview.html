@@ -1,10 +1,5 @@
 {% from "sections.html" import disclosure %}
-{% if pending %}
-<a class="pending-banner" href="/admin/people?status=pending">
-  <strong>{{pending|length}} account{{'s' if pending|length!=1 else ''}} pending approval</strong>
-  <span>Review requests →</span>
-</a>
-{% endif %}
+{% include "review_banner.html" %}
 {% if allocated > plan.total_bytes - plan.reserve_bytes %}
 <p class="notice warning">Active allowances exceed the planned crew allocation. <a href="/admin/plan">Review data plan</a></p>
 {% endif %}
@@ -13,7 +8,7 @@
 {% if monitoring %}
   {% from "traffic_status.html" import totals with context %}{{totals()}}
 {% else %}
-  <p class="notice">Traffic monitor offline. Only saved readings appear here.</p>
+  <p class="notice caution">Traffic monitor offline. Only saved readings appear here.</p>
 {% endif %}
 {% call disclosure("Plan allocation", meta=active ~ " active account" ~ ("" if active==1 else "s")) %}
   <div class="grid">

@@ -1,9 +1,8 @@
 """Policy decisions use the administrator-managed bypass list."""
 
-import os
 import unittest
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
+
+from isolated_state import writable_database
 
 from libertybridge import grants, settings, state
 from libertybridge.identity import Problem
@@ -15,10 +14,7 @@ CONTAINER = "02:00:00:00:AB:EF"
 
 class BypassTests(unittest.TestCase):
     def setUp(self):
-        directory = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=directory))
-        state.init()
-        self.db = self.enterContext(state.database(write=True))
+        self.db = writable_database(self)
         self.cfg = state.config(self.db)
 
     def save(self, action, **fields):

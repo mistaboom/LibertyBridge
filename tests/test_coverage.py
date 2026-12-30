@@ -1,20 +1,18 @@
 """Offline checks for the aggregate internet sampling command."""
 
-import os
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
+
+from isolated_state import fresh_state
 
 from libertybridge import attribution, cli, state, traffic
 
 
 class CoverageTests(unittest.TestCase):
     def setUp(self):
-        work = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=work))
-        state.init()
+        fresh_state(self)
         self.clock = self.enterContext(patch.object(traffic, "time"))
         self.clock.time.return_value = 1000
         self.sleep = self.enterContext(patch.object(cli, "time")).sleep

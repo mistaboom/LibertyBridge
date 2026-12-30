@@ -48,11 +48,22 @@
   <details>
     <summary>Daily figures</summary>
     <p>Even pace spreads the plan across the cycle. The projection uses average usage since the last reset. Resets {{cfg.end|date(plan.zone)}}.</p>
-    <table>
-      <thead><tr><th>Through</th><th>Actual</th><th>Even pace</th><th>Difference</th></tr></thead>
-      <tbody>{% for m in plot.markers %}
-        <tr><th scope="row">{{m.label}}</th><td>{{m.used}}</td><td>{{m.target}}</td><td>{{m.delta}}</td></tr>
-      {% endfor %}</tbody>
+    <table class="data-table figures" aria-label="Daily billing cycle figures">
+      {% set columns = [('Actual', 'used'), ('Even pace', 'target'), ('Difference', 'delta')] %}
+      <thead>
+        <tr>
+          <th scope="col">Through</th>
+          {% for title, key in columns %}<th scope="col">{{title}}</th>{% endfor %}
+        </tr>
+      </thead>
+      <tbody>
+        {% for marker in plot.markers %}
+          <tr>
+            <th scope="row">{{marker.label}}</th>
+            {% for title, key in columns %}<td data-label="{{title}}">{{marker[key]}}</td>{% endfor %}
+          </tr>
+        {% endfor %}
+      </tbody>
     </table>
   </details>
 </div>

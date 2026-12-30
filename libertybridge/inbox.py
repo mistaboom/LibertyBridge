@@ -180,6 +180,47 @@ def review(db, operator, form):
 
 
 @dataclass(frozen=True, slots=True)
+class ReviewLink:
+    sections: tuple[str, ...]
+    title: str
+    label: str
+    url: str
+
+
+def account_review(count):
+    if count:
+        return ReviewLink(
+            ("overview", "people"),
+            f"{count} account{'s' if count != 1 else ''} pending approval",
+            "Review requests",
+            "/admin/people?status=pending",
+        )
+
+
+def policy_review(size):
+    if size:
+        count = f"{POLICY_BATCH}+" if size > POLICY_BATCH else str(size)
+        return ReviewLink(
+            ("alerts",),
+            f"{count} policy alert{'s' if size != 1 else ''}",
+            "Review in Inbox",
+            "/admin/inbox#policy-reviews",
+        )
+
+
+def pending_review(db, cfg, section):
+    """Return only the link for a polling page, never its full directory or history."""
+    if section == "overview":
+        count = db.execute(
+            "SELECT count(*) FROM crew_accounts WHERE patrol=? AND status='pending'",
+            (cfg["patrol"],),
+        ).fetchone()[0]
+        return account_review(count)
+    check(section == "alerts", "Unknown review section.", 404)
+    return policy_review(policy_events.pending_count(db, cfg, POLICY_BATCH + 1))
+
+
+@dataclass(frozen=True, slots=True)
 class Notice:
     title: str
     message: str
@@ -189,6 +230,7 @@ class Notice:
     conflicts: tuple = ()
     resets: tuple = ()
     policy: tuple = ()
+    review: ReviewLink | None = None
 
 
 def _health(db, cfg, info, pending, members):
@@ -208,10 +250,15 @@ def _resets(db, cfg, info, pending, members):
 
 
 def _requests(db, cfg, info, pending, members):
-    if pending:
-        return Notice(f"{pending} account{'s' if pending != 1 else ''} pending approval",
-                      "Check each applicant’s ID and request number before approving.",
-                      "/admin/people?status=pending", "Review requests")
+    link = account_review(pending)
+    if link:
+        return Notice(
+            link.title,
+            "Check each applicant’s ID and request number before approving.",
+            link.url,
+            link.label,
+            review=link,
+        )
 
 
 def _conflicts(db, cfg, info, pending, members):
@@ -238,19 +285,28 @@ def _conflicts(db, cfg, info, pending, members):
                   "/admin/network", "Review network", conflicts=tuple(issues))
 
 
-def _policy(db, cfg, info, pending, members):
+def _policy(db, cfg, *, details):
+    if not details:
+        link = pending_review(db, cfg, "alerts")
+        return Notice(link.title, "", review=link) if link else None
     events = policy_events.recent(db, cfg, POLICY_BATCH + 1, pending=True)
-    if not events:
+    link = policy_review(len(events))
+    if not link:
         return
-    size = len(events)
-    count = f"{POLICY_BATCH}+" if size > POLICY_BATCH else str(size)
-    title = f"{count} policy alert{'s' if size != 1 else ''}"
-    message = (f"Showing the latest {POLICY_BATCH}. " if size > POLICY_BATCH else "")
-    message += ("Downloads are grouped in 15-minute windows. Background apps and embedded content "
-                "can trigger alerts. A match cannot establish what someone viewed. "
-                "Marking it reviewed clears the alert for all administrators. New activity reopens it.")
-    return Notice(title, message, "/admin/alerts?history=1#policy-history", "View history",
-                  policy=tuple(events[:POLICY_BATCH]))
+    message = f"Showing the latest {POLICY_BATCH}. " if len(events) > POLICY_BATCH else ""
+    message += (
+        "Downloads are grouped in 15-minute windows. Background apps and embedded content "
+        "can trigger alerts. A match cannot establish what someone viewed. "
+        "Marking it reviewed clears the alert for all administrators. New activity reopens it."
+    )
+    return Notice(
+        link.title,
+        message,
+        "/admin/alerts?history=1#policy-history",
+        "View history",
+        policy=tuple(events[:POLICY_BATCH]),
+        review=link,
+    )
 
 
 def _usage(db, cfg, members):
@@ -283,10 +339,12 @@ def _usage(db, cfg, members):
         yield Notice(title, message, details=tuple(rows))
 
 
-SOURCES = (_health, _requests, _resets, _conflicts, _policy)
+SOURCES = (_health, _requests, _resets, _conflicts)
 
 
-def notices(db, cfg, info, pending, members):
+def notices(db, cfg, info, pending, members, *, details=True):
     items = [notice for source in SOURCES if (notice := source(db, cfg, info, pending, members))]
+    if notice := _policy(db, cfg, details=details):
+        items.append(notice)
     items.extend(_usage(db, cfg, members))
     return items

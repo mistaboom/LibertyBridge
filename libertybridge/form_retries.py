@@ -1,0 +1,96 @@
+"""Allowlisted draft fields for server-rendered form retries."""
+
+from . import accounts, identity, site
+
+
+def profile(form):
+    fields = {key: form.get(key, "")[:80] for key in ("first_name", "middle_name", "last_name")}
+    fields["username"] = form.get("username", "")[:32]
+    return fields
+
+
+def registration(form, error, version):
+    if isinstance(error, accounts.TypedSignatureError):
+        # Never carry consent over if another operator published new terms
+        # between the failed write and the read that renders the retry.
+        if form.get("version") != str(version):
+            return dict(
+                profile=profile(form),
+                join_error="The agreement changed. Review the latest version.",
+            )
+        return dict(
+            profile=identity.registration(form),
+            typed=form.get("typed", "")[:80],
+            signature_error=error.message,
+        )
+    if isinstance(error, identity.InvalidName):
+        return dict(profile=profile(form), name_error=error)
+    return dict(profile=profile(form), join_error=error.message)
+
+
+def _service(cfg, form):
+    operation = form.get("operation")
+    index = site.service_index(cfg["services"], form) if operation == "edit" else None
+    if operation != "add" and index is None:
+        # Never put a stale edit into a different service at the same index.
+        return {}
+    draft = dict(
+        operation=operation,
+        index=index,
+        title=form.get("title", "")[:60],
+        icon=form.get("icon", "")[:8],
+        url="",
+    )
+    # An invalid address may contain credentials. Never copy them into a response.
+    raw = form.get("url", "")
+    if "?" not in raw and "#" not in raw:
+        try:
+            draft["url"] = site.service_url(raw, allow_http=True)["url"]
+        except ValueError:
+            pass
+    return draft
+
+
+def settings(cfg, form, error):
+    """Keep the saved configuration and any rejected draft separate."""
+    action = form.get("action")
+    if action in ("edit", "remove", "network", "infrastructure"):
+        return "network", dict(
+            rule_error=error.message,
+            rule_category=form.get("category", action),
+            rule_id=form.get("id", ""),
+            # A 409 may also protect management access. Compare the original
+            # row before deciding whether its editor can safely be restored.
+            rule_previous=(
+                form.get("previous_label"),
+                form.get("previous_address" if action == "edit" else "address"),
+            )
+            if action in ("edit", "remove") and error.status == 409
+            else None,
+            rule_fields={key: form.get(key, "")[:60] for key in ("label", "address")}
+            if action != "remove"
+            else {},
+        )
+    if action == "plan":
+        section = "plan"
+        fields = ("total", "unit", "reserve", "reserve_unit", "users", "day", "clock", "zone")
+        draft = {key: form.get(key, "")[:128] for key in fields}
+    elif action == "ipconfig":
+        section = "network"
+        fields = ("mode", "address", "prefix", "gateway", "dns1", "dns2")
+        draft = {key: form.get(key, "")[:45] for key in fields}
+    elif action == "service":
+        section = "site"
+        draft = _service(cfg, form)
+    elif action == "publish":
+        if form.get("origin") == "site":
+            section = "site"
+            draft = {"vessel": form.get("vessel", "")[:50]}
+        else:
+            section = "agreement"
+            draft = {"body": form.get("body", "").replace("\r\n", "\n")[:12000]}
+    else:
+        raise error
+    return section, dict(
+        settings_form=draft, settings_error=error.message, settings_stale=error.status == 409
+    )

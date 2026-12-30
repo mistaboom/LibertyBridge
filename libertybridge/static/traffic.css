@@ -1,41 +1,94 @@
-#traffic-control{max-width:240px}
-#traffic-control>small{font-size:12px;margin-top:3px}
-#traffic-control>.form-result{margin-top:6px}
-.mode-picker{position:relative;--accent:var(--blue);--tint:var(--sky)}
-.mode-picker[data-mode=quota]{--accent:var(--sea);--tint:var(--soft)}
-.mode-picker[data-mode=block]{--accent:var(--rust);--tint:var(--blush)}
-.mode-switch,.mode-option{display:flex;align-items:center;gap:10px;border-radius:10px}
-.mode-switch::-webkit-details-marker,.mode-option::-webkit-details-marker{display:none}
-.mode-switch{min-height:46px;padding:5px 14px;color:var(--accent);background:var(--tint);font-size:14px;font-weight:700;line-height:1.25}
-.mode-switch:is(:hover,:focus-visible),.mode-picker[open]>.mode-switch{box-shadow:inset 0 0 0 1px currentColor}
-.mode-switch small{color:inherit;font-size:11px;font-weight:500}
-.mode-switch svg{width:20px;flex:none}
-.mode-arrow{display:grid;place-items:center;width:16px;margin-left:auto}
-.mode-arrow::before,.mode-options summary::after{content:"";width:8px;height:8px;border:solid currentColor;border-width:0 2px 2px 0;transform:translateY(-2px) rotate(45deg);flex:none}
-.mode-picker[open] .mode-arrow::before,.mode-options details[open] summary::after{transform:translateY(2px) rotate(225deg)}
-.mode-options{position:absolute;z-index:10;right:0;top:calc(100% + 8px);width:min(92vw,390px);background:var(--surface);border:1px solid var(--line);padding:9px;border-radius:16px;box-shadow:0 14px 36px #10344626}
-.mode-option{width:100%;text-align:left;line-height:1.4;letter-spacing:0;font-size:15px;color:var(--ink);background:transparent;padding:12px 14px;justify-content:space-between;border:none}
-.mode-option.selected{background:var(--mist);color:var(--accent)}
-.mode-option .tag{flex:none}
-.mode-option[aria-disabled]{color:var(--muted)}
-.mode-options :is(button,summary).mode-option:hover,.mode-options details[open]{background:var(--mist);border-radius:12px}
-.mode-label small,.mode-options>small{font-weight:400;font-size:13px;margin-top:3px}
-.mode-options>small{margin:6px 12px 3px;padding-top:10px;border-top:1px solid var(--line)}
-.mode-options details>form{margin:0;padding:0 14px 14px}
-.mode-options details button{width:100%;margin-top:10px}
-.mode-options .danger:hover{background:var(--danger-hover)}
-.traffic-totals dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px 12px;margin:20px 0}
-.traffic-totals dt,.traffic-totals a{font-size:14px;color:var(--muted)}
-.traffic-totals a{color:var(--sea)}
-.traffic-totals dd{margin:4px 0 0;font-size:clamp(18px,1.8vw,21px);font-weight:700;letter-spacing:-.025em;font-variant-numeric:tabular-nums}
-.traffic-totals>.line:last-child{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
-.service-summary[open]{width:100%}
-@media(max-width:850px){
- #traffic-control{max-width:none;flex:1}
- .mode-options{left:0;right:auto}
+#traffic-control { max-width: 240px; }
+#traffic-control > small { font-size: var(--text-label); margin-top: 3px; }
+#traffic-control > .form-result { margin-top: 6px; }
+.mode-picker { position: relative; --accent: var(--blue); --tint: var(--sky); }
+.mode-picker[data-mode=quota] { --accent: var(--sea); --tint: var(--soft); }
+.mode-picker[data-mode=block] { --accent: var(--rust); --tint: var(--blush); }
+.mode-switch, .mode-option { display: flex; align-items: center; gap: 10px; border-radius: 10px; }
+.mode-switch {
+  min-height: var(--control-height);
+  padding: 5px 14px;
+  color: var(--accent);
+  background: var(--tint);
+  font-size: var(--text-small);
+  font-weight: 700;
+  line-height: 1.25;
 }
-@media(max-width:640px){.traffic-totals dl{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:390px){
- .mode-switch{font-size:13px;gap:6px;padding-inline:9px}
- .mode-switch svg{width:16px}
+.mode-switch:is(:hover, :focus-visible), .mode-picker[open] > .mode-switch {
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.mode-switch small { color: inherit; font-size: 11px; font-weight: 500; }
+.mode-switch svg { width: 20px; flex: none; }
+.mode-switch::after { margin-left: auto; }
+.mode-options {
+  position: absolute;
+  z-index: 10;
+  right: 0;
+  top: calc(100% + 8px);
+  width: min(92vw, 390px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  padding: 9px;
+  border-radius: 16px;
+  box-shadow: 0 14px 36px #10344626;
+}
+.mode-option {
+  width: 100%;
+  text-align: left;
+  line-height: 1.4;
+  letter-spacing: 0;
+  font-size: 15px;
+  color: var(--ink);
+  background: transparent;
+  padding: 12px 14px;
+  justify-content: space-between;
+  border: none;
+}
+.mode-option.selected { background: var(--mist); color: var(--accent); }
+.mode-option .tag { flex: none; }
+.mode-option[aria-disabled] { color: var(--muted); }
+.mode-options :is(button, summary).mode-option:hover, .mode-options details[open] {
+  background: var(--mist);
+  border-radius: var(--radius-inset);
+}
+.mode-label small, .mode-options > small {
+  font-weight: 400;
+  font-size: var(--text-caption);
+  margin-top: 3px;
+}
+.mode-options > small { margin: 6px 12px 3px; padding-top: 10px; border-top: 1px solid var(--line); }
+.mode-options details > form { margin: 0; padding: 0 14px 14px; }
+.mode-options details button { width: 100%; margin-top: 10px; }
+.mode-options .danger:hover { background: var(--danger-hover); }
+.traffic-totals dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px 12px;
+  margin: 20px 0;
+}
+.traffic-totals dt, .traffic-totals a { font-size: var(--text-small); color: var(--muted); }
+.traffic-totals a { color: var(--sea); }
+.traffic-totals dd {
+  margin: 4px 0 0;
+  font-size: clamp(18px, 1.8vw, 21px);
+  font-weight: 700;
+  letter-spacing: -.025em;
+  font-variant-numeric: tabular-nums;
+}
+.traffic-totals > .line:last-child {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+  margin-top: 10px;
+}
+.service-summary[open] { width: 100%; }
+@media (max-width: 850px) {
+  #traffic-control { max-width: none; flex: 1; }
+  .mode-options { left: 0; right: auto; }
+}
+@media (max-width: 640px) {
+  .traffic-totals dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 390px) {
+  .mode-switch { font-size: var(--text-caption); gap: 6px; padding-inline: 9px; }
+  .mode-switch svg { width: 16px; }
 }

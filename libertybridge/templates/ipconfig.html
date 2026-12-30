@@ -1,8 +1,12 @@
-{% set ip = cfg.ipconfig %}
+{% from "feedback.html" import feedback %}
+{% set ip = settings_form|default(cfg.ipconfig) %}
 <h3>{{'Edit draft' if draft else 'New draft'}}</h3>
 <small>Saving a draft leaves the live network and SSH connection unchanged.</small>
 <form data-saved="Draft saved. Network settings are unchanged." method="post" action="/admin/settings" class="stack" autocomplete="off">
   {{action("ipconfig")}}
+  {% if settings_error is defined %}
+    {% call feedback('Check network settings', 'ipconfig-error') %}{{settings_error}}{% endcall %}
+  {% endif %}
   <div class="grid">
     <fieldset class="stack">
       <legend>Management interface</legend>
@@ -29,6 +33,7 @@
   </div>
   <div class="actions"><button>Save network settings</button></div>
 </form>
+{% set ip = cfg.ipconfig %}
 <details>
   <summary>Review or copy saved network settings</summary>
   <div class="stack">

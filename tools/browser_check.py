@@ -181,6 +181,7 @@ def exercise_overview(page):
         assert "Even pace" in tooltip.inner_text()
     page.get_by_text("Daily figures").click()
     assert page.locator(".pace-foot table").is_visible()
+    assert page.get_by_role("columnheader", name="Difference").is_visible()
     assert not page.locator("#crew-preview").count()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.set_viewport_size({"width": 1340, "height": 880})
@@ -211,6 +212,7 @@ def exercise_updates(page, password):
         install = panel.get_by_role("button", name="Install update")
         install.click()
         check_feedback(panel.locator("[role=alert]"))
+        assert not field.input_value(), "The confirmation must be cleared after a failed check"
         assert ready.is_checked() and page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         request.assert_called_once_with("check")
 
@@ -231,6 +233,16 @@ def exercise_updates(page, password):
 
 def exercise_policies(page):
     page.set_viewport_size({"width": 320, "height": 740})
+    assert not page.locator(".pending-banner").count()
+    existing = page.locator("tbody[data-name=Adult]")
+    existing.locator("[data-expand]").click()
+    name = existing.locator("[name=name]")
+    name.fill("Unsaved edit")
+    page.locator("[data-query]").fill("No such policy")
+    assert page.locator("[data-empty]").is_visible()
+    assert page.locator("[data-drafts]").is_visible()
+    page.locator("[data-reset]").click()
+    assert name.input_value() == "Unsaved edit"
     editor = page.locator("#new-policy")
     editor.locator("summary").click()
     editor.locator("[name=name]").fill("Example policy")
@@ -239,6 +251,12 @@ def exercise_policies(page):
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     editor.get_by_role("button", name="Save policy").click()
     page.locator(".policy-summary").filter(has_text="Example policy").wait_for()
+    assert name.input_value() == "Unsaved edit"
+    page.locator("[data-query]").fill("Example")
+    assert page.locator("[data-count]").inner_text() == "1"
+    page.locator("[data-discard]").click()
+    page.locator("[data-reset]").click()
+    assert name.input_value() == "Adult"
     page.locator("#policy-test summary").click()
     page.locator("#policy-test [name=domain]").fill("cdn.example.org")
     page.locator("#policy-test button").click()
@@ -250,7 +268,17 @@ def exercise_policies(page):
         event = ((0, "00:00:5e:00:53:01", "192.0.2.3"), category, "tls", domain, 70000)
         assert policy_events.record(db, state.config(db), [event], {}, policy_match=index.match)
     url = page.url
-    page.goto(url.replace("/alerts", "/inbox"))
+    # A new policy match should surface while a different policy is being edited.
+    name.fill("Keep this edit")
+    banner = page.locator(".pending-banner")
+    banner.wait_for(timeout=15000)
+    assert "1 policy alert" in banner.inner_text()
+    assert name.input_value() == "Keep this edit"
+    assert banner.bounding_box()["y"] < page.locator("[data-table]").bounding_box()["y"]
+    name.fill("Adult")
+    banner.click()
+    page.wait_for_url("**/admin/inbox#policy-reviews")
+    assert page.locator("#policy-reviews").is_visible()
     alert = page.locator(".transfer-row").filter(has_text="Example policy")
     confirm = alert.get_by_role("button", name="Mark reviewed for all admins")
     assert not confirm.is_visible()
@@ -265,6 +293,7 @@ def exercise_policies(page):
     confirm.click()
     alert.wait_for(state="detached")
     page.goto(url + "?history=1")
+    assert not page.locator(".pending-banner").count()
     page.locator("#policy-history").get_by_text("Checked in the lab").wait_for()
     page.set_viewport_size({"width": 1340, "height": 880})
     print("PASS  Create and test a policy, cancel a review and acknowledge an alert with a note")
@@ -541,7 +570,7 @@ def exercise_account_editor(page, password):
 def exercise_accounts(page, password):
     badge = page.locator('.admin-nav a[href="/admin/people"] .pending-count')
     banner = page.locator("a.pending-banner")
-    duplicates = page.locator("a[data-duplicates]")
+    duplicates = page.locator('a[data-preset=duplicates]')
     reset = page.locator("a[data-reset]")
     rows = page.locator("tbody[data-row]:visible")
 
@@ -564,6 +593,15 @@ def exercise_accounts(page, password):
     manage.locator("[data-expand]").click()
     assert manage.get_by_text("Change my password").is_visible()
     assert manage.locator("[data-allowance] input[type=checkbox]").is_disabled()
+    password_editor = manage.locator("#change-password")
+    password_editor.locator("summary").click()
+    confirmation = password_editor.locator("input[data-confirm-operator]")
+    confirmation.fill(secrets.token_urlsafe())
+    queue.select_option("select[name=status]", "pending")
+    assert not confirmation.input_value()
+    assert not queue.locator("[data-drafts]").is_visible()
+    queue.locator("[data-reset]").click()
+    password_editor.locator("summary").click()
     # A real draft pauses updates, but a clean editor hidden by Pending must
     # not lock the queue. Discard only the hidden edits and keep the filters.
     manage.locator("[name=mode]").select_option("custom")
@@ -656,12 +694,29 @@ def exercise_accounts(page, password):
     assert flag.is_visible() and "possible duplicate" in flag.inner_text().lower()
     match = summary.inner_text().lower()
     assert "test_standard" in match and "active" in match
+    # A preset replaces the directory, but the other editor keeps its draft and
+    # cannot transfer a password to the refreshed view.
+    ordinary = page.locator('tbody[data-username="test_standard"]')
+    ordinary.locator("[data-expand]").click()
+    first_name = ordinary.locator("[name=first_name]")
+    first_name.fill("Pending edit")
+    ordinary.locator(".delete-account summary").click()
+    ordinary.locator(".delete-account input[type=password]").fill(secrets.token_urlsafe())
     duplicates.click()
     page.wait_for_url("**/people?status=duplicates")
+    assert page.locator("[data-drafts]").is_visible()
     assert usernames() == ["test_pending"]
+    assert duplicates.get_attribute("aria-current") == "page"
     reset.click()
+    assert duplicates.get_attribute("aria-current") is None
     page.wait_for_url("**/people")
     assert rows.count() == 9
+    ordinary.locator("[data-expand]").click()
+    assert first_name.input_value() == "Pending edit"
+    assert not ordinary.locator(".delete-account input[type=password]").input_value()
+    ordinary.locator("[data-expand]").click()
+    page.locator("[data-discard]").click()
+    assert first_name.input_value() == "Riley"
 
     # Compare raw byte counts, including zeros and single- and double-digit GB totals.
     used = page.locator("th:has(button[data-sort=used])")
@@ -816,6 +871,7 @@ def exercise_accounts(page, password):
     custom.wait_for(state="detached")
     assert page.evaluate("window.sameDirectory") and not usernames()
     assert other.count() == 1
+    assert amount.input_value() == "-1", "Saving a different row must keep this draft"
     search.fill("")
     page.select_option("select[name=status]", "")
     exercise_account_editor(page, password)
@@ -985,6 +1041,15 @@ def exercise(browser, url):
         result = admin.goto(url + "/admin/" + section)
         assert result.status == 200
         assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        if section == "patrol":
+            admin.locator("#receipts > summary").click()
+            query = admin.locator("#receipts [data-query]")
+            query.fill("No receipt matches this")
+            assert admin.locator("#receipts [data-empty]").is_visible()
+            query.fill("applicant sample")
+            assert admin.locator("#receipts [data-count]").inner_text() == "1"
+            admin.locator("#receipts [data-reset]").click()
+            assert not query.input_value()
         if section == "plan":
             zone = admin.locator("[name=zone]")
             original = zone.input_value()

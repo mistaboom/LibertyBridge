@@ -1,14 +1,13 @@
 """Synthetic TPACKET_V3 blocks and a temporary meter ledger. No network access."""
 
-import os
 import socket
 import struct
 import unittest
 from collections import Counter
 from datetime import UTC, datetime, timedelta
-from tempfile import TemporaryDirectory
 from unittest.mock import MagicMock, patch
 
+from isolated_state import writable_database
 from test_dns_hints import PEER, message, rr
 from test_live_meter import DEVICE, SERVER
 from test_observe import hello, packet, udp
@@ -67,10 +66,7 @@ def frame(attachment, down, extra=0):
 
 class CaptureBillingTests(unittest.TestCase):
     def setUp(self):
-        work = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=work))
-        state.init()
-        self.db = self.enterContext(state.database(write=True))
+        self.db = writable_database(self)
         self.db.execute("INSERT INTO policy VALUES(1,'network','10.0.0.0/24','Lab')")
         self.db.execute("INSERT INTO policy VALUES(2,'infrastructure',?,'Server')", (SERVER[1],))
         self.db.execute("""INSERT INTO people(id,full_name,name_key,first_name,last_name)

@@ -1,25 +1,74 @@
-<form method="post" class="grid" id="calculator" data-refresh="plan-summary" data-result-target="allocation" action="/admin/settings">{{action("plan")}}
-<section class="panel stack" id="allocation"><h2>Monthly plan</h2>
-{% set use_tb=plan.total_bytes%1000000000000==0 %}
-<div class="pair"><label>Total data<input type="number" required name="total" min="0.000001" step="any" value="{{plan.total_bytes // 1000000000000 if use_tb else plan.total_bytes / 1000000000}}"></label>
-<label>Unit<select name="unit"><option>TB</option><option {% if not use_tb %}selected{% endif %}>GB</option></select></label></div>
-<div class="pair"><label>Reserve<input name="reserve" type="number" required min="0" step="any" value="{{plan.reserve_value}}"></label>
-<label>Unit<select name="reserve_unit">{% for unit in ('%','GB','TB') %}<option {% if plan.reserve_unit==unit %}selected{% endif %}>{{unit}}</option>{% endfor %}</select></label></div>
-<label>Planned users<input name="users" type="number" min="1" required value="{{plan.users}}"></label>
-<div class="pair"><label>Reset day<select name="day"><option value="0">Last day of month</option>{% for d in range(1,32) %}<option value="{{d}}" {% if plan.day==d %}selected{% endif %}>Day {{d}}</option>{% endfor %}</select></label>
-<label>Time<input type="time" name="clock" required value="{{'%02d:%02d'|format(plan.hour,plan.minute)}}"></label></div>
-<label>Provider time zone<input name="zone" required value="{{plan.zone}}" list="zones"></label>
-<datalist id="zones">{% for zone in ['America/Los_Angeles','America/Anchorage','America/New_York','Pacific/Honolulu','UTC'] %}<option value="{{zone}}"></option>{% endfor %}</datalist>
-<small>Saving updates allowances and cycle dates immediately. Reset times follow the provider’s clock.</small>
-<button>Save data plan</button></section>
-<section class="panel stack" id="plan-summary"><div class="eyebrow">Standard allowance per person</div><output class="number" id="per-user">{{plan.allowance_bytes|gb}} GB</output>
-<div class="line">Reserve <b id="reserved">{{plan.reserve_bytes|gb}} GB</b></div>
-<div class="line">Planned allowances <b id="allocated">{{(plan.allowance_bytes * plan.users)|gb}} GB</b></div>
-<div class="line">Unallocated including reserve <b id="unused">{{plan.unallocated_bytes|gb}} GB</b></div>
-<div class="line">Next reset <b>{{cfg.end|date(plan.zone)}}</b></div>
-<details>
-  <summary>How allowances work</summary>
-  <p>The plan minus the reserve is shared equally among planned users. Each allowance rounds down to 0.01 GB. New signups leave the amount unchanged.</p>
-  <small>Uploads and downloads both count. The provider handles the overall limit. Unused data expires at reset. One TB equals 1,000 GB.</small>
-</details></section>
+{% from "feedback.html" import feedback %}
+{% set capacity = plan.total_bytes|capacity_input %}
+{% set values = settings_form|default({}) %}
+
+{% macro units(name, selected, choices) %}
+  <label>Unit
+    <select name="{{name}}">
+      {% for unit in choices %}
+        <option{% if selected == unit %} selected{% endif %}>{{unit}}</option>
+      {% endfor %}
+    </select>
+  </label>
+{% endmacro %}
+
+<form method="post" class="grid" id="calculator" data-refresh="plan-summary" data-result-target="allocation" action="/admin/settings">
+  {{action("plan")}}
+  <section class="panel stack" id="allocation">
+    <h2>Monthly plan</h2>
+    {% if settings_error is defined %}
+      {% call feedback('Check the data plan', 'plan-error') %}{{settings_error}}{% endcall %}
+    {% endif %}
+    <div class="pair">
+      <label>Total data
+        <input type="number" required name="total" min="0.000001" step="any" value="{{values.get('total', capacity.amount)}}">
+      </label>
+      {{units('unit', values.get('unit', capacity.unit), ('TB', 'GB'))}}
+    </div>
+    <div class="pair">
+      <label>Reserve
+        <input name="reserve" type="number" required min="0" step="any" value="{{values.get('reserve', plan.reserve_value)}}">
+      </label>
+      {{units('reserve_unit', values.get('reserve_unit', plan.reserve_unit), ('%', 'GB', 'TB'))}}
+    </div>
+    <label>Planned users
+      <input name="users" type="number" min="1" required value="{{values.get('users', plan.users)}}">
+    </label>
+    <div class="pair">
+      <label>Reset day
+        <select name="day">
+          {% for day in range(32) %}
+            <option value="{{day}}"{% if values.get('day', plan.day)|int == day %} selected{% endif %}>{{'Day ' ~ day if day else 'Last day of month'}}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Time
+        <input type="time" name="clock" required value="{{values.get('clock', '%02d:%02d'|format(plan.hour, plan.minute))}}">
+      </label>
+    </div>
+    <label>Provider time zone
+      <input name="zone" required value="{{values.get('zone', plan.zone)}}" list="zones">
+    </label>
+    <datalist id="zones">
+      {% for zone in ['America/Los_Angeles', 'America/Anchorage', 'America/New_York', 'Pacific/Honolulu', 'UTC'] %}
+        <option value="{{zone}}"></option>
+      {% endfor %}
+    </datalist>
+    <small>Saving updates allowances and cycle dates immediately. Reset times follow the provider’s clock.</small>
+    <button>Save data plan</button>
+  </section>
+  <section class="panel stack" id="plan-summary">
+    {% if settings_error is defined %}<small>These amounts reflect the saved plan.</small>{% endif %}
+    <div class="eyebrow">Standard allowance per person</div>
+    <output class="number" id="per-user">{{plan.allowance_bytes|gb}} GB</output>
+    <div class="line">Reserve <b id="reserved">{{plan.reserve_bytes|gb}} GB</b></div>
+    <div class="line">Planned allowances <b id="allocated">{{(plan.allowance_bytes * plan.users)|gb}} GB</b></div>
+    <div class="line">Unallocated including reserve <b id="unused">{{plan.unallocated_bytes|gb}} GB</b></div>
+    <div class="line">Next reset <b>{{cfg.end|date(plan.zone)}}</b></div>
+    <details>
+      <summary>How allowances work</summary>
+      <p>The plan minus the reserve is shared equally among planned users. Each allowance rounds down to 0.01 GB. New signups leave the amount unchanged.</p>
+      <small>Uploads and downloads both count. The provider handles the overall limit. Unused data expires at reset. One TB equals 1,000 GB.</small>
+    </details>
+  </section>
 </form>

@@ -18,14 +18,6 @@
   <input type="hidden" name="first_seen" value="{{conflict.first_seen}}">
   {% if choice != 'review' %}<input type="hidden" name="snapshot" value="{{conflict.snapshot}}">{% endif %}
 {%- endmacro %}
-{% macro warning_volume(amount, detail) -%}
-  {# Show both sides to 0.001 GB when a rapid threshold needs that precision. #}
-  {%- if detail.kind=='rapid' and detail.limit>=1000000000 and detail.limit%10000000 -%}
-    {{'{:,.3f}'.format(amount/1000000000)}} GB
-  {%- else -%}
-    {{amount|volume}}
-  {%- endif -%}
-{%- endmacro %}
 <div class="line">
   <small>Shared by administrators · {{plan.zone}}</small>
   <a href="/admin/inbox">Refresh</a>
@@ -35,7 +27,7 @@
     {% call feedback('Check this review', 'review-error') %}{{review_error}}{% endcall %}
   {% endif %}
   {% for notice in notices %}
-    <section class="panel">
+    <section class="panel"{% if notice.policy %} id="policy-reviews"{% endif %}>
       <div class="line">
         <h2>{{notice.title}}</h2>
         {% if notice.link %}<a href="{{notice.link}}">{{notice.action}} →</a>{% endif %}
@@ -60,8 +52,8 @@
         <div class="row">
           <div>
             <a href="/admin/people?account={{detail.account}}#user-{{detail.account}}">{{detail.username}}</a>
-            <small>{{warning_volume(detail.used, detail)}} used ·
-              {{warning_volume(detail.limit, detail)}} {{'threshold' if detail.kind=='rapid' else 'allowed'}}
+            <small>{{detail.used|warning_volume(detail)}} used ·
+              {{detail.limit|warning_volume(detail)}} {{'threshold' if detail.kind=='rapid' else 'allowed'}}
             </small>
           </div>
           <form method="post" action="/admin/inbox/review" data-saved="Warning reviewed for all administrators">
@@ -110,7 +102,7 @@
           </form>
           {% if removable %}
             {% set retry = remove_conflict|default('') == conflict.id|string %}
-            <details class="conflict-resolution"{% if retry %} open{% endif %}>
+            <details class="row-detail"{% if retry %} open{% endif %}>
               <summary class="warning">Remove device</summary>
               <form class="stack" method="post" action="/admin/inbox/review" data-saved="Device removed">
                 {{conflict_fields(conflict, 'remove')}}

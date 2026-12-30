@@ -1,10 +1,11 @@
+{% from "identity.html" import confirm_operator %}
 {% from 'sections.html' import disclosure %}
 {% from 'feedback.html' import feedback %}
 {% from 'traffic_status.html' import portal_status with context %}
 {% if applied %}
-  <p role="status" class="notice">Network files verified. Static DNS changes apply immediately. IP and route changes take effect at the next boot.</p>
+  <p role="status" class="notice success">Network files verified. Static DNS changes apply immediately. IP and route changes take effect at the next boot.</p>
 {% endif %}
-{% include "policy.html" %}
+{% include "network_rules.html" %}
 
 {% call disclosure('Captive portal', id='captive-portal', meta=portal_status(), opened=show_portal or portal_error is defined, refresh='captive-portal') %}
   <p>Devices waiting for internet access may show a sign-in prompt. If no prompt appears, crew can open {% if portal_host %}<a href="https://{{portal_host}}/">https://{{portal_host}}/</a>{% else %}the onboard HTTPS portal{% endif %} directly.</p>
@@ -19,10 +20,10 @@
         {% endfor %}
       </select>
     </label>
-    <label>Current administrator password<input type="password" name="password" autocomplete="current-password" maxlength="128" required></label>
     {% if portal_stale|default(false) %}
       <a href="/admin/network?portal=1#captive-portal">Reload saved settings</a>
     {% else %}
+      {{confirm_operator("password")}}
       <button>Save captive portal settings</button>
     {% endif %}
   </form>
@@ -38,19 +39,28 @@
 
 {% if monitoring %}
   {% set address_rule = 'Hardware address required' if traffic.hardware_only else 'Private addresses allowed' %}
-  {% call disclosure('Device addresses', id='address-policy', meta=address_rule, refresh='address-policy') %}
+  {% call disclosure('Device addresses', id='address-policy', meta=address_rule, opened=address_error is defined, refresh='address-policy') %}
     <p>In quota mode, requiring a hardware address blocks fixed and rotating private MACs. This check can flag virtual adapters and cannot verify a factory address. Infrastructure bypasses still apply.</p>
     <form method="post" class="stack" action="/admin/address-policy" data-saved="Address policy updated">
-      {{csrf()}}<input type="hidden" name="previous" value="{{traffic.hardware_only|int}}">
+      {{csrf()}}
+      {% set choice = address_choice|default(traffic.hardware_only|int|string) %}
+      <input type="hidden" name="previous" value="{{traffic.hardware_only|int}}"{% if address_stale|default(false) %} disabled{% endif %}>
       <label>In quota mode
         <select name="hardware_only">
-          <option value="1" {% if traffic.hardware_only %}selected{% endif %}>Require hardware address</option>
-          <option value="0" {% if not traffic.hardware_only %}selected{% endif %}>Allow private addresses</option>
+          <option value="1" {% if choice == '1' %}selected{% endif %}>Require hardware address</option>
+          <option value="0" {% if choice == '0' %}selected{% endif %}>Allow private addresses</option>
         </select>
       </label>
-      <label>Current administrator password<input type="password" name="password" autocomplete="current-password" required></label>
-      <button>Save address policy</button>
+      {% if address_stale|default(false) %}
+        <a href="/admin/network#address-policy">Reload saved settings</a>
+      {% else %}
+        {{confirm_operator("password")}}
+        <button>Save address policy</button>
+      {% endif %}
     </form>
+    {% if address_error is defined %}
+      {% call feedback('Check the address policy', 'address-error') %}{{address_error}}{% endcall %}
+    {% endif %}
   {% endcall %}
 {% endif %}
 
@@ -64,7 +74,7 @@
 {% endmacro %}
 
 {% set network_status = 'Saved draft' if draft else cfg.interface or 'Drafts only' %}
-{% call disclosure('Appliance IP and DNS', id='network-draft', meta=network_status, opened=draft, refresh='network-draft') %}
+{% call disclosure('Appliance IP and DNS', id='network-draft', meta=network_status, opened=draft or settings_error is defined or apply_error is defined, refresh='network-draft') %}
   <div id="appliance-network" class="stack">
     {% if not host %}
       <p>This installation supports drafts only. Copy the saved settings to configure the network manually.</p>
@@ -76,7 +86,7 @@
   {% if apply_error is defined %}
     {% call feedback('Check management access', 'apply-error') %}{{apply_error}}{% endcall %}
   {% endif %}
-  {% if host and draft %}
+  {% if host and draft and settings_error is not defined %}
     <div class="grid">
       {{settings_summary('Installed settings · ' ~ cfg.interface, host.config)}}
       {{settings_summary('Saved draft', draft)}}
@@ -87,7 +97,7 @@
       <h3>Apply saved draft</h3>
       <p class="warning">Static DNS changes apply immediately. IP and gateway changes take effect at the next boot and can interrupt SSH and portal access. A new IP requires trusting a new portal certificate. Keep local console access available.</p>
       <label class="check"><input type="checkbox" name="confirm" value="yes" required>I reviewed the saved settings and want to update this appliance.</label>
-      <label>Current administrator password<input type="password" name="current_password" required autocomplete="current-password" maxlength="128"></label>
+      {{confirm_operator()}}
       <button>Apply saved network settings</button>
     </form>
   {% endif %}

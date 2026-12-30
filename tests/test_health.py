@@ -1,23 +1,21 @@
 """Read-only, local dashboard diagnostics with a disposable data store."""
 
 import io
-import os
 import subprocess
 import unittest
 from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
-from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
+
+from isolated_state import fresh_state
 
 from libertybridge import cli, health, state, traffic, web
 
 
 class HealthTests(unittest.TestCase):
     def setUp(self):
-        temp = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=temp))
-        state.init()
+        fresh_state(self)
         self.path = state.location()
         self.query = self.enterContext(patch.object(health.subprocess, "run"))
         self.query.return_value.stdout = b"yes\n"

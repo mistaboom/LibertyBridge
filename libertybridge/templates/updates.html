@@ -1,3 +1,4 @@
+{% from "identity.html" import confirm_operator %}
 {% from "sections.html" import disclosure %}
 {% from "feedback.html" import feedback %}
 {% set busy = update.phase in ('checking', 'installing') %}
@@ -52,7 +53,7 @@
           {% endif %}
         </p>
         <label class="check"><input type="checkbox" name="confirm" value="yes" required>I’m ready to install version {{update.version}} now.</label>
-        <label>Current administrator password<input type="password" name="password" required maxlength="128" autocomplete="current-password"></label>
+        {{confirm_operator("password")}}
         <div><button>Install update</button></div>
       </form>
     {% elif available %}

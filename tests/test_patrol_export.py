@@ -4,16 +4,16 @@ import csv
 import hashlib
 import io
 import json
-import os
 import secrets
 import sqlite3
-import tempfile
 import unittest
 import zipfile
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
-from libertybridge import __version__, accounts, archive, collector, state
+from isolated_state import writable_database
+
+from libertybridge import __version__, accounts, archive, collector
 from libertybridge.agreements import render_pdf
 
 STAMP = "2026-12-10T18:00:00+00:00"
@@ -23,10 +23,7 @@ LABEL = "Test deployment / Δ"
 
 class PatrolExportTests(unittest.TestCase):
     def setUp(self):
-        folder = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=folder))
-        state.init()
-        self.db = self.enterContext(state.database(write=True))
+        self.db = writable_database(self)
         self.db.execute("UPDATE settings SET patrol=31, patrol_started=?", (STAMP,))
         self.db.execute(
             "INSERT INTO policy(category, address, label) VALUES('network', '192.0.2.0/24', 'Local')"

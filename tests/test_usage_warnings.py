@@ -1,12 +1,11 @@
 """Shared warnings on synthetic accounts, independent of access and billing."""
 
-import os
 import sqlite3
 import unittest
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
+
+from isolated_state import fresh_state, writable_database
 
 from libertybridge import cli, recent_usage, state, usage_warnings
 from libertybridge.billing import GB
@@ -15,10 +14,7 @@ from libertybridge.identity import Problem
 
 class WarningTests(unittest.TestCase):
     def setUp(self):
-        work = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=work))
-        state.init()
-        self.db = self.enterContext(state.database(write=True))
+        self.db = writable_database(self)
         self.cfg = state.config(self.db)
         self.cfg.update(start="2026-01-01T00:00:00+00:00", end="2026-02-01T00:00:00+00:00",
                         as_of=datetime(2026, 1, 15, tzinfo=UTC))
@@ -120,9 +116,7 @@ class WarningTests(unittest.TestCase):
 
 class WarningUpgradeTests(unittest.TestCase):
     def test_upgrade_and_snapshot_keep_settings_without_short_lived_activity(self):
-        work = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=work))
-        state.init()
+        fresh_state(self)
         transient = ("recent_usage", "usage_reviews")
         with state.database(write=True) as db:
             for table in (*transient, "usage_warning_settings"):

@@ -34,7 +34,7 @@
       {% endif %}
     </div>
     {% if event.reviews %}
-      <div class="archive-detail">
+      <div class="row-detail">
         {% for entry in event.reviews %}
           <small>Reviewed by {{entry.operator}} · {{entry.at|date(plan.zone)}}</small>
           {% if entry.note %}<p>{{entry.note}}</p>{% endif %}
@@ -43,7 +43,7 @@
     {% endif %}
     {% if review %}
       {% set retry = policy_retry|default('') == event.id|string %}
-      <details class="archive-detail"{% if retry %} open{% endif %}>
+      <details class="row-detail"{% if retry %} open{% endif %}>
         <summary aria-label="Review {{event.site}} · {{event.last|date(plan.zone)}}">Review</summary>
         <form class="stack" method="post" action="/admin/inbox/review" autocomplete="off"
               data-saved="Policy alert reviewed for all administrators">

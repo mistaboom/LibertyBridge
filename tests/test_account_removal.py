@@ -1,13 +1,12 @@
 """Erase registrations and receipts without destroying monitoring history."""
 
 import io
-import os
 import sqlite3
 import unittest
 import zipfile
 from contextlib import closing
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
+
+from isolated_state import fresh_state, writable_database
 
 from libertybridge import accounts, admins, patrols, state, traffic, unassigned
 from libertybridge.identity import Problem
@@ -17,10 +16,7 @@ CREW = {"first_name": "Alex", "last_name": "Example", "username": "alex"}
 
 class RemovalTests(unittest.TestCase):
     def setUp(self):
-        work = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=work))
-        state.init()
-        self.db = self.enterContext(state.database(write=True))
+        self.db = writable_database(self)
         self.cfg = state.config(self.db)
         self.uid = self.apply()
 
@@ -159,9 +155,7 @@ class RemovalTests(unittest.TestCase):
 
 class UpgradeTests(unittest.TestCase):
     def test_v16_cleanup_protects_reused_login_identity_and_pending_signature(self):
-        work = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=work))
-        state.init()
+        fresh_state(self)
         with state.database(write=True) as db:
             cfg = state.config(db)
             for reason in ("denied", "deleted", "active", "pending"):
@@ -204,9 +198,7 @@ class UpgradeTests(unittest.TestCase):
             self.assertFalse(db.execute("PRAGMA foreign_key_check").fetchall())
 
     def test_migrate_legacy_denials_only_once(self):
-        work = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=work))
-        state.init()
+        fresh_state(self)
         with state.database(write=True) as db:
             db.execute("DROP VIEW account_records")
             db.execute("DROP VIEW crew_accounts")

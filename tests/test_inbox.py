@@ -1,12 +1,11 @@
 """Conflict detection uses temporary, synthetic network observations only."""
 
-import os
 import re
 import unittest
 from datetime import UTC, datetime, timedelta
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from isolated_state import writable_database
 from test_portal import PortalCase
 
 from libertybridge import (
@@ -25,9 +24,7 @@ OTHER = "00:00:5e:00:53:02"
 
 class InboxTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=self.enterContext(TemporaryDirectory())))
-        state.init()
-        self.db = self.enterContext(state.database(write=True))
+        self.db = writable_database(self)
         self.db.execute("INSERT INTO policy VALUES (1,'infrastructure',?,'Test server')", (SERVER.upper(),))
         self.db.execute("INSERT INTO policy VALUES (2,'network','10.0.0.0/16','Onboard')")
         self.networks, self.bypass = traffic.policy(self.db)

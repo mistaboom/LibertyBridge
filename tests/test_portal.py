@@ -794,7 +794,7 @@ class PortalTests(PortalCase):
         page = self.get(self.admin, queue).text
         self.assertIn("1 account pending approval", page)
         self.assertNotIn('class="duplicate-flag"', page)
-        self.assertNotIn("a data-duplicates", page)
+        self.assertNotIn('data-preset="duplicates"', page)
 
     def test_denial_removes_credentials_and_sessions(self):
         uid = self.join(self.member, method="drawn", drawn=DRAWING)
@@ -822,6 +822,8 @@ class PortalTests(PortalCase):
         stale = self.post(self.admin, path, 409, password=PASSWORD, **form)
         self.assertIn("Suspend account", stale.text)
         self.assertIn("signed agreements", stale.text)
+        self.assertIn("Reload account before deleting", stale.text)
+        self.assertNotIn('data-saved="Account deleted"', stale.text)
         form["removal"] = "erase-agreements"
         retry = self.post(self.admin, path, 401, **form).text
         self.assertIn('id="delete-error"', retry)

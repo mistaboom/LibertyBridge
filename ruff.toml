@@ -1,0 +1,7 @@
+target-version = "py313"
+line-length = 100
+# The two offline indexes are generated from upstream data by tools/update_*.py.
+extend-exclude = ["libertybridge/policy_data.py", "libertybridge/provider_data.py", "tmp", "local"]
+
+[lint]
+select = ["E4", "E7", "E9", "F"]

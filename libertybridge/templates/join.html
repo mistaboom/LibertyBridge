@@ -1,12 +1,27 @@
-{% extends "base.html" %}{% block title %}Request access{% endblock %}
+{% extends "base.html" %}
+{% from "feedback.html" import feedback %}
 {% from "identity.html" import identity_fields %}
-{% block body %}<div class="narrow"><a class="back" href="/">← Back to sign-in</a><h1>Create an account</h1>
-<p>After signing, bring your ID and show your request to an administrator for approval. No ID photo is needed.</p>
-<form method="post" class="panel stack" action="/join">{{csrf()}}
-{{identity_fields(own=true,profile=profile|default({}),error=name_error|default(''))}}
-{% if signature_error is defined or name_error is defined %}<small class="warning">Please re-enter your password in both fields.</small>{% endif %}
-<small>For a typed signature, enter your first name, any middle name you provided, then your last name.</small>
-{% include "sign.html" %}
-<small>Before connecting, turn on low data mode and pause cloud backups. <a href="/tips" target="_blank">See data tips</a></small>
-<button>Sign and request access</button>
-</form></div>{% endblock %}
+{% block title %}Create an account{% endblock %}
+
+{% block assets %}<script src="/static/signature.js" defer></script>{% endblock %}
+{% block body %}
+  <div class="narrow">
+    <a class="back" href="/">← Back to sign-in</a>
+    <h1>Create an account</h1>
+    <p>After signing, bring your ID and show your request to an administrator for approval. No ID photo is needed.</p>
+    <form method="post" class="panel stack" action="/join">
+      {{csrf()}}
+      {% if join_error is defined %}
+        {% call feedback('Check your request', 'join-error') %}{{join_error}}{% endcall %}
+      {% endif %}
+      {{identity_fields(own=true, profile=profile|default({}), error=name_error|default(''))}}
+      {% if profile is defined %}
+        <small class="warning">Please re-enter your password in both fields.</small>
+      {% endif %}
+      <small>For a typed signature, enter your first name, any middle name you provided, then your last name.</small>
+      {% include "sign.html" %}
+      <small>Before connecting, turn on low data mode and pause cloud backups. <a href="/tips" target="_blank">See data tips</a></small>
+      <button>Sign and request access</button>
+    </form>
+  </div>
+{% endblock %}

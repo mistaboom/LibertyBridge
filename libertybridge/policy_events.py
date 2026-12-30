@@ -215,18 +215,34 @@ def _token(row, count):
     return f"{count}." + state.digest(f"{row['fingerprint'].hex()}:{count}")
 
 
+# Both the lightweight banner and Inbox use the same patrol, retention and
+# review boundary. A new observation in a reviewed group reopens that group.
+_VISIBLE = "e.first>=?2 AND EXISTS (SELECT 1 FROM policy_event_scope WHERE patrol=?1)"
+_PENDING = "AND e.reviewed_count<e.count"
+
+
+def pending_count(db, cfg, limit):
+    """Stop at the requested limit, without loading domains or review notes."""
+    return db.execute(
+        f"""SELECT count(*) FROM (
+                SELECT 1 FROM policy_events e WHERE {_VISIBLE} {_PENDING} LIMIT ?3
+            )""",
+        (cfg["patrol"], _lower(cfg), limit),
+    ).fetchone()[0]
+
+
 def recent(db, cfg, limit=100, *, pending=False):
     """Administrator-only rows. Never resolve an old address against current links."""
     if type(limit) is not int or limit <= 0:
         return []
-    unreviewed = "AND e.reviewed_count<e.count" if pending else ""
+    unreviewed = _PENDING if pending else ""
     rows = db.execute(
         f"""SELECT e.id,e.fingerprint,e.first,e.last,e.count,e.category,e.evidence,e.downloaded,e.site,e.vlan,e.address,
                   e.account,e.device,a.record_username AS username,a.full_name,d.name,e.reviewed_count,e.reviews
            FROM policy_events e
            LEFT JOIN account_records a ON a.id=e.account AND a.patrol=?1
            LEFT JOIN devices d ON d.id=e.device AND d.account=a.id
-           WHERE e.first>=?2 AND EXISTS (SELECT 1 FROM policy_event_scope WHERE patrol=?1) {unreviewed}
+           WHERE {_VISIBLE} {unreviewed}
            ORDER BY e.last DESC,e.id DESC LIMIT ?3""",
         (cfg["patrol"], _lower(cfg), min(limit, _MAX_GROUPS)),
     )

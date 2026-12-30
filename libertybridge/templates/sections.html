@@ -1,6 +1,34 @@
+{# Every administration page has the same title, optional action, and save notice. #}
+{% macro page_heading(title, saved=false, item='', target='', opened=false) %}
+  <div class="page-heading">
+    <h1>{{title}}</h1>
+    {% if item %}
+      <details id="{{target}}"{% if opened %} open{% endif %}>
+        <summary class="button" aria-label="Add {{item|lower}}">
+          <span aria-hidden="true">+</span> {{item}}
+        </summary>
+        <div class="panel stack">{{caller()}}</div>
+      </details>
+    {% endif %}
+  </div>
+  {% if saved %}
+    <p data-saved-banner role="status" class="notice success">Changes saved.</p>
+  {% endif %}
+{% endmacro %}
+
+{% macro review_banner(title, label, url, switch=false) %}
+  <a class="pending-banner" href="{{url}}"{% if switch %} data-switch{% endif %}>
+    <strong>{{title}}</strong>
+    <span>{{label}} <span aria-hidden="true">→</span></span>
+  </a>
+{% endmacro %}
+
 {% macro disclosure(title, id='', meta='', opened=false, refresh='') %}
-<details class="panel disclosure"{% if id %} id="{{id}}"{% endif %}{% if refresh %} data-refresh="{{refresh}}"{% endif %}{% if opened %} open{% endif %}>
-  <summary><h2>{{title}}</h2>{% if meta %}<small>{{meta}}</small>{% endif %}</summary>
-  <div class="stack">{{caller()}}</div>
-</details>
+  <details class="panel disclosure"{% if id %} id="{{id}}"{% endif %}{% if refresh %} data-refresh="{{refresh}}"{% endif %}{% if opened %} open{% endif %}>
+    <summary class="chevron">
+      <h2>{{title}}</h2>
+      {% if meta %}<small>{{meta}}</small>{% endif %}
+    </summary>
+    <div class="stack">{{caller()}}</div>
+  </details>
 {% endmacro %}

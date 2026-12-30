@@ -1,80 +1,104 @@
-{% from 'sections.html' import disclosure %}
+{% from "sections.html" import disclosure, page_heading %}
+{% from "feedback.html" import feedback %}
+{% set retry = settings_form|default({}) %}
+{% set adding = retry.get('operation') == 'add' %}
+{% set renaming = 'vessel' in retry %}
+{% set stale = settings_stale|default(false) %}
+
 {% macro service_action(item=none, index=none) %}
-  {{ action("service") }}
+  {{action("service")}}
   {% if item %}
-  <input type="hidden" name="index" value="{{index}}">
-  {% for field in ("title", "url", "icon") %}
-  <input type="hidden" name="previous_{{field}}" value="{{item[field]}}">
-  {% endfor %}
+    <input type="hidden" name="index" value="{{index}}">
+    {% for field in ("title", "url", "icon") %}
+      <input type="hidden" name="previous_{{field}}" value="{{item[field]}}">
+    {% endfor %}
   {% endif %}
 {% endmacro %}
 
 {% macro service_form(item=none, index=none) %}
-<form class="stack service-editor" method="post" action="/admin/settings"{% if not item %} data-refresh="onboard-services" data-reset-on-save{% endif %}>
-  {{ service_action(item, index) }}
-  <input type="hidden" name="operation" value="{{'edit' if item else 'add'}}">
-  <div class="grid">
-    <label>Service name
-      <input name="title" value="{{item.title if item else ''}}" maxlength="60" required>
+  {% set failed = adding if not item else retry.get('index') == index %}
+  {% set values = retry if failed else item or {} %}
+  <form class="stack service-editor" method="post" action="/admin/settings"{% if not item %} data-refresh="onboard-services" data-reset-on-save{% endif %}>
+    {{service_action(item, index)}}
+    {% if failed %}
+      {% call feedback('Check this service', 'service-error') %}{{settings_error}}{% endcall %}
+      {% if not values.url %}<small>Re-enter the public service URL. Leave out passwords and tokens.</small>{% endif %}
+    {% endif %}
+    <input type="hidden" name="operation" value="{{'edit' if item else 'add'}}">
+    <div class="grid">
+      <label>Service name
+        <input name="title" value="{{values.get('title', '')}}" maxlength="60" required>
+      </label>
+      <label>Icon
+        <select name="icon">
+          {% for value, label in [("link", "Link"), ("play", "Media"), ("info", "Information")] %}
+            <option value="{{value}}" {% if values.get('icon') == value %}selected{% endif %}>{{label}}</option>
+          {% endfor %}
+        </select>
+      </label>
+    </div>
+    <label>Service URL
+      <input name="url" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" value="{{values.get('url', '')}}" maxlength="2048" placeholder="https://media.example.net/" required>
     </label>
-    <label>Icon
-      <select name="icon">
-        {% for value, label in [("link", "Link"), ("play", "Media"), ("info", "Information")] %}
-        <option value="{{value}}" {% if item and item.icon == value %}selected{% endif %}>{{label}}</option>
-        {% endfor %}
-      </select>
+    <label class="check">
+      <input name="allow_http" type="checkbox" value="yes" {% if not failed and item and item.url.startswith("http://") %}checked{% endif %}>
+      Allow unencrypted HTTP for this link. I verified the service is local.
     </label>
-  </div>
-  <label>Service URL
-    <input name="url" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" value="{{item.url if item else ''}}" maxlength="2048" placeholder="https://media.example.net/" required>
-  </label>
-  <label class="check">
-    <input name="allow_http" type="checkbox" value="yes" {% if item and item.url.startswith("http://") %}checked{% endif %}>
-    Allow unencrypted HTTP for this link. I verified the service is local.
-  </label>
-  <div><button>{{"Save service" if item else "Add service"}}</button></div>
-</form>
+    <div><button>{{"Save service" if item else "Add service"}}</button></div>
+  </form>
 {% endmacro %}
+
+{% call page_heading(heading, saved, 'Service', 'add-service', adding) %}
+  {{service_form()}}
+{% endcall %}
 
 <section class="panel" id="onboard-services" data-refresh="onboard-services">
   <h2>Onboard services</h2>
   <p>Everyone can see these links before signing in. Use the HTTPS name on each certificate. Keep passwords, tokens and private links out of the directory.</p>
+  {% if settings_error is defined and not retry %}
+    {% call feedback('Check the service list', 'service-error') %}{{settings_error}}{% endcall %}
+  {% endif %}
   {% for item in cfg.services %}
-  {% set index = loop.index0 %}
-  <div class="row service-row">
-    <details>
-      <summary>{{loop.index}}. {{item.title}} · Edit</summary>
-      {{ service_form(item, loop.index0) }}
-    </details>
-    <small>{{item.url}}</small>
-    <form class="actions" action="/admin/settings" method="post">
-      {{ service_action(item, index) }}
-      {% if not loop.first %}
-      <button name="operation" value="up" class="secondary" aria-label="Move {{item.title}} up">Move up</button>
-      {% endif %}
-      {% if not loop.last %}
-      <button name="operation" value="down" class="secondary" aria-label="Move {{item.title}} down">Move down</button>
-      {% endif %}
-      <button name="operation" value="remove" class="link warning" aria-label="Remove {{item.title}}">Remove</button>
-    </form>
-  </div>
+    {% set index = loop.index0 %}
+    <div class="row service-row">
+      <details{% if retry.get('index') == index %} open{% endif %}>
+        <summary>{{loop.index}}. {{item.title}} · Edit</summary>
+        {{service_form(item, index)}}
+      </details>
+      <small>{{item.url}}</small>
+      <form class="actions" action="/admin/settings" method="post">
+        {{service_action(item, index)}}
+        {% if not loop.first %}
+          <button name="operation" value="up" class="secondary" aria-label="Move {{item.title}} up">Move up</button>
+        {% endif %}
+        {% if not loop.last %}
+          <button name="operation" value="down" class="secondary" aria-label="Move {{item.title}} down">Move down</button>
+        {% endif %}
+        <button name="operation" value="remove" class="link warning" aria-label="Remove {{item.title}}">Remove</button>
+      </form>
+    </div>
+  {% else %}
+    <p data-empty>Use + Service to add your first link.</p>
   {% endfor %}
 </section>
 
-{% call disclosure('Add a service', id='add-service') %}
-  {{ service_form() }}
-{% endcall %}
-
-{% call disclosure('Vessel name', id='vessel-name', meta=cfg.vessel) %}
+{% call disclosure('Vessel name', id='vessel-name', meta=cfg.vessel, opened=renaming) %}
   <form method="post" action="/admin/settings" class="stack">
-    {{ action("publish") }}
+    {{action("publish")}}
+    {% if renaming %}
+      {% call feedback('Check the vessel name', 'vessel-error') %}{{settings_error}}{% endcall %}
+    {% endif %}
     <input type="hidden" name="origin" value="site">
-    <input type="hidden" name="version" value="{{terms.version}}">
+    <input type="hidden" name="version" value="{{terms.version}}"{% if stale %} disabled{% endif %}>
     <label>Name on the portal and agreement
-      <input name="vessel" maxlength="50" value="{{cfg.vessel}}" required>
+      <input name="vessel" maxlength="50" value="{{retry.get('vessel', cfg.vessel)}}" required{% if stale %} readonly{% endif %}>
     </label>
     <small>Renaming publishes a new agreement with the current text. Earlier signed copies keep their original vessel name.</small>
-    <label class="check"><input type="checkbox" name="publish" value="yes" required>I want all users to sign the new version.</label>
-    <div><button>Change vessel name</button></div>
+    {% if stale %}
+      <a href="/admin/site">Reload vessel settings</a>
+    {% else %}
+      <label class="check"><input type="checkbox" name="publish" value="yes" required>I want all users to sign the new version.</label>
+      <div><button>Change vessel name</button></div>
+    {% endif %}
   </form>
 {% endcall %}

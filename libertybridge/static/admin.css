@@ -1,0 +1,113 @@
+/* Section navigation */
+.console .wrap { width: min(1220px, 94%); }
+.admin-layout {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(24px, 3vw, 42px);
+}
+.admin-nav { display: grid; gap: 26px; }
+.admin-nav .eyebrow { margin: 4px 13px 9px; color: var(--muted); font-size: 11px; }
+.admin-nav a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 11px 13px;
+  border-radius: var(--radius-control);
+  font-size: 15px;
+  color: var(--ink);
+}
+.admin-nav a:hover, .admin-nav a[aria-current] {
+  color: var(--sea);
+  text-decoration: none;
+  background: var(--soft);
+}
+.admin-nav a[aria-current] { box-shadow: inset 3px 0 currentColor; }
+.pending-count {
+  min-width: 1.65em;
+  margin-left: auto;
+  border-radius: 99px;
+  padding: 0 .4em;
+  text-align: center;
+  background: var(--action);
+  color: var(--on-action);
+  font-size: var(--text-label);
+  line-height: 1.65;
+}
+.menu-toggle { display: none; }
+@media (min-width: 1121px) and (min-height: 650px) {
+  .admin-layout aside { position: sticky; top: 24px; }
+}
+@media (max-width: 1120px) {
+  .console .wrap { width: 92%; }
+  .admin-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .menu-toggle { display: flex; width: 100%; justify-content: space-between; }
+  .menu-toggle:not([hidden])[aria-expanded=false] + .admin-nav { display: none; }
+  .admin-nav {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    align-items: start;
+    margin-top: 10px;
+  }
+}
+@media (max-width: 650px) {
+  .admin-nav { grid-template-columns: minmax(0, 1fr); }
+  .admin-nav > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .admin-nav .eyebrow { grid-column: 1/-1; }
+  .admin-nav a { padding: 10px; font-size: var(--text-small); }
+}
+
+/* Page title and optional add form */
+.page-heading { display: flow-root; margin-bottom: 20px; }
+.page-heading h1 { float: left; line-height: var(--control-height); margin: 0; }
+.page-heading > details > summary { display: flex; width: max-content; margin-left: auto; }
+.page-heading > details > summary::-webkit-details-marker { display: none; }
+.page-heading > details > summary span { font-size: 20px; line-height: 1; }
+.page-heading > details[open] > summary span { transform: rotate(45deg); }
+.page-heading .panel { clear: both; }
+@media (max-width: 455px) {
+  .page-heading h1 { float: none; line-height: 1.18; }
+  .page-heading > details > summary { width: 100%; margin-top: var(--panel-gap); }
+}
+
+/* Shared review link and expandable row content */
+#review-banner:empty { display: none; }
+.pending-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  padding: 15px 21px;
+  border-radius: var(--radius-inset);
+}
+.pending-banner strong { color: var(--ink); }
+.pending-banner > span { font-size: var(--text-small); }
+.pending-banner:hover { background: var(--soft); text-decoration: none; }
+.pending-banner:hover > span { text-decoration: underline; }
+@media (max-width: 600px) {
+  .pending-banner { padding: 14px 16px; }
+}
+.row-detail { flex-basis: 100%; min-width: 0; }
+.row-detail form { max-width: 36rem; }
+.row-detail code { overflow-wrap: anywhere; }
+
+/* The same service editor is used for additions and updates. */
+.service-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 18px; }
+.service-row > .actions { grid-column: 2; grid-row: 1 / span 2; align-items: center; }
+.service-row > :is(small, details) { grid-column: 1; min-width: 0; }
+.service-row:has(details[open]) { grid-template-columns: minmax(0, 1fr); }
+.service-row:has(details[open]) > .actions { grid-column: 1; grid-row: auto; }
+.service-row > .service-editor { grid-column: 1 / -1; margin-top: 15px; }
+@media (max-width: 740px) {
+  .service-row { grid-template-columns: minmax(0, 1fr); }
+  .service-row > .actions { grid-column: 1; grid-row: auto; gap: 10px; margin-top: 9px; }
+  .service-row > .actions button { font-size: var(--text-small); }
+}
+.service-row > .form-result { margin-top: 8px; padding-block: 8px; }
+.service-row > .form-result strong { display: inline; margin-right: 10px; }
+@media (max-width: 580px) {
+  .service-row > .form-result strong { display: block; }
+}

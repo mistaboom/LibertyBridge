@@ -10,7 +10,7 @@
   {% set draft = policy_form if retry and not policy_delete else policy %}
   {% set stale = retry and draft.revision != policy.revision %}
   {% set anchor = 'edit-policy-' ~ policy.id if policy.id else 'new-policy' %}
-  <form class="stack policy-editor" method="post" action="/admin/alerts#{{anchor}}" data-policy-editor
+  <form class="stack policy-editor" method="post" action="/admin/alerts#{{anchor}}" data-policy-editor{% if policy.id %} data-preserve{% endif %}
         data-refresh="policy-directory admin-tabs" data-saved="Policy saved"{% if not policy.id %} data-reset-on-save{% endif %}>
     {{policy_key(draft)}}
     <div class="pair">
@@ -77,12 +77,16 @@
   {% if policy.id %}
     <details{% if retry and policy_delete %} open{% endif %}>
       <summary class="warning">Delete policy</summary>
-      <form class="stack" method="post" action="/admin/alerts#{{anchor}}" data-saved="Policy deleted">
-        {{policy_key(policy)}}
-        <small>Deleting this policy stops future alerts. Existing alerts stay in history until they expire.</small>
-        <label class="check"><input type="checkbox" name="confirm" value="yes" required>Delete {{policy.name}}</label>
-        <div class="actions"><button class="danger" name="action" value="delete">Delete policy</button></div>
-      </form>
+      {% if retry and policy_delete and delete_stale %}
+        <a href="/admin/alerts#{{anchor}}">Reload policies before deleting</a>
+      {% else %}
+        <form class="stack" method="post" action="/admin/alerts#{{anchor}}" data-saved="Policy deleted">
+          {{policy_key(policy)}}
+          <small>Deleting this policy stops future alerts. Existing alerts stay in history until they expire.</small>
+          <label class="check"><input type="checkbox" name="confirm" value="yes" required>Delete {{policy.name}}</label>
+          <div class="actions"><button class="danger" name="action" value="delete">Delete policy</button></div>
+        </form>
+      {% endif %}
       {% if retry and policy_delete %}
         {% call feedback('Check policy deletion', 'delete-error') %}{{policy_error}}{% endcall %}
       {% endif %}

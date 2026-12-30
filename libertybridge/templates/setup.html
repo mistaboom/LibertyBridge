@@ -1,29 +1,44 @@
-{% extends "base.html" %}{% block title %}Password setup{% endblock %}
+{% extends "base.html" %}
 {% from "identity.html" import username_field, password_fields %}
 {% from "feedback.html" import feedback %}
 {% from "sections.html" import disclosure %}
-{% block body %}<div class="narrow"><a class="back" href="/">← Back to sign-in</a><h1>Set or reset password</h1>
-<p>Forgot your password? Request a reset and show your ID to an administrator in person. New users can <a href="/join">create an account without a code</a>.</p>
-<div id="reset-request" data-refresh="reset-request">
-  {% if requested %}
-    <p class="notice" role="status">If the username belongs to an eligible crew account, the request is in the administrators’ inbox. Bring your ID to an administrator for a one-time code.</p>
-  {% endif %}
-  {% call disclosure('Request a password reset', opened=request_error is defined) %}
-    <form method="post" action="/setup" class="stack" data-saved="Bring your ID to an administrator">
-      {{action("request")}}
-      {{username_field(value=username|default(''))}}
-      <small>This sends a request to the administrators. Your password stays the same until you use a code.</small>
-      <button>Request reset</button>
+{% block title %}Set or reset password{% endblock %}
+
+{% block body %}
+  <div class="narrow">
+    <a class="back" href="/">← Back to sign-in</a>
+    <h1>Set or reset password</h1>
+    <p>Forgot your password? Request a reset and show your ID to an administrator in person. New users can <a href="/join">create an account without a code</a>.</p>
+    <div id="reset-request" data-refresh="reset-request">
+      {% if requested %}
+        <p class="notice success" role="status">If the username belongs to an eligible crew account, the request is in the administrators’ inbox. Bring your ID to an administrator for a one-time code.</p>
+      {% endif %}
+      {% call disclosure('Request a password reset', opened=request_error is defined) %}
+        <form method="post" action="/setup" class="stack" data-saved="Bring your ID to an administrator">
+          {{action("request")}}
+          {{username_field(value=username|default(''))}}
+          <small>This sends a request to the administrators. Your password stays the same until you use a code.</small>
+          <button>Request reset</button>
+        </form>
+        {% if request_error is defined %}
+          {% call feedback('Check this request', 'request-error') %}{{request_error}}{% endcall %}
+        {% endif %}
+      {% endcall %}
+    </div>
+    <form method="post" action="/setup" class="panel stack">
+      {{csrf()}}
+      <h2>Use a one-time code</h2>
+      {% if setup_error is defined %}
+        {% call feedback('Check password setup', 'setup-error') %}{{setup_error}}{% endcall %}
+        <small>Re-enter your code and both password fields.</small>
+      {% endif %}
+      {{username_field(value=setup_username|default(''))}}
+      <label>Setup code
+        <input name="code" required maxlength="32" autocomplete="one-time-code" placeholder="XXXX-XXXX-XXXX-XXXX">
+      </label>
+      {{password_fields('New password')}}
+      <small>Setting a password signs out your other devices. Your allowance and current usage stay the same.</small>
+      <button>Set password and sign in</button>
     </form>
-    {% if request_error is defined %}
-      {% call feedback('Check this request', 'request-error') %}{{request_error}}{% endcall %}
-    {% endif %}
-  {% endcall %}
-</div>
-<form method="post" action="/setup" class="panel stack">{{csrf()}}
-<h2>Use a one-time code</h2>
-{{username_field()}}
-<label>Setup code<input name="code" required maxlength="32" autocomplete="one-time-code" placeholder="XXXX-XXXX-XXXX-XXXX"></label>
-{{password_fields('New password')}}
-<small>Setting a password signs out your other devices. Your allowance and current usage stay the same.</small>
-<button>Set password and sign in</button></form></div>{% endblock %}
+  </div>
+{% endblock %}

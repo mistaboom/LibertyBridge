@@ -6,6 +6,8 @@ import unittest
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from isolated_state import fresh_state
+
 from libertybridge import attribution, live_meter, manual_devices, pace, state, traffic
 from libertybridge import traffic_runtime as runtime
 
@@ -17,9 +19,7 @@ PORTS = runtime.Ports("lan", "wan", (), "10.0.0.1")
 
 class AccountingTests(unittest.TestCase):
     def setUp(self):
-        work = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=work))
-        state.init()
+        fresh_state(self)
         with state.database(write=True) as db:
             db.execute("INSERT INTO policy VALUES(1,'network','10.0.0.0/24','Lab')")
             db.execute("INSERT INTO policy VALUES(2,'infrastructure',?,'Server')", (SERVER[1],))

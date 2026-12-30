@@ -1,20 +1,25 @@
 """Exercise the maintenance transaction against disposable meter data."""
 
-import os
 import unittest
 from datetime import UTC, datetime, timedelta
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
-from libertybridge import accounts, admins, collector, live_meter, policy_events, state, traffic, usage_reset
+from isolated_state import writable_database
+
+from libertybridge import (
+    accounts,
+    admins,
+    collector,
+    live_meter,
+    policy_events,
+    state,
+    traffic,
+    usage_reset,
+)
 
 
 class UsageResetTests(unittest.TestCase):
     def setUp(self):
-        work = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=work))
-        state.init()
-        self.db = self.enterContext(state.database(write=True))
+        self.db = writable_database(self)
 
     def test_reset_all_cycles_preserves_accounts_and_meter_can_resume(self):
         db = self.db

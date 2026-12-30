@@ -90,6 +90,16 @@ def load_services(encoded):
     return [_service(item, allow_http=True) for item in json.loads(encoded)]
 
 
+def service_index(items, form):
+    """Return an editable destination only while the reviewed row still matches."""
+    index = next((i for i in range(len(items)) if str(i) == form.get("index")), None)
+    if index is not None and all(
+        items[index][field] == form.get("previous_" + field) for field in _FIELDS
+    ):
+        return index
+    return None
+
+
 def edit_services(current, form):
     """Apply one edit without changing the original list. Return storage-ready JSON."""
     items = list(current)
@@ -97,10 +107,8 @@ def edit_services(current, form):
     if op not in ("add", "edit", "remove", "up", "down"):
         raise ValueError("Choose a service action.")
     if op != "add":
-        index = next((i for i in range(len(items)) if str(i) == form.get("index")), None)
-        if index is None or any(
-            items[index][field] != form.get("previous_" + field) for field in _FIELDS
-        ):
+        index = service_index(items, form)
+        if index is None:
             raise ValueError("The service list changed. Reload it before trying again.")
     if op in ("add", "edit"):
         entry = _service(form, allow_http=form.get("allow_http") == "yes")

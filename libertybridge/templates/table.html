@@ -1,25 +1,66 @@
-{% macro directory_heading(title, item, target, opened=false) %}
-<div class="directory-heading">
-  <h1>{{title}}</h1>
-  <details id="{{target}}"{% if opened %} open{% endif %}>
-    <summary class="button" aria-label="Add {{item|lower}}"><span aria-hidden="true">+</span> {{item}}</summary>
-    <div class="panel stack">{{caller()}}</div>
-  </details>
-</div>
-{% endmacro %}
-
-{% macro search(label, placeholder) %}
+{# Each page supplies its own rows and editors. #}
+{% macro search(label, placeholder, id='') %}
 <label>{{label}}
-  <input type="search" data-query placeholder="{{placeholder}}" autocomplete="off">
+  <input type="search"{% if id %} id="{{id}}" aria-label="{{label}}"{% endif %} data-query placeholder="{{placeholder}}" autocomplete="off">
 </label>
 {% endmacro %}
 
-{% macro column(key, label, numeric=false, order=none, lexical=false) %}
-<th scope="col" {% if order %}aria-sort="{{order}}"{% endif %} {% if numeric %}class="numeric"{% endif %}>
-  <button type="button" data-sort="{{key}}" {% if numeric %}data-numeric{% elif lexical %}data-lexical{% endif %} disabled>
-    {{label}}<span aria-hidden="true"></span>
-  </button>
-</th>
+{% macro filter(label, name, all_label, options, selected='') %}
+<label>{{label}}
+  <select name="{{name}}" data-filter autocomplete="off">
+    <option value="">{{all_label}}</option>
+    {% for option in options %}
+      <option value="{{option[0]}}"{% if option[0] == selected %} selected{% endif %}
+              {% if option[2] is defined %}data-empty-text="{{option[2]}}"{% endif %}
+              {% if option[3] is defined %}data-field="{{option[3]}}"{% endif %}>{{option[1]}}</option>
+    {% endfor %}
+  </select>
+</label>
+{% endmacro %}
+
+{% macro summary(total, noun, plural, shown=none, reset_url='', filtered=false) %}
+  <small role="status"><b data-count>{{total if shown is none else shown}}</b> of {{total}} {{noun if total == 1 else plural}}</small>
+  {% if caller is defined %}{{caller()}}{% endif %}
+  {% if reset_url %}
+    <a href="{{reset_url}}" data-reset{% if not filtered %} hidden{% endif %}>Show all</a>
+  {% else %}
+    <button type="button" class="link" data-reset hidden>Show all</button>
+  {% endif %}
+{% endmacro %}
+
+{% macro list_tools(label, placeholder, total, noun, plural, id='') %}
+<div class="table-tools table-summary" hidden>
+  {{search(label, placeholder, id)}}
+  <div class="line">{{summary(total, noun, plural)}}</div>
+</div>
+{% endmacro %}
+
+{% macro directory(label, fields, columns, draft_message='Hidden rows have unsaved changes.', search_id=false, panel=true) %}
+<div class="{{'panel ' if panel else ''}}directory" data-table data-search-fields="{{fields}}"{% if search_id %} data-search-id{% endif %} role="region" aria-label="{{label}}">
+  {{caller('tools')}}
+  <div class="line" data-drafts hidden>
+    <small role="status">{{draft_message}}</small>
+    <button type="button" class="link" data-discard>Discard hidden edits</button>
+  </div>
+  <table class="data-table" aria-label="{{label}}">
+    <thead><tr>
+      {% for key, title, kind, order in columns %}
+        <th scope="col"{% if order %} aria-sort="{{order}}"{% endif %}{% if kind == 'numeric' %} class="numeric"{% endif %}>
+          <button type="button" data-sort="{{key}}"{% if kind %} data-{{kind}}{% endif %} disabled>
+            {{title}}<span aria-hidden="true"></span>
+          </button>
+        </th>
+      {% endfor %}
+      <th scope="col" class="action-heading">Actions</th>
+    </tr></thead>
+    {{caller('rows')}}
+  </table>
+  {{caller('after')}}
+</div>
+{% endmacro %}
+
+{% macro empty(message, shown, initial='') %}
+<p data-empty data-default="{{message}}"{% if shown %} hidden{% endif %}>{{initial or message}}</p>
 {% endmacro %}
 
 {% macro expand(label, target, description, primary=false) %}
@@ -31,7 +72,7 @@
 
 {# Controls stay visible until the table script enables the toggle. #}
 {% macro details(target, columns) %}
-<tr id="{{target}}" class="expanded"><td colspan="{{columns}}">
+<tr id="{{target}}" class="expanded"><td colspan="{{columns|length + 1}}">
   <div class="stack table-actions">{{caller()}}</div>
 </td></tr>
 {% endmacro %}

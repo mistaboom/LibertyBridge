@@ -1,43 +1,22 @@
+{% from "table.html" import directory, search, filter, summary, expand, details, empty %}
 <div id="policy-directory" data-refresh="policy-directory admin-tabs">
   {% if policy_error and not adding and policy_form.id|string not in policies|map(attribute='id')|map('string') %}
     {% call feedback('Check this policy', 'policy-error') %}{{policy_error}}{% endcall %}
   {% endif %}
-  <section class="panel directory" data-table data-search-fields="name sources" aria-label="Alert policies">
-    <div class="table-tools" hidden>
-      {{search("Search policies", "Name or list")}}
-      <label>Status
-        <select name="status" data-filter autocomplete="off">
-          <option value="">All statuses</option>
-          <option value="enabled">Enabled</option>
-          <option value="disabled">Disabled</option>
-        </select>
-      </label>
-      <label>Match rule
-        <select name="rule" data-filter autocomplete="off">
-          <option value="">All rules</option>
-          <option value="all">All lists</option>
-          <option value="any">Any list</option>
-          <option value="minimum">At least</option>
-        </select>
-      </label>
-    </div>
-    <div class="line table-summary">
-      <small role="status"><b data-count>{{policies|length}}</b> of {{policies|length}} {{'policy' if policies|length==1 else 'policies'}}</small>
-      <button type="button" class="link" data-reset hidden>Show all</button>
-    </div>
-    <div class="line" data-drafts hidden>
-      <small role="status">Hidden policies have unsaved changes.</small>
-      <button type="button" class="link" data-discard>Discard hidden edits</button>
-    </div>
-    <table class="data-table" aria-label="Policies">
-      <thead><tr>
-        {{column("name", "Name", order="ascending")}}
-        {{column("status", "Status")}}
-        {{column("lists", "Lists", numeric=true)}}
-        {{column("rule", "Match rule")}}
-        {{column("domains", "Domains", numeric=true)}}
-        <th scope="col" class="action-heading">Actions</th>
-      </tr></thead>
+  {% set columns = [
+    ('name', 'Name', '', 'ascending'), ('status', 'Status', '', ''), ('lists', 'Lists', 'numeric', ''),
+    ('rule', 'Match rule', '', ''), ('domains', 'Domains', 'numeric', '')
+  ] %}
+  {% call(part) directory("Policies", "name sources", columns) %}
+    {% if part == 'tools' %}
+      <div class="table-tools" hidden>
+        {{search("Search policies", "Name or list")}}
+        {{filter('Status', 'status', 'All statuses', [('enabled', 'Enabled'), ('disabled', 'Disabled')])}}
+        {{filter('Match rule', 'rule', 'All rules', [
+          ('all', 'All lists'), ('any', 'Any list'), ('minimum', 'At least')])}}
+      </div>
+      <div class="line table-summary">{{summary(policies|length, 'policy', 'policies')}}</div>
+    {% elif part == 'rows' %}
       {% for policy in policies|sort(attribute='name') %}
         {% set c = policy.coverage %}
         {% set status = 'enabled' if policy.enabled else 'disabled' %}
@@ -52,16 +31,16 @@
               {% elif c.count is none %}<small>Check lists</small>{% endif %}
             </th>
             <td class="state"><span class="tag">{{status|capitalize}}</span></td>
-            <td class="numeric policy-lists">{{c.sources|length}}</td>
+            <td class="numeric policy-lists" data-label="Lists">{{c.sources|length}}</td>
             <td class="policy-rule">{{'At least ' ~ policy.minimum if policy.rule=='minimum' else 'All lists' if policy.rule=='all' else 'Any list'}}</td>
-            <td class="numeric policy-domains">{{'{:,}'.format(c.count) if c.count is not none else '—'}}</td>
+            <td class="numeric policy-domains" data-label="Domains">{{'{:,}'.format(c.count) if c.count is not none else '—'}}</td>
             <td class="record-controls">{{expand("Manage", "edit-policy-" ~ policy.id, "policy-name-" ~ policy.id)}}</td>
           </tr>
-          {% call details("edit-policy-" ~ policy.id, 6) %}{{editor(policy, editing)}}{% endcall %}
+          {% call details("edit-policy-" ~ policy.id, columns) %}{{editor(policy, editing)}}{% endcall %}
         </tbody>
       {% endfor %}
-    </table>
-    {% set empty = 'No policies match these filters.' if policies else 'Use + Policy to create your first alert policy.' %}
-    <p data-empty data-default="{{empty}}"{% if policies %} hidden{% endif %}>{{empty}}</p>
-  </section>
+    {% else %}
+      {{empty('No policies match these filters.' if policies else 'Use + Policy to create your first alert policy.', policies)}}
+    {% endif %}
+  {% endcall %}
 </div>

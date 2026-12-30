@@ -6,8 +6,9 @@ from dataclasses import asdict
 from ipaddress import ip_address, ip_network
 
 from . import appliance, portal
-from .accounts import Problem, capacity, check, text
 from .billing import Plan
+from .data_amounts import capacity
+from .identity import Problem, check, text
 from .ipconfig import IPConfig
 from .network import canonical_mac, canonical_network
 from .site import edit_services

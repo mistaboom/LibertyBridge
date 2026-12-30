@@ -1,15 +1,20 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>{% block title %}Crew portal{% endblock %} · LibertyBridge</title>
-<link rel="icon" href="/static/mark.svg"><link rel="stylesheet" href="/static/app.css">
-<script src="/static/app.js" defer></script><script src="/static/forms.js" defer></script>
+<link rel="icon" href="/static/mark.svg">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/refresh.js" defer></script>
+<script src="/static/app.js" defer></script>
+<script src="/static/forms.js" defer></script>
 {% set operator = session.operator and not crew_only %}
 {% set monitoring = traffic is defined and traffic.enabled %}
 {% if operator and monitoring %}
-<link rel="stylesheet" href="/static/traffic.css"><script src="/static/traffic.js" defer></script>
+<link rel="stylesheet" href="/static/traffic.css">
+<script src="/static/traffic.js" defer></script>
 {% endif %}
 {% block assets %}{% endblock %}
 </head>

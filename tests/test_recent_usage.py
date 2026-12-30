@@ -1,12 +1,11 @@
 """Short-lived warning totals in a disposable ledger, without live counters."""
 
-import os
 import sqlite3
 import unittest
 from datetime import UTC, datetime, timedelta
-from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from isolated_state import writable_database
 from test_live_meter import DEVICE, SERVER
 
 from libertybridge import (
@@ -27,10 +26,7 @@ GUEST = (7, "00:00:00:00:00:05", "10.0.0.5")
 
 class RecentUsageTests(unittest.TestCase):
     def setUp(self):
-        work = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=work))
-        state.init()
-        db = self.db = self.enterContext(state.database(write=True))
+        db = self.db = writable_database(self)
         db.execute("INSERT INTO policy VALUES(1,'network','10.0.0.0/24','Lab')")
         db.execute("INSERT INTO policy VALUES(2,'infrastructure',?,'Server')", (SERVER[1],))
         self.policy = traffic.policy(db)

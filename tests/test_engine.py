@@ -1,11 +1,11 @@
 """Accounting and lab controller tests without any kernel or network access."""
 
-import os
 import unittest
 from dataclasses import replace
 from datetime import datetime
-from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+
+from isolated_state import fresh_state
 
 from libertybridge import collector, samples, state
 from libertybridge.engine import Engine, Reading
@@ -84,9 +84,7 @@ class RuleTests(unittest.TestCase):
 
 class EngineTests(unittest.TestCase):
     def setUp(self):
-        work = self.enterContext(TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=work))
-        state.init()
+        fresh_state(self)
         self.backend = Mock()
         self.engine = Engine(self.backend)
 

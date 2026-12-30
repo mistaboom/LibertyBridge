@@ -1,20 +1,34 @@
 {% from "feedback.html" import feedback %}
-<div class="line"><h2>Internet access agreement</h2><a href="/terms.pdf" target="_blank">PDF · v{{terms.version}}</a></div>
+{% set correcting = signature_error is defined %}
+<div class="line">
+  <h2>Internet access agreement</h2>
+  <a href="/terms.pdf" target="_blank">PDF · v{{terms.version}}</a>
+</div>
 <div class="terms">{{terms.body}}</div>
 <input type="hidden" name="version" value="{{terms.version}}">
-{% set correcting = signature_error is defined %}
-<label class="check"><input type="checkbox" name="agree" value="yes" required{% if correcting %} checked{% endif %}>I have read and agree to these terms.</label>
-<fieldset><legend>Signature</legend><div class="actions">
-<label class="check"><input type="radio" name="method" value="typed" checked>Type name</label>
-<label class="check" hidden id="draw-option"><input type="radio" name="method" value="drawn">Draw signature</label></div>
-<input aria-label="Typed signature" type="text" name="typed" value="{{typed|default('')}}" required maxlength="80" autocomplete="off" placeholder="First, middle if entered, and last name"
-       data-signer="{{user.full_name if user else ''}}"{% if correcting %} aria-describedby="signature-error" aria-invalid="true" autofocus{% endif %}>
-{% call feedback("Check your signature", "signature-error", not correcting) %}
-  {{signature_error|default("Type your name exactly as shown below.")}}
-  <b id="required-name">{% if correcting %}{{user.full_name if user else profile.full_name}}{% endif %}</b>
-{% endcall %}
-<div hidden id="draw"><canvas width="1050" height="350" tabindex="-1" aria-label="Signature pad"></canvas>
-{% call feedback("Draw your signature", "draw-error", true) %}
-  Drag in the box to make a line or choose Type name.
-{% endcall %}
-<input type="hidden" name="drawn"><button class="link" id="clear" type="button">Clear signature</button></div></fieldset>
+<label class="check">
+  <input type="checkbox" name="agree" value="yes" required{% if correcting %} checked{% endif %}>
+  I have read and agree to these terms.
+</label>
+<fieldset>
+  <legend>Signature</legend>
+  <div class="actions">
+    <label class="check"><input type="radio" name="method" value="typed" checked>Type name</label>
+    <label class="check" hidden id="draw-option"><input type="radio" name="method" value="drawn">Draw signature</label>
+  </div>
+  <input aria-label="Typed signature" type="text" name="typed" value="{{typed|default('')}}" required
+         maxlength="80" autocomplete="off" placeholder="First, middle if entered, and last name"
+         data-signer="{{user.full_name if user else ''}}"{% if correcting %} aria-describedby="signature-error" aria-invalid="true" autofocus{% endif %}>
+  {% call feedback("Check your signature", "signature-error", not correcting) %}
+    {{signature_error|default("Type your name exactly as shown below.")}}
+    <b id="required-name">{% if correcting %}{{user.full_name if user else profile.full_name}}{% endif %}</b>
+  {% endcall %}
+  <div hidden id="draw">
+    <canvas width="1050" height="350" tabindex="-1" aria-label="Signature pad"></canvas>
+    {% call feedback("Draw your signature", "draw-error", true) %}
+      Drag in the box to make a line or choose Type name.
+    {% endcall %}
+    <input type="hidden" name="drawn">
+    <button class="link" id="clear" type="button">Clear signature</button>
+  </div>
+</fieldset>
