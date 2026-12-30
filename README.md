@@ -1,6 +1,6 @@
 # LibertyBridge
 
-LibertyBridge 0.22 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
+LibertyBridge 0.23 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
 
 [Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Policy alerts preview](docs/policy-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Stress tests](docs/performance.md) · [Inline deployment plan](docs/inline.md)
 

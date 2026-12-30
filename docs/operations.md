@@ -226,7 +226,7 @@ Schema 16 preserves verified links, existing usage, signatures, and settings. In
 
 **Schema 19 (0.22)** creates the editable alert policies and preserves existing pending and reviewed alerts. Earlier reviews have no individual note, reviewer or timestamp on the alert. Existing agreements and signatures stay unchanged. Install the portal, monitor and catalog worker together. The installer adds a list request directory and a systemd path unit so the web portal can request downloads without accessing external sites.
 
-**Schema 20** moves each selected blocklist into the policy’s URL field and keeps existing URLs and manual entries. Each existing policy starts at the former 64 KiB threshold. Earlier alerts and review notes stay unchanged. Reload editors that were open during the upgrade. Update the portal, monitor and list updater together.
+**Schema 20 (0.23)** moves each selected blocklist into the policy’s URL field and keeps existing URLs and manual entries. Each existing policy starts at the former 64 KiB threshold. Earlier alerts and review notes stay unchanged. Reload editors that were open during the upgrade. Update the portal, monitor and list updater together.
 
 For a portal-only update on a configured workstation, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 
