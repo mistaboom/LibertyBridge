@@ -11,7 +11,7 @@
   <p class="notice caution">Traffic monitor offline. Only saved readings appear here.</p>
 {% endif %}
 {% call disclosure("Plan allocation", meta=active ~ " active account" ~ ("" if active==1 else "s")) %}
-  <div class="grid">
+  <div class="grid readings">
     <div class="line">Planned users <b>{{plan.users}}</b></div>
     <div class="line">Standard allowance <b>{{plan.allowance_bytes|volume}}</b></div>
     <div class="line">Reserved <b>{{plan.reserve_bytes|volume}}</b></div>

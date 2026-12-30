@@ -57,7 +57,7 @@
     <small>Saving updates allowances and cycle dates immediately. Reset times follow the provider’s clock.</small>
     <button>Save data plan</button>
   </section>
-  <section class="panel stack" id="plan-summary">
+  <section class="panel stack readings" id="plan-summary">
     {% if settings_error is defined %}<small>These amounts reflect the saved plan.</small>{% endif %}
     <div class="eyebrow">Standard allowance per person</div>
     <output class="number" id="per-user">{{plan.allowance_bytes|gb}} GB</output>

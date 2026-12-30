@@ -1,13 +1,13 @@
 {# Each page supplies its own rows and editors. #}
 {% macro search(label, placeholder, id='') %}
 <label>{{label}}
-  <input type="search"{% if id %} id="{{id}}" aria-label="{{label}}"{% endif %} data-query placeholder="{{placeholder}}" autocomplete="off">
+  <input type="search"{% if id %} id="{{id}}" aria-label="{{label}}"{% endif %} data-query data-poll-focus="query" placeholder="{{placeholder}}" autocomplete="off">
 </label>
 {% endmacro %}
 
 {% macro filter(label, name, all_label, options, selected='') %}
 <label>{{label}}
-  <select name="{{name}}" data-filter autocomplete="off">
+  <select name="{{name}}" data-filter data-poll-focus="filter-{{name}}" autocomplete="off">
     <option value="">{{all_label}}</option>
     {% for option in options %}
       <option value="{{option[0]}}"{% if option[0] == selected %} selected{% endif %}
@@ -19,7 +19,7 @@
 {% endmacro %}
 
 {% macro summary(total, noun, plural, shown=none, reset_url='', filtered=false) %}
-  <small role="status"><b data-count>{{total if shown is none else shown}}</b> of {{total}} {{noun if total == 1 else plural}}</small>
+  <small role="status" tabindex="-1" data-poll-focus="results"><b data-count>{{total if shown is none else shown}}</b> of {{total}} {{noun if total == 1 else plural}}</small>
   {% if caller is defined %}{{caller()}}{% endif %}
   {% if reset_url %}
     <a href="{{reset_url}}" data-reset{% if not filtered %} hidden{% endif %}>Show all</a>
@@ -43,10 +43,10 @@
     <button type="button" class="link" data-discard>Discard hidden edits</button>
   </div>
   <table class="data-table" aria-label="{{label}}">
-    <thead><tr>
+    <thead><tr data-sort-label="Sort by">
       {% for key, title, kind, order in columns %}
         <th scope="col"{% if order %} aria-sort="{{order}}"{% endif %}{% if kind == 'numeric' %} class="numeric"{% endif %}>
-          <button type="button" data-sort="{{key}}"{% if kind %} data-{{kind}}{% endif %} disabled>
+          <button type="button" data-sort="{{key}}" data-poll-focus="sort-{{key}}"{% if kind %} data-{{kind}}{% endif %} disabled>
             {{title}}<span aria-hidden="true"></span>
           </button>
         </th>
@@ -65,7 +65,7 @@
 
 {% macro expand(label, target, description, primary=false) %}
 <button type="button" class="{{'' if primary else 'secondary'}}" hidden
-        data-expand aria-describedby="{{description}}" aria-controls="{{target}}" aria-expanded="false">
+        data-expand data-poll-focus="{{target}}" aria-describedby="{{description}}" aria-controls="{{target}}" aria-expanded="false">
   {{label}}
 </button>
 {% endmacro %}

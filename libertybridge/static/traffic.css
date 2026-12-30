@@ -29,7 +29,7 @@
   background: var(--surface);
   border: 1px solid var(--line);
   padding: 9px;
-  border-radius: 16px;
+  border-radius: var(--radius-panel);
   box-shadow: 0 14px 36px #10344626;
 }
 .mode-option {
@@ -45,7 +45,9 @@
   border: none;
 }
 .mode-option.selected { background: var(--mist); color: var(--accent); }
-.mode-option .tag { flex: none; }
+.mode-option.selected .mode-label { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: center; }
+.mode-option .tag { margin-left: auto; }
+.mode-option.selected small { flex-basis: 100%; }
 .mode-option[aria-disabled] { color: var(--muted); }
 .mode-options :is(button, summary).mode-option:hover, .mode-options details[open] {
   background: var(--mist);
@@ -67,10 +69,10 @@
   margin: 20px 0;
 }
 .traffic-totals dt, .traffic-totals a { font-size: var(--text-small); color: var(--muted); }
-.traffic-totals a { color: var(--sea); }
+.traffic-totals a { color: var(--sea); padding-block: 10px; }
 .traffic-totals dd {
   margin: 4px 0 0;
-  font-size: clamp(18px, 1.8vw, 21px);
+  font-size: clamp(16px, 2.5vw, 21px);
   font-weight: 700;
   letter-spacing: -.025em;
   font-variant-numeric: tabular-nums;
@@ -80,15 +82,26 @@
   padding-top: 10px;
   margin-top: 10px;
 }
+.traffic-totals > .line + small { margin-top: 8px; }
 .service-summary[open] { width: 100%; }
 @media (max-width: 850px) {
-  #traffic-control { max-width: none; flex: 1; }
+  #traffic-control { max-width: none; flex: 1; min-width: 0; }
   .mode-options { left: 0; right: auto; }
 }
-@media (max-width: 640px) {
+@media (max-width: 710px) {
   .traffic-totals dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 390px) {
+@media (max-width: 430px) {
   .mode-switch { font-size: var(--text-caption); gap: 6px; padding-inline: 9px; }
   .mode-switch svg { width: 16px; }
+  .mode-option { padding: 10px; }
+  .mode-options details > form { padding: 0 10px 10px; }
+  .traffic-totals > .line:not(:first-child) { flex-direction: column; align-items: stretch; }
+}
+@media (max-height: 600px) {
+  .mode-options {
+    max-height: max(16rem, calc(100dvh - 80px));
+    overflow-y: auto;
+    scroll-padding-block: 8px;
+  }
 }

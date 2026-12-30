@@ -32,11 +32,13 @@
         {% call feedback('Check password setup', 'setup-error') %}{{setup_error}}{% endcall %}
         <small>Re-enter your code and both password fields.</small>
       {% endif %}
-      {{username_field(value=setup_username|default(''))}}
-      <label>Setup code
-        <input name="code" required maxlength="32" autocomplete="one-time-code" placeholder="XXXX-XXXX-XXXX-XXXX">
-      </label>
-      {{password_fields('New password')}}
+      <div class="grid">
+        {{username_field(value=setup_username|default(''))}}
+        <label>Setup code
+          <input name="code" required maxlength="32" autocomplete="one-time-code" placeholder="XXXX-XXXX-XXXX-XXXX">
+        </label>
+        {{password_fields('New password')}}
+      </div>
       <small>Setting a password signs out your other devices. Your allowance and current usage stay the same.</small>
       <button>Set password and sign in</button>
     </form>

@@ -11,7 +11,7 @@
 {% call disclosure('Software updates', id='software-updates', meta=summary,
                    opened=show_updates or busy or update_error is defined,
                    refresh='software-updates') %}
-  <div class="grid">
+  <div class="grid readings">
     <div class="line">Installed version <b>{{installed_version}}</b></div>
     {% if available %}
       <div class="line">Available version <b>{{update.version}}</b></div>

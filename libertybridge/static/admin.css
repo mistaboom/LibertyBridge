@@ -6,13 +6,20 @@
   align-items: start;
   gap: clamp(24px, 3vw, 42px);
 }
-.admin-nav { display: grid; gap: 26px; }
-.admin-nav .eyebrow { margin: 4px 13px 9px; color: var(--muted); font-size: 11px; }
+.admin-nav {
+  display: grid;
+  align-items: stretch;
+  gap: 16px;
+  --link-pad: 13px;
+}
+.nav-group + .nav-group { border-top: 1px solid var(--line); padding-top: 16px; }
+.nav-group .eyebrow { margin: 4px var(--link-pad) 8px; color: var(--muted); }
 .admin-nav a {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 11px 13px;
+  min-height: 44px;
+  padding: 8px var(--link-pad);
   border-radius: var(--radius-control);
   font-size: 15px;
   color: var(--ink);
@@ -25,6 +32,7 @@
 .admin-nav a[aria-current] { box-shadow: inset 3px 0 currentColor; }
 .pending-count {
   min-width: 1.65em;
+  white-space: nowrap;
   margin-left: auto;
   border-radius: 99px;
   padding: 0 .4em;
@@ -42,19 +50,45 @@
   .console .wrap { width: 92%; }
   .admin-layout { grid-template-columns: minmax(0, 1fr); gap: 18px; }
   .menu-toggle { display: flex; width: 100%; justify-content: space-between; }
+  .menu-toggle[aria-expanded=true] {
+    background: var(--soft);
+    border-radius: var(--radius-inset) var(--radius-inset) 0 0;
+  }
   .menu-toggle:not([hidden])[aria-expanded=false] + .admin-nav { display: none; }
   .admin-nav {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 12px;
-    align-items: start;
-    margin-top: 10px;
+    --link-pad: clamp(7px, 1.2vw, 12px);
+    gap: 10px;
+    padding: 12px 10px 10px;
+    background: var(--surface);
+    border: 1px solid var(--field);
+    border-radius: var(--radius-inset);
   }
+  .menu-toggle:not([hidden]) + .admin-nav {
+    border-top: 0;
+    border-radius: 0 0 var(--radius-inset) var(--radius-inset);
+  }
+  .nav-group {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    column-gap: 6px;
+  }
+  .nav-group + .nav-group { padding-top: 10px; }
+  .nav-group .eyebrow { grid-column: 1 / -1; margin-bottom: 5px; }
+  .admin-nav a { font-size: var(--text-small); }
 }
-@media (max-width: 650px) {
-  .admin-nav { grid-template-columns: minmax(0, 1fr); }
-  .admin-nav > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .admin-nav .eyebrow { grid-column: 1/-1; }
-  .admin-nav a { padding: 10px; font-size: var(--text-small); }
+@media (min-width: 560px) and (max-width: 1120px) {
+  .admin-nav {
+    grid-template-columns: repeat(2, minmax(max-content, 1fr)) 2fr;
+    padding-block: 14px;
+  }
+  .nav-group:not(:last-child) { grid-template-columns: minmax(0, 1fr); }
+  .nav-group + .nav-group {
+    border-top: 0;
+    padding-top: 0;
+    border-left: 1px solid var(--line);
+    padding-left: 10px;
+  }
 }
 
 /* Page title and optional add form */
@@ -94,17 +128,39 @@
 .row-detail form { max-width: 36rem; }
 .row-detail code { overflow-wrap: anywhere; }
 
+/* Keep a reading beside its label, or directly underneath when space runs out. */
+.readings .line { gap: 2px 12px; align-items: baseline; }
+.readings .line > b:last-child { margin-left: 0; text-align: left; }
+.readings.grid { gap: 14px 32px; }
+#allocation .pair:has(input[type=number]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(5.5rem, 25%);
+}
+#allocation .pair:has(input[type=time]) label:last-child { flex-basis: 9.5rem; }
+@media (max-width: 850px) {
+  .readings .line { font-size: var(--text-small); }
+}
+
 /* The same service editor is used for additions and updates. */
 .service-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 18px; }
 .service-row > .actions { grid-column: 2; grid-row: 1 / span 2; align-items: center; }
 .service-row > :is(small, details) { grid-column: 1; min-width: 0; }
 .service-row:has(details[open]) { grid-template-columns: minmax(0, 1fr); }
 .service-row:has(details[open]) > .actions { grid-column: 1; grid-row: auto; }
-.service-row > .service-editor { grid-column: 1 / -1; margin-top: 15px; }
 @media (max-width: 740px) {
   .service-row { grid-template-columns: minmax(0, 1fr); }
-  .service-row > .actions { grid-column: 1; grid-row: auto; gap: 10px; margin-top: 9px; }
-  .service-row > .actions button { font-size: var(--text-small); }
+  .service-row > .actions {
+    grid-column: 1;
+    grid-row: auto;
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    align-items: stretch;
+    gap: 8px;
+    margin-top: 9px;
+  }
+  .service-row > .actions button { font-size: var(--text-small); padding-inline: 5px; }
+  .service-row > .actions button:only-of-type { justify-self: start; width: auto; }
 }
 .service-row > .form-result { margin-top: 8px; padding-block: 8px; }
 .service-row > .form-result strong { display: inline; margin-right: 10px; }

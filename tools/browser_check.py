@@ -25,6 +25,7 @@ from libertybridge import (
     updates,
     web,
 )
+from tools.browser_layout import check_layout
 
 LAB_NETWORK = ip_network("10.0.0.0/24")
 
@@ -85,7 +86,7 @@ def check_manual_device_form(page):
     assert editor.get_by_label("Hardware MAC address").input_value() == "02:00:5E:00:53:AB"
     editor.get_by_label("Hardware MAC address").fill("00:00:5E:00:53:AB")
     error.wait_for(state="hidden")
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check_layout(page)
     editor.locator("summary").click()
     page.locator("#devices > summary").click()
 
@@ -188,7 +189,7 @@ def exercise_overview(page):
     assert page.locator(".pace-foot table").is_visible()
     assert page.get_by_role("columnheader", name="Difference").is_visible()
     assert not page.locator("#crew-preview").count()
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check_layout(page)
     page.set_viewport_size({"width": 1340, "height": 880})
     print("PASS  Administration navigation, recorded totals, keyboard and touch chart")
 
@@ -285,7 +286,7 @@ def check_policy_edit(page, source):
     assert urls.input_value() == duplicate
     check_url_lines(urls)
     assert fallback.locator("[name=threshold_kib]").input_value() == "50"
-    assert basic.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check_layout(basic)
     basic.close()
 
 
@@ -299,13 +300,18 @@ def exercise_policies(page):
     sources = urls.input_value().splitlines()
     assert len(sources) == 2 and all(url.startswith("https://") for url in sources)
     check_url_lines(urls)
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    rule = existing.locator("[name=rule]")
+    original = rule.input_value()
+    rule.select_option("minimum")
+    check_layout(page)
+    rule.select_option(original)
     name = existing.locator("[name=name]")
     name.fill("Unsaved edit")
     page.locator("[data-query]").fill("No such policy")
     assert page.locator("[data-empty]").is_visible()
     assert page.locator("[data-drafts]").is_visible()
     page.locator("[data-reset]").click()
+    assert page.locator(".table-summary [role=status]:focus").is_visible()
     assert name.input_value() == "Unsaved edit"
     editor = page.locator("#new-policy")
     editor.locator("summary").click()
@@ -318,7 +324,7 @@ def exercise_policies(page):
     threshold.fill("32")
     editor.locator("[name=manual]").fill("example.org")
     editor.locator("[data-policy-preview]").get_by_text("1 domain with this rule").wait_for()
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check_layout(page)
     editor.get_by_role("button", name="Save policy").click()
     page.locator(".policy-summary").filter(has_text="Example policy").wait_for()
     assert name.input_value() == "Unsaved edit"
@@ -362,7 +368,7 @@ def exercise_policies(page):
     alert.locator("summary").click()
     assert not alert.locator("[name=note]").input_value()
     alert.locator("[name=note]").fill("Checked in the lab")
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check_layout(page)
     confirm.click()
     alert.wait_for(state="detached")
     page.goto(url + "?history=1")
@@ -383,7 +389,7 @@ def exercise_inbox(page):
     panel = settings.locator("#warning-settings")
     assert not panel.evaluate("node => node.open")
     panel.locator("summary").click()
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check_layout(settings)
     assert panel.locator("[name=percent]").input_value() == "80"
     assert panel.locator("[name=minutes]").input_value() == "60"
     rapid = panel.locator("[name=rapid_gb]")
@@ -505,7 +511,7 @@ def exercise_rule_tables(page):
     edit.locator("button").tap()
     row.locator("[role=alert]").wait_for()
     assert edit.locator("[name=label]").input_value() == "Archive server"
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check_layout(page)
     address = "02:10:20:30:40:01"
     edit.locator("[name=address]").fill(address)
     edit.locator("button").tap()
@@ -650,6 +656,50 @@ def exercise_account_editor(page, password):
     )
 
 
+def check_directory_navigation(page):
+    menu = page.locator(".menu-toggle")
+    nav = page.locator("#admin-tabs")
+    assert nav.is_hidden()
+    menu.tap()
+    assert nav.get_by_role("heading").all_text_contents() == ["Activity", "People", "Settings"]
+    check_layout(page)
+    target = page.locator(".pending-banner").get_attribute("href")
+    nav.locator('a[href="/admin/inbox"]').tap()
+    page.locator(f'main a[href="{target}"]').tap()
+    page.wait_for_url("**/people?status=pending")
+    assert not page.locator("input:focus").count()
+    page.locator("[data-reset]").tap()
+
+    # A phone keyboard can open even if a script immediately moves focus away.
+    page.evaluate("""() => {
+        window.enteredSearch = false;
+        document.addEventListener('focusin', e => {
+            if (e.target.matches('[data-query]')) window.enteredSearch = true;
+        });
+    }""")
+    page.locator(".pending-banner").tap()
+    page.wait_for_url("**/people?status=pending")
+    assert page.locator("[name=status]").input_value() == "pending"
+    results = page.locator(".table-summary [role=status]:focus")
+    assert results.is_visible()
+    page.locator("[data-reset]").tap()
+    assert results.is_visible() and page.evaluate("window.enteredSearch === false")
+
+    # Rotating the same phone should put both figures alongside the identity.
+    def positions():
+        return page.locator(".account-summary").first.evaluate(
+            """row => ['th', '.used', '.allowance', '.record-controls'].map(
+                key => row.querySelector(key).getBoundingClientRect().left)"""
+        )
+
+    name, used, allowance, actions = positions()
+    assert name == used == allowance < actions
+    page.set_viewport_size({"width": 844, "height": 390})
+    name, used, allowance, actions = positions()
+    assert name < used < allowance < actions
+    page.set_viewport_size({"width": 390, "height": 844})
+
+
 def exercise_accounts(page, password):
     badge = page.locator('.admin-nav a[href="/admin/people"] .pending-count')
     banner = page.locator("a.pending-banner")
@@ -667,11 +717,15 @@ def exercise_accounts(page, password):
     # Leave a filtered queue on a phone. An empty view should fill without
     # touching the page, including when the filter still has keyboard focus.
     queue = page.context.browser.new_page(
-        storage_state=page.context.storage_state(), viewport={"width": 390, "height": 844}
+        storage_state=page.context.storage_state(),
+        viewport={"width": 390, "height": 844},
+        has_touch=True,
+        is_mobile=True,
     )
     queue.set_default_timeout(5000)
     queue.clock.install()
     queue.goto(page.url)
+    check_directory_navigation(queue)
     manage = queue.locator('tbody[data-username="browser-check"]')
     manage.locator("[data-expand]").click()
     assert manage.get_by_text("Change my password").is_visible()
@@ -711,6 +765,15 @@ def exercise_accounts(page, password):
     assert queue.locator("select[name=status]").input_value() == "pending"
     assert queue.locator("select[name=quota]:focus").input_value() == "standard"
     assert queue.locator("th[aria-sort=ascending] [data-sort=username]").count() == 1
+    # Force a fresh document on the next check while the user selects text.
+    query = queue.locator("[data-query]")
+    query.focus()
+    query.evaluate("el => el.setSelectionRange(1, 3)")
+    queue.locator("[data-directory-revision]").evaluate("el => delete el.dataset.directoryRevision")
+    queue.clock.fast_forward(11000)
+    queue.locator("[data-directory-revision]").wait_for()
+    assert query.evaluate("""el => document.activeElement === el &&
+        el.selectionStart === 1 && el.selectionEnd === 3""")
     arrived.locator("button[data-expand]").click()
     confirmed = arrived.locator("form[action*=review] [name=verified]")
     confirmed.check()
@@ -788,11 +851,12 @@ def exercise_accounts(page, password):
     first_name.fill("Pending edit")
     ordinary.locator(".delete-account summary").click()
     ordinary.locator(".delete-account input[type=password]").fill(secrets.token_urlsafe())
-    duplicates.click()
+    duplicates.press("Enter")
     page.wait_for_url("**/people?status=duplicates")
     assert page.locator("[data-drafts]").is_visible()
     assert usernames() == ["test_pending"]
     assert duplicates.get_attribute("aria-current") == "page"
+    assert page.locator(".table-summary [role=status]:focus").is_visible()
     reset.click()
     assert duplicates.get_attribute("aria-current") is None
     page.wait_for_url("**/people")
@@ -838,6 +902,7 @@ def exercise_accounts(page, password):
     # The banner must replace conflicting filters and order requests oldest first.
     banner.click()
     page.wait_for_url("**/people?status=pending")
+    assert page.locator(".table-summary [role=status]:focus").is_visible()
     assert usernames() == ["applicant", "test_pending"]
     assert (
         page.locator("th:has(button[data-sort=created])").get_attribute("aria-sort") == "ascending"
@@ -857,7 +922,9 @@ def exercise_accounts(page, password):
     assert matches.is_visible()
     details = matches.inner_text()
     assert "RILEY ALEX TEST" in details and "test_standard" in details
-    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    assert first.locator("[name=person]:disabled").count() == 1
+    assert first.locator("[name=person][value=new]").evaluate("el => el.validity.valueMissing")
+    check_layout(page)
     assert "frees the username test_pending" in first.inner_text()
     assert not first.locator(".delete-account").count()
     first.get_by_text("Deny request", exact=True).click()
@@ -980,6 +1047,7 @@ def exercise_guides(browser, url):
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.on("request", lambda request: requests.append(request.url))
     page.goto(url + "/tips")
+    check_layout(page)
     assert all(resource.startswith(url + "/") for resource in requests)
     page.evaluate("window.sameGuidePage = true")
     requests.clear()
@@ -991,6 +1059,7 @@ def exercise_guides(browser, url):
     article.get_by_role("button", name="Expand all").click()
     assert "Automatically Download" in article.inner_text()
     assert "Saved to iCloud" in article.inner_text()
+    check_layout(page)
     article.locator('a[href="#media"]').click()
     assert page.locator("#media").is_visible()
     page.go_back()
@@ -1037,7 +1106,11 @@ def exercise(browser, url):
         page.set_default_timeout(5000)
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(url)
-        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check_layout(admin)
+    mobile.get_by_role("link", name="Set or reset password").click()
+    mobile.locator("#reset-request summary").click()
+    check_layout(mobile)
+    mobile.goto(url)
     light = mobile.locator("header").evaluate("el => getComputedStyle(el).backgroundColor")
     mobile.emulate_media(color_scheme="dark")
     assert mobile.locator("header").evaluate("el => getComputedStyle(el).backgroundColor") != light
@@ -1054,6 +1127,7 @@ def exercise(browser, url):
         mobile.fill(f"[name={key}]", value)
     mobile.check("[name=agree]")
     mobile.check("[value=drawn]")
+    check_layout(mobile)
     mobile.get_by_text("Sign and request").click()
     prompt = mobile.locator("#draw-error.form-result[role=alert]")
     prompt.wait_for()
@@ -1088,6 +1162,7 @@ def exercise(browser, url):
     mobile.get_by_text("Pending approval").wait_for()
     mobile.get_by_text("Check status", exact=True).click()
     mobile.get_by_text("Still waiting for approval").wait_for()
+    check_layout(mobile)
 
     password = secrets.token_urlsafe()
     with state.database(write=True) as db:
@@ -1119,6 +1194,7 @@ def exercise(browser, url):
     admin.locator("header .mode-switch").click()
     admin.locator(".mode-options details summary").last.click()
     confirmation = admin.locator(".mode-options details[open] input[type=password]")
+    check_layout(admin)
     confirmation.fill(secrets.token_urlsafe())
     confirmation.press("Escape")
     admin.locator(".mode-picker[open]").wait_for(state="detached")
@@ -1137,7 +1213,6 @@ def exercise(browser, url):
                 inbox.observe(db, {(0, mac, str(LAB_NETWORK[i])) for i in (5, 6)}, {mac}, ())
         result = admin.goto(url + "/admin/" + section)
         assert result.status == 200
-        assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")
         if section == "patrol":
             admin.locator("#receipts > summary").click()
             query = admin.locator("#receipts [data-query]")
@@ -1198,6 +1273,7 @@ def exercise(browser, url):
             assert admin.evaluate("window.samePlanPage")
             admin.fill("[name=reserve]", "25")
             assert "26.78" in admin.locator("#per-user").inner_text()
+        check_layout(admin)
     exercise_accounts(admin, password)
     mobile.get_by_role("button", name="Sign out").click()
     login(mobile, "applicant", crew_password)
@@ -1218,7 +1294,7 @@ def exercise(browser, url):
     mobile.get_by_text("Pause internet", exact=True).click()
     mobile.get_by_text("Resume internet", exact=True).wait_for()
     assert mobile.evaluate("window.sameCrewPage")
-    assert mobile.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check_layout(mobile)
     assert not mobile.locator('a[href="/admin"], #traffic-control').count()
     assert mobile.request.get(url + "/admin").status == 403
     assert not mobile.get_by_role("heading", name="Overview").count()
@@ -1243,7 +1319,7 @@ def exercise(browser, url):
         assert len([p for p in archive.namelist() if p.endswith(".pdf")]) == 6
         assert "patrol.sqlite3" in archive.namelist()
     admin.get_by_text("Verify or delete archive").click()
-    assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check_layout(admin)
     admin.fill("[name=confirm]", "DELETE")
     admin.fill("[name=current_password]", password)
     admin.get_by_text("Delete this ZIP", exact=True).click()
@@ -1257,7 +1333,7 @@ def exercise(browser, url):
     assert warnings.count() == 2
     assert admin.locator("#device-address .attention").count() == 1
     assert warnings.last.bounding_box()["y"] < admin.locator(".balance").bounding_box()["y"]
-    assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check_layout(admin)
     admin.get_by_text("Review and sign agreement", exact=True).click()
     correct_typed_signature(admin, "/accept", "Test Operator")
     admin.get_by_text("Your devices", exact=True).wait_for()
@@ -1289,6 +1365,7 @@ def exercise(browser, url):
     fallback.wait_for()
     assert "Jordan Kai Example" in fallback.inner_text()
     assert not fallback.locator("button").is_visible()
+    check_layout(basic)
     assert basic.locator("[name=agree]").is_checked()
     assert all(not basic.locator(f"[name={key}]").input_value() for key in ("password", "confirm"))
     basic.close()
@@ -1301,6 +1378,7 @@ def exercise(browser, url):
     assert "browser-check" not in pending
     assert mobile.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not errors, errors
+    print("PASS  Phone, tablet, landscape and desktop layouts across public, crew and admin views")
     print(
         "PASS  Typed and drawn signature panels, renewal, script-free signup fallback and approval contacts"
     )

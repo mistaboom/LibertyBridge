@@ -24,7 +24,8 @@
     {% if capped %}<b{% if cycle.used>cycle.target %} class="ahead"{% endif %}>{{last.delta}}</b>{% endif %}
   </div>
 <div class="pace-graph">
-  <div class="pace-grid" aria-hidden="true">{% for tick in plot.ticks %}<div><span>{{tick}}</span></div>{% endfor %}</div>
+  <div class="pace-axis" aria-hidden="true">{% for tick in plot.ticks %}<div><span>{{tick}}</span></div>{% endfor %}</div>
+  <div class="pace-grid" aria-hidden="true">{% for tick in plot.ticks %}<span></span>{% endfor %}</div>
   <div class="pace-dates" aria-hidden="true">{% for date in plot.dates %}<span>{{date}}</span>{% endfor %}</div>
   <div class="pace-plot" role="img" data-markers='{{plot.markers|tojson}}' data-pace-label="{{pace_label}}"
        aria-label="Cumulative usage through {{last.label}}. {{last.used}} used{% if capped %}, {{last.delta}}{% endif %}.">

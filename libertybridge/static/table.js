@@ -43,7 +43,7 @@ function restoreEditors(previous) {
 }
 
 function editedField(input) {
-    if (input.type === "checkbox") return input.checked !== input.defaultChecked;
+    if (input.type === "checkbox" || input.type === "radio") return input.checked !== input.defaultChecked;
     if (input.options) {
         const initial = [...input.options].find(option => option.defaultSelected) || input.options[0];
         return input.value !== initial.value;
@@ -52,9 +52,11 @@ function editedField(input) {
 }
 
 // Each tbody keeps a record and its forms together through sorting and filtering.
-function setupTable(root, previous, background = false) {
+function setupTable(root, update = {}) {
     const tools = root.querySelector(".table-tools");
     if (!tools.hidden) return;
+    const newFilter = update.switching && !root.querySelector("[data-expanded]");
+    const previous = !newFilter && update.previous?.querySelector("[data-table]");
     const table = root.querySelector("table");
     const rows = table ? Array.from(table.tBodies) : Array.from(root.querySelectorAll("[data-search]"));
     const search = tools.querySelector("[data-query]");
@@ -65,6 +67,10 @@ function setupTable(root, previous, background = false) {
         row, fields.map(field => row.dataset[field]).join(" ").toUpperCase()
     ]));
     const count = root.querySelector("[data-count]");
+    // A preset or reset changes the results. It isn't a request to type.
+    function focusResults() {
+        count.closest('[role="status"]').focus({preventScroll: true});
+    }
     const reset = root.querySelector("[data-reset]");
     const empty = root.querySelector("[data-empty]");
     const drafts = root.querySelector("[data-drafts]");
@@ -176,16 +182,17 @@ function setupTable(root, previous, background = false) {
         search.value = "";
         for (const filter of filters) filter.value = "";
         filterRows();
-        search.focus();
+        focusResults();
     });
     tools.addEventListener("input", filterRows);
     tools.hidden = false;
     filterRows();
+    if (newFilter && document.activeElement === document.body) focusResults();
     if (!table) return;
     for (const button of table.querySelectorAll("[data-expand]")) {
         const panel = document.getElementById(button.getAttribute("aria-controls"));
         const row = panel.closest("tbody");
-        panel.hidden = row.hidden || !(expanded.has(panel.id) || (!background && row.hasAttribute("data-expanded")));
+        panel.hidden = row.hidden || !(expanded.has(panel.id) || (!update.background && row.hasAttribute("data-expanded")));
         if (!panel.hidden) {
             showRowControls(panel);
             // A role change can replace all of a row's disclosures.
@@ -224,21 +231,9 @@ function setupTable(root, previous, background = false) {
 
 document.querySelectorAll("[data-table], [data-list]").forEach(root => setupTable(root));
 document.addEventListener("lb:updated", event => {
-    const {previous, current, focused, background} = event.detail;
+    const {previous, current} = event.detail;
     const root = current.querySelector("[data-table]");
     if (!root) return;
     restoreEditors(previous);
-    const newFilter = event.detail.switching && !root.querySelector("[data-expanded]");
-    setupTable(root, newFilter ? null : previous.querySelector("[data-table]"), background);
-    if (!focused) return;
-    if (focused.matches("[data-query]")) {
-        const search = root.querySelector("[data-query]");
-        search.focus({preventScroll: true});
-        search.setSelectionRange(focused.selectionStart, focused.selectionEnd);
-    } else {
-        const selector = focused.matches("[data-filter]") ? `[data-filter][name="${focused.name}"]` :
-            focused.matches("[data-sort]") ? `[data-sort="${focused.dataset.sort}"]` :
-            `[data-expand][aria-controls="${focused.getAttribute("aria-controls")}"]`;
-        root.querySelector(selector)?.focus({preventScroll: true});
-    }
+    setupTable(root, event.detail);
 });

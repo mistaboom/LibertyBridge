@@ -81,7 +81,19 @@
             [...region.querySelectorAll(".form-result")].some(result => !result.closest("[hidden]")) ||
             region.querySelector(region.querySelector("[data-table]") ?
                 "[data-row]:not([hidden]) [data-expand][aria-expanded=true]" : "details[open]") ||
-            (region.contains(active) && !active.matches("[data-filter], [data-query], [data-sort], [data-expand]"));
+            (region.contains(active) && !active.hasAttribute("data-poll-focus"));
+    }
+
+    // Only a background refresh may return focus to an editable field. Opt in
+    // with a stable key within the refreshed region, never with a field value.
+    function restorePollFocus(region, previous) {
+        const key = previous.dataset.pollFocus;
+        const next = region.querySelector(`[data-poll-focus="${CSS.escape(key)}"]`);
+        if (!next) return;
+        next.focus({preventScroll: true});
+        if (previous.selectionStart != null) {
+            next.setSelectionRange(previous.selectionStart, previous.selectionEnd);
+        }
     }
 
     // Only replace named regions from a fresh, same-origin GET. Leave drafts in
@@ -127,11 +139,10 @@
             const {previous, current} = detail;
             if (background && previous.isEqualNode(current)) continue;
             if (previous.matches("details[open]")) current.open = true;
-            if (background && previous.contains(document.activeElement)) {
-                detail.focused = document.activeElement;
-            }
+            const focused = background && previous.contains(document.activeElement) && document.activeElement;
             previous.replaceWith(current);
             document.dispatchEvent(new CustomEvent("lb:updated", {detail}));
+            if (focused) restorePollFocus(current, focused);
         }
         if (background) {
             if (window.scrollY !== scroll) window.scrollTo(0, scroll);
@@ -143,9 +154,8 @@
         const updated = document.getElementById(anchor.id);
         if (updated?.getClientRects().length) {
             window.scrollBy(0, updated.getBoundingClientRect().top - top);
-            if (hadFocus && !form.isConnected) {
-                const control = updated.querySelector("[data-switch][aria-current]") ||
-                    updated.querySelector("summary, button:not([hidden]), input:not([type=hidden])");
+            if (hadFocus && !form.isConnected && document.activeElement === document.body) {
+                const control = updated.querySelector("summary, button:enabled:not([hidden])");
                 control?.focus({preventScroll: true});
             }
         }

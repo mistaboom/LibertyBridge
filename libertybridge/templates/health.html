@@ -2,7 +2,7 @@
 {% from "sections.html" import disclosure %}
 {% set issue = warning or health.low_space or health.synchronized is false %}
 {% call disclosure("Appliance health", meta="Check status" if issue else "", opened=issue) %}
-  <div class="grid">
+  <div class="grid readings">
     <div class="line">Provider time <b>{{cfg.as_of.isoformat()|date(plan.zone)}}</b></div>
     <div class="line">Next reset <b>{{cfg.end|date(plan.zone)}}</b></div>
     <div class="line">Clock sync <b{% if health.synchronized is not true %} class="warning"{% endif %}>{{health.clock}}</b></div>

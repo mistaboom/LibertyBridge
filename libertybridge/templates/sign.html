@@ -12,13 +12,14 @@
 </label>
 <fieldset>
   <legend>Signature</legend>
-  <div class="actions">
+  <div class="actions choices">
     <label class="check"><input type="radio" name="method" value="typed" checked>Type name</label>
     <label class="check" hidden id="draw-option"><input type="radio" name="method" value="drawn">Draw signature</label>
   </div>
   <input aria-label="Typed signature" type="text" name="typed" value="{{typed|default('')}}" required
-         maxlength="80" autocomplete="off" placeholder="First, middle if entered, and last name"
+         maxlength="80" autocomplete="off" placeholder="Your full name"
          data-signer="{{user.full_name if user else ''}}"{% if correcting %} aria-describedby="signature-error" aria-invalid="true" autofocus{% endif %}>
+  <small>{% if user %}Sign as {{user.full_name}}.{% else %}Enter your first name, any middle name you provided, then your last name.{% endif %}</small>
   {% call feedback("Check your signature", "signature-error", not correcting) %}
     {{signature_error|default("Type your name exactly as shown below.")}}
     <b id="required-name">{% if correcting %}{{user.full_name if user else profile.full_name}}{% endif %}</b>

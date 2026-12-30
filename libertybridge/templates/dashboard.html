@@ -44,7 +44,7 @@
   <h1>Pending approval</h1>
   <section class="panel stack">
     <div>
-      <h2>{{user.full_name}} · Request #{{user.id}}</h2>
+      <h2 class="line">{{user.full_name}} <span class="tag caution">Request #{{user.id}}</span></h2>
       <p>Bring your ID and show this request to {% if approvers %}one of the following administrators{% else %}a network administrator{% endif %} for approval.</p>
       {% if approvers %}
         <ul id="approvers">{% for name in approvers %}<li>{{name}}</li>{% endfor %}</ul>
@@ -53,7 +53,7 @@
     </div>
     <div class="actions">
       <a class="button" data-check-status href="/dashboard">Check status</a>
-      <a href="/record/{{user.id}}/{{terms.version}}.pdf" target="_blank">View signed agreement</a>
+      <a class="button secondary" href="/record/{{user.id}}/{{terms.version}}.pdf" target="_blank">View signed agreement</a>
     </div>
   </section>
 {% endif %}

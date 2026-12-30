@@ -7,7 +7,8 @@
 @media (min-width: 741px) {
   .crew-ranking li { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
 }
-@media (max-width: 390px) {
-  #usage-ranking .actions { gap: 6px; }
-  #usage-ranking .button { font-size: var(--text-caption); padding-inline: 8px; }
+@media (max-width: 540px) {
+  #usage-ranking .actions { width: 100%; gap: 8px; }
+  #usage-ranking .button { flex: 1; font-size: var(--text-caption); padding-inline: 5px; }
+  #usage-ranking .actions + small { margin-top: 4px; font-size: var(--text-caption); }
 }

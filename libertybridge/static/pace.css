@@ -27,33 +27,27 @@
 .pace-key span + span:before { border-top: 2px dashed var(--muted); }
 .pace-key b { color: var(--sea); }
 .pace-key b.ahead { color: var(--rust); }
+/* Reserve only as much space as the widest tick needs, including the unit. */
 .pace-graph {
-  position: relative;
-  margin: 24px 24px 42px 72px;
-  height: clamp(180px, 26vh, 260px);
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  grid-template-rows: clamp(180px, 26vh, 260px) auto;
+  gap: 10px;
+  margin: 24px 24px 14px 0;
   font-size: var(--text-label);
   color: var(--muted);
 }
-.pace-grid, .pace-dates { display: flex; justify-content: space-between; }
-.pace-grid, .pace-plot, .pace-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; }
-.pace-grid { flex-direction: column; }
-.pace-grid div { position: relative; height: 0; }
-.pace-grid div:before {
-  content: "";
-  position: absolute;
-  width: 100%;
-  border-top: 1px solid var(--line);
-}
-.pace-grid span {
-  position: absolute;
-  right: calc(100% + 10px);
-  white-space: nowrap;
-  transform: translateY(-50%);
-}
-.pace-dates { position: absolute; inset: calc(100% + 10px) 0 auto; }
-.pace-dates span { width: 60px; text-align: center; margin-inline: -30px; }
+.pace-axis, .pace-grid, .pace-dates { display: flex; justify-content: space-between; }
+.pace-axis, .pace-grid { flex-direction: column; }
+.pace-axis div { height: 0; text-align: right; }
+.pace-axis span { display: block; white-space: nowrap; transform: translateY(-50%); }
+.pace-grid, .pace-plot { grid-area: 1 / 2; }
+.pace-grid span { border-top: 1px solid var(--line); }
+.pace-dates { grid-area: 2 / 2; }
+.pace-dates span { width: 48px; text-align: center; margin-inline: -24px; }
+.pace-plot { position: relative; }
 .pace-plot[tabindex] { cursor: crosshair; touch-action: pan-y; }
-.pace-plot svg { overflow: visible; }
+.pace-plot svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
 .pace-plot svg * { vector-effect: non-scaling-stroke; }
 .pace-plot stop { stop-color: var(--sea); }
 .pace-plan { stroke: var(--muted); stroke-width: 2; stroke-dasharray: 6 5; }
@@ -102,10 +96,14 @@
   .pace-key { gap: 8px; font-size: var(--text-label); }
   .pace-key > div { column-gap: 15px; }
   .pace-key span:before { width: 16px; }
-  .pace-graph { height: 174px; margin: 20px 18px 38px 56px; font-size: 11px; }
-  .pace-grid span { right: calc(100% + 7px); }
+  .pace-graph {
+    grid-template-rows: 174px auto;
+    margin: 24px 24px 12px 0;
+    column-gap: 7px;
+    font-size: 11px;
+  }
   .pace-dates span:nth-child(even) { display: none; }
-  .pace-tip { padding: 9px; font-size: 11px; }
+  .pace-tip { padding: 9px; }
   .pace-foot :is(td, th) { font-size: var(--text-label); padding: 8px 2px; }
 }
 @container pace (max-width: 460px) {
@@ -123,13 +121,30 @@
     column-gap: 12px;
     align-items: center;
   }
-  .pace-metrics div + div { border: 0; padding-left: 0; }
+  .pace-metrics div + div {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+    padding: 10px 0 0;
+  }
   .pace-metrics strong { grid-area: 1 / 2 / span 2; justify-self: end; text-align: right; }
   .pace-metrics small { font-size: var(--text-label); }
+  /* A tap replaces the legend with readings, keeping the plotted point visible. */
+  .pace-key { min-height: 52px; }
   .pace-key > b:last-child { margin-left: 0; }
+  .pace-key:has(+ .pace-graph .pace-tip:not([hidden])) { opacity: 0; }
+  .pace .pace-tip {
+    inset: auto -24px calc(100% + 12px) auto;
+    width: 100cqw;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 6px;
+    font-size: var(--text-label);
+  }
+  .pace-tip b, .pace-tip strong { grid-column: 1 / -1; margin: 0; }
+  .pace-tip span:last-of-type { text-align: right; }
 }
-@container pace (max-width: 270px) {
+@container pace (max-width: 300px) {
   .pace-dates span:nth-child(3), .pace-dates span:nth-child(5) { display: none; }
+  .pace .pace-tip { font-size: 11px; padding-inline: 6px; }
 }
 
 /* Keep each day's readings paired with its date on narrow screens. */
@@ -142,7 +157,12 @@
     clip-path: inset(50%);
     overflow: hidden;
   }
-  .figures tbody > tr > th { background: var(--mist); border-radius: 8px; margin-top: 10px; }
+  .figures tbody > tr > th {
+    background: var(--mist);
+    border-radius: 8px;
+    margin-top: 10px;
+    padding-inline: 7px;
+  }
   .figures tbody > tr > td {
     display: flex;
     align-items: baseline;

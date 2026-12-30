@@ -23,8 +23,8 @@
     <button class="secondary menu-toggle chevron" type="button" hidden aria-controls="admin-tabs" aria-expanded="false">Administration</button>
     <nav id="admin-tabs" class="admin-nav" aria-label="Administration">
       {% for group, pages in groups.items() %}
-      <div>
-        <div class="eyebrow">{{group}}</div>
+      <div class="nav-group">
+        <h2 class="eyebrow">{{group}}</h2>
         {% for key, label in pages.items() %}
         <a href="{{paths[key]}}"{% if key==scope %} aria-current="page"{% endif %}>
           {{label}}

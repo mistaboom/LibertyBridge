@@ -15,12 +15,16 @@ Use `directory` from `templates/table.html` for sortable records. Each column su
 
 The caller supplies the toolbar, rows and content after the table. Use `search`, `filter`, `summary`, `expand`, `details` and `empty` for those parts. Use `list_tools` for a simple searchable list such as signed agreements. Preserve a usable HTML action for every row before enabling browser controls.
 
+Use the directory’s available width for layout. Below the full table width, headers become sort controls. Label numeric cells with `data-label` so figures keep their meaning beside the name or stacked below it. Use `choices` with native radio buttons for long alternatives such as identity matches. Short alternatives can use a select.
+
 Use `identity.html` for names, usernames, passwords and administrator confirmation. Render correctable errors with `feedback.html`. In `form_retries.py`, allowlist fields that can be returned to the browser. Keep passwords, setup codes and other secrets out of responses.
 
 Name the regions a successful save can replace with `data-refresh`. Only opt ordinary row editors into `data-preserve`. Retain their original revision so concurrent changes can be detected. Approval and deletion always need fresh controls. Use `refreshViews` for read-only polling. Leave active reviews and draft fields alone.
+
+When a preset replaces a directory or a filter is cleared, focus its result count. A background refresh can restore focus to the control the user was already using. Give each such control a stable `data-poll-focus` key unique within the refreshed region. Keep editors out of this set so polling pauses during changes.
 
 ## Checks
 
 Use the repository's EditorConfig settings and run `ruff format --check .` and `ruff check .` with a development copy of Ruff. Regenerate the offline indexes with their existing tools. Ruff is optional on the development machine and the appliance does not need it.
 
-Run `python3 -B -m unittest discover -s tests` and `python3 -B -m tools.browser_check` from the checkout. Exercise narrow and wide layouts, keyboard navigation, light and dark colors, empty lists, conflicting edits and HTML fallbacks. Use synthetic identities and isolated storage. See [Software and tests](../README.md#software-and-tests) for dependencies and the virtual bridge lab.
+Run `python3 -B -m unittest discover -s tests` and `python3 -B -m tools.browser_check` from the checkout. Use `check_layout` from `tools/browser_layout.py` on representative states, including expanded panels. It checks phone, landscape, tablet and desktop widths, then restores the original viewport. Exercise keyboard navigation, light and dark colors, empty lists, conflicting edits and HTML fallbacks. Use synthetic identities and isolated storage. See [Software and tests](../README.md#software-and-tests) for dependencies and the virtual bridge lab.

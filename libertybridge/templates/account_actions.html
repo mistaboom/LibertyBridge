@@ -44,16 +44,22 @@
     {{csrf()}}{{account_id(a)}}
     <input type="hidden" name="return_status" data-copy-filter="status" value="{{reviewing}}">
     {% if a.prior %}
-      <label>Choose an identity
-        <select name="person" required>
-          <option value="">Review matches</option>
+      <fieldset>
+        <legend>Choose an identity</legend>
+        <div class="choices">
           {% for p in a.prior %}
             {% set status = 'Suspended as ' ~ p.username if p.status == 'suspended' else 'Already active as ' ~ p.username if p.username else 'Returning crew' %}
-            <option value="{{p.id}}"{% if p.username %} disabled{% endif %}>Identity #{{p.id}} · {{p.full_name|admin_name}} · {{status}}</option>
+            <label class="check">
+              <input type="radio" name="person" value="{{p.id}}" {% if p.username %}disabled{% else %}required{% endif %}>
+              <span>Identity #{{p.id}} · {{p.full_name|admin_name}} · {{status}}</span>
+            </label>
           {% endfor %}
-          <option value="new">Different person with the same name</option>
-        </select>
-      </label>
+          <label class="check">
+            <input type="radio" name="person" value="new" required>
+            Different person with the same name
+          </label>
+        </div>
+      </fieldset>
     {% endif %}
     {% if a.signed %}
       <label class="check">

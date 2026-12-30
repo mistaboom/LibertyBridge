@@ -44,7 +44,7 @@
     <div class="pair">
       <label>Match rule
         <select name="rule">
-          {% for key, label in (('all', 'All lists'), ('any', 'Any list'), ('minimum', 'At least a set number of lists')) %}
+          {% for key, label in (('all', 'All lists'), ('any', 'Any list'), ('minimum', 'At least N lists')) %}
             <option value="{{key}}"{% if key==draft.rule %} selected{% endif %}>{{label}}</option>
           {% endfor %}
         </select>

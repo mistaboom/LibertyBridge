@@ -7,8 +7,12 @@
 } %}
 {% set changing = traffic.requested != traffic.mode %}
 {% set online = traffic.available and traffic.enabled %}
-{% macro label(key) %}
-  <span class="mode-label"><b>{{modes[key][0]}}</b><small>{{modes[key][1]}}</small></span>
+{% macro label(key, selected=false) %}
+  <span class="mode-label">
+    <b>{{modes[key][0]}}</b>
+    {% if selected %}<span class="tag">{{'Requested' if changing or not traffic.ready else 'Current'}}</span>{% endif %}
+    <small>{{modes[key][1]}}</small>
+  </span>
 {% endmacro %}
 {% macro portal_status() %}
   <span id="portal-status">{{portal_modes[portal.mode]}}{% if portal.mode != 'off' %} · {{'Active' if portal.active(traffic) else 'Inactive'}}{% endif %}</span>
@@ -34,7 +38,7 @@
     <div class="mode-options">
       {% for key in modes %}
         {% if key == traffic.requested %}
-        <div class="mode-option selected">{{label(key)}}<span class="tag">{{'Requested' if changing or not traffic.ready else 'Current'}}</span></div>
+        <div class="mode-option selected">{{label(key, true)}}</div>
         {% elif key == 'monitor' or (online and traffic.ready) %}
           <details name="internet-mode"><summary class="mode-option chevron">{{label(key)}}</summary>{{change(key)}}</details>
         {% else %}
