@@ -16,6 +16,13 @@
   {% endif %}
 {% endmacro %}
 
+{% macro panel(attention='') %}
+  <section class="panel stack{% if attention %} attention{% endif %}">
+    {% if attention %}<h2>{{attention}}</h2>{% endif %}
+    {{caller()}}
+  </section>
+{% endmacro %}
+
 {% macro review_banner(title, label, url, switch=false) %}
   <a class="pending-banner" href="{{url}}"{% if switch %} data-switch{% endif %}>
     <strong>{{title}}</strong>

@@ -1097,6 +1097,14 @@ def exercise_guides(browser, url):
     print("PASS  Offline device guides, touch, history, direct links and script-free navigation")
 
 
+def check_pending_approval(page):
+    page.get_by_role("heading", name="Pending approval").wait_for()
+    warning = page.locator(".panel.attention")
+    assert "Bring your ID" in warning.locator(":scope > h2").inner_text()
+    assert "Request #" in warning.inner_text()
+    assert warning.locator("[data-check-status]").is_visible()
+
+
 def exercise(browser, url):
     exercise_guides(browser, url)
     admin = browser.new_page(viewport={"width": 1340, "height": 880}, has_touch=True)
@@ -1159,7 +1167,7 @@ def exercise(browser, url):
     mobile.fill("[name=last_name]", "Applicant")
     name_error.wait_for(state="hidden")
     mobile.get_by_text("Sign and request").click()
-    mobile.get_by_text("Pending approval").wait_for()
+    check_pending_approval(mobile)
     mobile.get_by_text("Check status", exact=True).click()
     mobile.get_by_text("Still waiting for approval").wait_for()
     check_layout(mobile)
@@ -1331,6 +1339,7 @@ def exercise(browser, url):
         admin.reload()
     warnings = admin.locator(".panel.attention")
     assert warnings.count() == 2
+    assert admin.locator(".panel.attention > h2").count() == 2
     assert admin.locator("#device-address .attention").count() == 1
     assert warnings.last.bounding_box()["y"] < admin.locator(".balance").bounding_box()["y"]
     check_layout(admin)
@@ -1370,13 +1379,16 @@ def exercise(browser, url):
     assert all(not basic.locator(f"[name={key}]").input_value() for key in ("password", "confirm"))
     basic.close()
     correct_typed_signature(mobile, "/join", "Jordan Kai Example", fields)
-    mobile.get_by_text("Pending approval").wait_for()
+    check_pending_approval(mobile)
+    mobile.get_by_role("button", name="Sign out").click()
+    login(mobile, "typed-applicant", new_password)
+    check_pending_approval(mobile)
     mobile.get_by_text("Check status", exact=True).click()
     mobile.get_by_text("Still waiting for approval").wait_for()
     pending = mobile.locator("main").inner_text()
     assert "Bring your ID" in pending and "Test Operator" in pending
     assert "browser-check" not in pending
-    assert mobile.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    check_layout(mobile)
     assert not errors, errors
     print("PASS  Phone, tablet, landscape and desktop layouts across public, crew and admin views")
     print(

@@ -1,10 +1,10 @@
+{% from "sections.html" import panel %}
 <div id="device-address" data-device="{{session.device}}" data-state="{{address_state|default('waiting')}}" aria-live="polite">
   {% if address_state|default('waiting') == 'waiting' %}
     <small>Checking this device’s network connection…</small>
     <noscript><a href="/dashboard">Refresh address check</a></noscript>
   {% elif traffic.hardware_only and address_state == 'private' %}
-    <section class="panel stack attention">
-      <h2>Private or locally assigned address detected</h2>
+    {% call panel(attention="Private or locally assigned address detected") %}
       {% if traffic.mode == 'quota' %}
         <p>Internet access is unavailable on this device. Your account and local services remain available.</p>
       {% elif traffic.mode == 'monitor' %}
@@ -21,6 +21,6 @@
         <p>Settings → Network &amp; internet → Wi-Fi → Manage known networks → this network. Set Random hardware addresses to Off.</p>
       </details>
       <small>If that option is unavailable or you use a wired adapter, contact an administrator.</small>
-    </section>
+    {% endcall %}
   {% endif %}
 </div>

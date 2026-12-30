@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "sections.html" import panel %}
 {% block title %}My usage{% endblock %}
 {% block assets %}
   {% if not current %}<script src="/static/signature.js" defer></script>{% endif %}
@@ -22,8 +23,7 @@
 
 {% if not current %}
   {% if not active %}<h1>Sign your agreement</h1>{% endif %}
-  <section class="panel stack{% if active %} attention{% endif %}">
-    {% if active %}<h2>Review the new terms</h2>{% endif %}
+  {% call panel(attention="Review the new terms" if active else "") %}
     <p>Sign as {{user.full_name}} to use the internet on this network.</p>
     <details{% if signature_error is defined %} open{% endif %}>
       <summary>Review and sign agreement</summary>
@@ -33,7 +33,7 @@
         <button>Accept agreement</button>
       </form>
     </details>
-  </section>
+  {% endcall %}
 {% endif %}
 
 {% if active %}
@@ -42,10 +42,10 @@
   {% if current %}{% include "devices.html" %}{% endif %}
 {% elif current and user.status == 'pending' %}
   <h1>Pending approval</h1>
-  <section class="panel stack">
+  {% call panel(attention="Bring your ID to an administrator") %}
+    <div class="line"><strong>{{user.full_name}}</strong><b>Request #{{user.id}}</b></div>
     <div>
-      <h2 class="line">{{user.full_name}} <span class="tag caution">Request #{{user.id}}</span></h2>
-      <p>Bring your ID and show this request to {% if approvers %}one of the following administrators{% else %}a network administrator{% endif %} for approval.</p>
+      <p>Show this request to {% if approvers %}one of the following administrators{% else %}a network administrator{% endif %} for approval.</p>
       {% if approvers %}
         <ul id="approvers">{% for name in approvers %}<li>{{name}}</li>{% endfor %}</ul>
       {% endif %}
@@ -55,7 +55,7 @@
       <a class="button" data-check-status href="/dashboard">Check status</a>
       <a class="button secondary" href="/record/{{user.id}}/{{terms.version}}.pdf" target="_blank">View signed agreement</a>
     </div>
-  </section>
+  {% endcall %}
 {% endif %}
 {% include "services.html" %}
 {% endblock %}
