@@ -214,6 +214,8 @@ summary{display:list-item;cursor:pointer;color:var(--sea);padding:6px 0}
 .record-result .form-result{margin-block:10px}
 .table-actions{padding:20px;background:var(--mist);border-left:3px solid var(--sea)}
 .table-actions form{max-width:100%}
+/* Keep the allowance switch usable even without scripts. */
+[data-allowance][novalidate]:has(option:checked:not([value=custom])) .custom-amount{display:none}
 .rule-summary>th{width:40%}
 .rule-summary code{font-size:14px}
 .account-summary>th{width:21%}

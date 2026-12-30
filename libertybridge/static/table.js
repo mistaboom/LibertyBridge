@@ -3,7 +3,7 @@
 // Keep unexpanded forms out of the DOM. Clone the server's form once on first
 // use and bind only values and text, never HTML. Without scripting the original
 // link requests a server-rendered copy of those controls for the selected row.
-function showRowControls(panel) {
+function cloneRowControls(panel) {
     const link = panel.querySelector('[data-row-template]');
     if (!link) return;
     const data = panel.closest('tbody').dataset;
@@ -15,6 +15,22 @@ function showRowControls(panel) {
         label.textContent = data[label.dataset.rowText];
     }
     link.replaceWith(content);
+}
+
+function showRowControls(panel) {
+    cloneRowControls(panel);
+    const form = panel.querySelector('[data-allowance][novalidate]');
+    if (!form) return;
+    const {mode, amount} = form.elements;
+    function updateAmount() {
+        const custom = mode.value === 'custom';
+        amount.closest('label').hidden = !custom;
+        amount.disabled = !custom;
+        amount.required = custom;
+    }
+    mode.addEventListener('change', updateAmount);
+    updateAmount();
+    form.noValidate = false;
 }
 
 // Each tbody keeps a record and its forms together through sorting and filtering.

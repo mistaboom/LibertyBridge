@@ -1,6 +1,6 @@
 # LibertyBridge
 
-LibertyBridge 0.17 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
+LibertyBridge 0.19 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
 
 [Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Stress tests](docs/performance.md) · [Inline deployment plan](docs/inline.md)
 
@@ -36,7 +36,7 @@ For SSH recovery, pass `user@host` to `bash tools/open-preview.sh` or save the d
 
 - **My usage** shows your balance, uploads, downloads and next reset. Expand **Usage stats** for your own billing graph and one ranked list for the cycle. [Internet traffic estimates](docs/monitoring.md#how-service-and-site-estimates-work) show separate shares for apps and sites, network owners, protocols and unclassified traffic. Local traffic stays out of usage. **Your devices** contains device controls. **Onboard services** opens by default when links are configured.
 - **Overview** compares recorded vessel usage with even pace across the ISP plan. Hover, tap, use the arrow keys or expand **Daily figures**. **Live traffic this cycle** includes aggregate estimates and an hourly CSV. See [how attribution works](docs/monitoring.md#reading-the-dashboard).
-- In **Accounts**, [review earlier unassigned usage](docs/operations.md#assigning-earlier-usage) before attributing it to anyone. It already counts toward the vessel total. Signing in never moves earlier usage automatically.
+- The bridge [automatically assigns earlier usage](docs/operations.md#assigning-earlier-usage) when an eligible device matches the same VLAN and apparent hardware MAC. Earlier traffic from private MACs or devices with conflicting owners stays **Unassigned**. The vessel total stays the same.
 - **[Inbox](docs/operations.md#administrator-inbox)** groups pending applications, device conflicts, traffic worker issues and accounts over their allowance. Marking a conflict reviewed leaves access unchanged.
 - [Policy alerts](docs/monitoring.md#policy-alerts) shows administrators substantial transfers associated with listed adult or gambling domains. These estimates require human review. A separate weekly job refreshes the [domain catalog](docs/domain-sources.md) automatically.
 - **Network → Infrastructure bypass list** maintains labeled server and container MACs. Management IP and DNS changes remain separate.

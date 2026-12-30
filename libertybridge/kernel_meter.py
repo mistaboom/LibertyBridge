@@ -8,7 +8,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from itertools import chain
 
-from . import live_meter, service_estimates, state, traffic
+from . import live_meter, service_estimates, state, traffic, unassigned
 from .billing import cycle_bounds
 
 LOG = logging.getLogger("libertybridge.traffic")
@@ -125,6 +125,10 @@ def commit(db, cfg, snapshots, networks, bypass):
         labels = _attribution(db, cfg, start, readings, owners)
         live_meter.record(db, window, labels, networks, bypass, owners,
                           index_unassigned=active, unattributed=overflow)
+    # Sweep earlier matches even on idle polls, including after approval or an
+    # upgrade. Defer if policy changed while the kernel snapshot was being read.
+    if owners and (networks, bypass) == traffic.policy(db):
+        unassigned.assign_hardware(db, cfg, owners)
     db.execute("INSERT OR REPLACE INTO kernel_meter VALUES(1,?,?,?,?,?)",
                (cfg["patrol"], stamp.isoformat(), secret, json.dumps(sorted(tags.values())),
                 json.dumps(generations)))

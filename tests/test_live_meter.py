@@ -608,10 +608,10 @@ class AccountingTests(unittest.TestCase):
         with state.database() as db:
             self.assertTrue(traffic.status(db, state.config(db))["healthy"])
 
-    def test_new_login_cannot_inherit_kernel_bytes_from_before_linking(self):
-        from datetime import datetime
+    def test_new_login_keeps_live_and_earlier_hardware_usage_separate(self):
+        from datetime import datetime, timedelta
 
-        from libertybridge import kernel_meter
+        from libertybridge import kernel_meter, recent_usage
         from libertybridge.kernel_counters import Snapshot
 
         with state.database(write=True) as db:
@@ -625,3 +625,8 @@ class AccountingTests(unittest.TestCase):
                 kernel_meter.commit(db, cfg, (sample,), *self.policy)
             self.assertEqual(state.totals(db, cfg, 1), {"up": 10, "down": 10})
             self.assertEqual(traffic.status(db, cfg, totals=True)["unassigned"], 60)
+            later = dict(cfg, as_of=cfg["as_of"] + timedelta(seconds=7))
+            kernel_meter.commit(db, later, (sample,), *self.policy)
+            self.assertEqual(state.totals(db, cfg, 1), {"up": 40, "down": 40})
+            self.assertEqual(traffic.status(db, cfg, totals=True)["unassigned"], 0)
+            self.assertEqual(recent_usage.totals(db, later, 5), {1: 20})

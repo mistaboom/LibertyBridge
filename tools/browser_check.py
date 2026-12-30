@@ -458,6 +458,11 @@ def exercise_accounts(page, password):
     basic_custom.get_by_text("Manage account", exact=True).click()
     assert basic_custom.locator("select[name=mode]").input_value() == "custom"
     assert basic_custom.locator("input[name=amount]").input_value() == "12.5"
+    for preset in ("unlimited", "standard", "custom"):
+        basic_custom.locator("select[name=mode]").select_option(preset)
+        basic_custom.get_by_label("Custom GB").wait_for(
+            state="visible" if preset == "custom" else "hidden"
+        )
     deletion = basic_custom.locator(".delete-account")
     deletion.locator("summary").click()
     deletion.locator("[name=confirm]").fill("test_unlimited")
@@ -545,6 +550,23 @@ def exercise_accounts(page, password):
     assert not duplicates.is_visible() and not flag.is_visible()
     assert page.locator("tbody[data-username=applicant]").get_attribute("data-status") == "active"
     assert not page.locator("tbody[data-username=test_pending]").count()
+    # A new crew member defaults to Standard. A draft must not block either preset.
+    approved = page.locator("tbody[data-username=applicant]")
+    approved.locator("button[data-expand]").click()
+    mode = approved.locator("select[name=mode]")
+    amount = approved.get_by_label("Custom GB")
+    assert mode.input_value() == "standard"
+    assert amount.is_hidden() and amount.is_disabled()
+    mode.select_option("custom")
+    assert amount.is_visible() and amount.is_enabled()
+    amount.fill("-1")
+    for preset in ("unlimited", "standard"):
+        mode.select_option(preset)
+        assert amount.is_hidden() and amount.is_disabled()
+        assert amount.evaluate("input => input.form.checkValidity()")
+    mode.select_option("custom")
+    assert amount.input_value() == "-1"
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     suspended = page.locator("tbody[data-username=test_suspended]")
     suspended.locator("button[data-expand]").click()
     assert suspended.locator(".delete-account [name=previous]").input_value() == "suspended"
@@ -561,6 +583,8 @@ def exercise_accounts(page, password):
     other = page.locator("tbody[data-username=test_unlimited]")
     other.locator("button[data-expand]").click()
     assert other.locator("select[name=mode]").input_value() == "unlimited"
+    assert other.get_by_label("Custom GB").is_hidden()
+    assert custom.get_by_label("Custom GB").is_visible()
     assert not other.locator("input[name=amount]").input_value()
     assert "KAI TEST (test_unlimited)" in other.locator("form[action='/admin/setup']").text_content()
     assert other.locator(".delete-account [data-row-text=username]").text_content() == "test_unlimited"

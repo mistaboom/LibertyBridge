@@ -12,7 +12,6 @@
 </a>
 {% endif %}
 
-{% if monitoring and earlier_usage %}{% include "earlier_usage.html" %}{% endif %}
 <section class="panel directory" data-table data-search-fields="name username" aria-label="Current patrol accounts">
   {# Another administrator may have removed the account while this form was open. #}
   {% if delete_error is defined %}

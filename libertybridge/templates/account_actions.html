@@ -40,9 +40,10 @@
 {% endmacro %}
 
 {% macro manage(a) %}
-<form class="actions" method="post" action="/admin/review">{{action("quota")}}{{account_id(a)}}
+{# The server validates Custom GB. Enable browser checks once hidden inputs can be disabled. #}
+<form class="actions" method="post" action="/admin/review" data-allowance novalidate>{{action("quota")}}{{account_id(a)}}
 <label>Allowance<select name="mode" data-row-value="quota">{% for mode in ("standard","custom","unlimited") %}<option value="{{mode}}" {% if mode==a.quota_mode %}selected{% endif %}>{{mode|capitalize}}</option>{% endfor %}</select></label>
-<label>Custom GB<input type="number" min="0.01" step="0.01" name="amount" data-row-value="amount" value="{{a.custom_bytes/1000000000 if a.custom_bytes else ''}}"></label>
+<label class="custom-amount">Custom GB<input type="number" min="0.01" step="0.01" name="amount" data-row-value="amount" value="{{a.custom_bytes/1000000000 if a.custom_bytes else ''}}"></label>
 <button>Save allowance</button></form>
 <form class="actions" method="post" action="/admin/review">{{csrf()}}{{account_id(a)}}
 <button class="secondary" name="action" value="{{'suspend' if a.status=='active' else 'restore'}}">{{'Suspend' if a.status=='active' else 'Restore'}} account</button>

@@ -283,10 +283,9 @@ class PortalTests(PortalCase):
         self.assertIn("<b>MORGAN STONE</b>", alerts)
         self.get(self.member,"/admin/alerts",403)
         directory = self.get(self.admin, "/admin/people").text
-        self.assertIn("earlier-usage", directory)
-        self.assertIn("MORGAN STONE · morgan ·", directory)
+        self.assertNotIn("earlier-usage", directory)
         self.assertIn("address-policy",self.get(self.admin,"/admin/network").text)
-        self.post(self.admin,"/admin/earlier-usage",401,device=device,reviewed="yes")
+        self.post(self.admin, "/admin/earlier-usage", 404, device=device, reviewed="yes", password=PASSWORD)
         self.post(self.admin,"/admin/address-policy",401,hardware_only="0",previous="1")
         self.post(self.admin,"/admin/address-policy","/admin/network?saved=1",hardware_only="0",previous="1",password=PASSWORD)
         self.assertFalse(self.row("SELECT hardware_only FROM traffic_settings")[0])

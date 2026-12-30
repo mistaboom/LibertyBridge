@@ -37,7 +37,7 @@ Crew and administrators use the same **My usage → Your devices → Add a devic
 1. On a phone or computer, sign in to the HTTPS portal from the same downstream network as the TV, game console or other personal device. Give the bridge a few seconds to match the browser.
 2. On the device you’re adding, choose **Use device MAC** or **Hardware MAC** for this Wi-Fi network. Turn off private addresses, including **Fixed**, **Rotating** and **Randomized**. Reconnect and find the built-in Wi-Fi address in network settings. For a cable, use the Ethernet adapter’s hardware MAC.
 3. Enter a name and that hardware MAC. Colons, hyphens and twelve plain hexadecimal digits are accepted. Select **Add device**.
-4. While the entry says **Waiting for connection**, open an online app on that device. Wait a few seconds and select **Check again**. After **Linked** appears, retry the app if needed. Subsequent internet usage draws from the same allowance as your other devices. Earlier usage stays where it was recorded.
+4. While the entry says **Waiting for connection**, open an online app on that device. Wait a few seconds and select **Check again**. After **Linked** appears, retry the app if needed. This device shares your allowance with your other devices, including any [earlier usage the bridge can match](#assigning-earlier-usage).
 
 Use **Pause internet**, **Resume internet**, **Rename device** and **Remove** as usual. To correct a MAC, remove the entry and add it again. Removing a device keeps its previous usage. A direct portal sign-in on the device takes priority over a manual entry.
 
@@ -246,6 +246,8 @@ Middle names can be omitted or different. Matching also ignores accents, capital
 
 Search by name or username, combine the status and allowance filters, or select a column heading to sort. Select it again to reverse the order. Usage combines uploads and downloads for the current billing cycle. **Manage** opens the selected account's allowance, status and recovery options. Signed copies are available in the expanded row. Approvals and allowance changes preserve your filters, search and sort order. When issuing a password setup code, give the code to the verified user before closing the dialog.
 
+New crew accounts start on **Standard**. Administrators start each patrol on **Unlimited**. Under **Manage → Allowance**, only **Custom** shows the **Custom GB** field. Choose the allowance and select **Save allowance**. Upgrades keep each account’s saved allowance.
+
 ### Denying, suspending and deleting accounts
 
 - **Deny request** immediately removes a pending login from the roster and frees its username. An applicant who tries again receives a new request number and signs again.
@@ -256,11 +258,15 @@ These actions sign out the account, cancel setup codes and release device regist
 
 ## Assigning earlier usage
 
-**Accounts → Review earlier unassigned usage** lists eligible device matches from the current patrol and billing cycle. No assignment is automatic. All observed bytes already count toward the vessel total, including traffic before enrollment or in Monitor only. Power loss can lose uncommitted bytes. Traffic on a physical bypass never reaches the counters.
+The bridge automatically assigns eligible earlier usage, including in **Monitor only**. The account must be approved and active with the current agreement signed. Open **My usage** on the device or [link a device without a browser](#devices-without-a-browser). The bridge checks that the same account and active device match at two consecutive counter readings.
 
-1. Have the approved member sign the current agreement and open **My usage** from the downstream device. The active registration must match the earlier VLAN and MAC. A different IP alone does not prevent a match.
-2. Verify the person, device, time range and upload and download amounts. Leave shared or uncertain usage unassigned. The index excludes known conflicting accounts and cannot recover usage from before the 0.13 upgrade.
-3. Select **Review assignment**, confirm ownership and enter your current administrator password. Assignment permanently moves the reviewed total from **Unassigned** to **Crew**, counts it toward the person's allowance and records the action. If the details change, refresh and review again.
+Earlier usage must come from the same VLAN and the same globally administered unicast MAC during the current patrol and billing cycle. This address looks like a hardware MAC but cannot prove ownership. The IP can change.
+
+Earlier usage stays **Unassigned** if the MAC was private or locally assigned, or if the bridge detected conflicting owners. This holds even when the IP matches or the network allows private addresses. Administrators cannot assign these bytes manually. Live accounting for linked devices continues as usual.
+
+Allow a few seconds for a match. The bridge groups continuous traffic on another IP into batches of about a minute. After an upgrade, it also checks matches still in the temporary index. Previous assignments stay in place.
+
+Each transfer moves bytes from **Unassigned** to **Crew** and counts toward the person’s allowance without changing the vessel total. Check **Overview → Recent activity** for the account number, device number and byte counts.
 
 ## Administrator access and previous test records
 

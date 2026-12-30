@@ -48,7 +48,6 @@ from . import (
     state,
     terms,
     traffic,
-    unassigned,
     updates,
     usage_ranking,
     usage_warnings,
@@ -450,7 +449,6 @@ def admin_page(db, req, ctx, path):
     ]
     pending = [a for a in members if a["status"] == "pending"]
     if section == "people":
-        ctx["earlier_usage"] = unassigned.candidates(db, cfg)
         matches = accounts.directory_details(db, cfg, members)
         # Review links also work without client-side filtering.
         reviewing = review_filter(req.query_params.get("status"))
@@ -619,7 +617,7 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                     background=BackgroundTask(source.close),
                 )
             return admin_page(db, req, ctx, path)
-        if path in {"admin/traffic-mode", "admin/earlier-usage", "admin/address-policy"}:
+        if path in {"admin/traffic-mode", "admin/address-policy"}:
             verify_operator(db, op, form)
         if path == "admin/inbox/settings":
             try:
@@ -666,10 +664,6 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                 )
                 return admin_page(db, req, ctx, "admin/network")
             return redirect("/admin/network?saved=1&portal=1#captive-portal")
-        if path == "admin/earlier-usage":
-            check(form.get("reviewed") == "yes", "Confirm you verified the earlier usage.")
-            unassigned.assign(db, cfg, op, form.get("device"), form.get("confirmation"))
-            return redirect("/admin/people?saved=1")
         if path == "admin/address-policy":
             required = form.get("hardware_only")
             check(required in ("0","1"), "Choose an address policy.")

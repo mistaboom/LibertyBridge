@@ -1,4 +1,4 @@
-"""Optional transfer of observed, unassigned usage after a direct device match.
+"""Transfer observed, unassigned usage after a direct device match.
 
 The source of truth remains traffic_hours. This temporary index covers only
 observations collected during the same patrol and billing window. It never
@@ -6,19 +6,21 @@ participates in access decisions or adds any bytes to the vessel total.
 """
 
 import hmac
-import json
+import logging
 import secrets
+import sqlite3
 from collections import defaultdict
-from datetime import UTC
+from datetime import UTC, timedelta
 
 from . import state, traffic
 from .classify import LABELS
 from .network import canonical_mac
 
+LOG = logging.getLogger("libertybridge.traffic")
+
 # Exhausting the index must not interrupt collection or change monthly totals.
 _MAX_DEVICES = 2048
 _MAX_ROWS = 1_000_000
-_CHANGED = "The device, account or earlier usage changed. Refresh and review again."
 
 
 def initialize(db):
@@ -74,7 +76,7 @@ def linked(db, device, vlan, mac):
         """SELECT secret,account FROM unassigned_scope CROSS JOIN devices
            WHERE devices.id=?""", (device,)
     ).fetchone()
-    if row:
+    if row and not traffic.local_address(mac):
         _pin(db, _tag(row["secret"], vlan, mac), row["account"])
 
 
@@ -106,6 +108,8 @@ def record(db, cfg, window, stamp, chunks):
         if service not in LABELS:
             service = "unknown"
         try:
+            if traffic.local_address(mac):
+                continue
             tag = _tag(secret, vlan, mac)
         except ValueError:
             # An unusable link identifier cannot invalidate aggregate usage.
@@ -139,51 +143,19 @@ def record(db, cfg, window, stamp, chunks):
     if new:
         db.execute("UPDATE unassigned_scope SET entries=entries+?", (new,))
     if count:
+        # A handoff can precede the first unassigned interval on this link.
+        # Remember that conflict for the cycle, even after the inbox expires.
         for vlan, mac, account in db.execute(
-            "SELECT vlan,mac,d.account FROM traffic_links l JOIN devices d ON d.id=l.device"
+            """SELECT l.vlan,l.mac,CASE WHEN c.id IS NULL THEN d.account ELSE -1 END
+               FROM traffic_links l JOIN devices d ON d.id=l.device
+               LEFT JOIN device_conflicts c ON c.kind='owner' AND c.vlan=l.vlan
+                    AND c.mac=l.mac AND c.last_seen>=?""", (cfg["start"],)
         ):
-            _pin(db, _tag(secret, vlan, mac), account)
+            if not traffic.local_address(mac):
+                _pin(db, _tag(secret, vlan, mac), account)
 
 
-def _offers(db, cfg, device_filter=None):
-    scope = _scope(db, cfg)
-    if not scope or not scope["entries"]:
-        return
-    secret = scope["secret"]
-    eligible = traffic.bindings(db, cfg, *traffic.policy(db))
-    for (vlan, mac, address), (device, owner) in eligible.items():
-        if device_filter is not None and device != device_filter:
-            continue
-        tag = _tag(secret, vlan, mac)
-        row = db.execute(
-            """SELECT s.id,min(h.first),max(h.last),sum(h.uploaded),sum(h.downloaded)
-               FROM unassigned_devices s JOIN unassigned_hours h ON h.source=s.id
-               WHERE s.tag=? AND (s.account IS NULL OR s.account=?) GROUP BY s.id""",
-            (tag, owner["account"]),
-        ).fetchone()
-        if not row:
-            continue
-        source, first, last, up, down = row
-        profile = db.execute(
-            """SELECT a.username,a.full_name,d.name FROM devices d JOIN accounts a ON a.id=d.account
-               WHERE d.id=?""", (device,)
-        ).fetchone()
-        details = dict(device=device, person=owner["person"], account=owner["account"],
-                       **profile, first=first, last=last, up=up, down=down, total=up+down)
-        # Bind approval to the exact account, observed connection and reviewed counts.
-        review = json.dumps([details, tag.hex(), address, cfg["terms"]["version"]], sort_keys=True)
-        details["confirmation"] = hmac.digest(secret, review.encode(), "sha256").hex()
-        yield source, details
-
-
-def candidates(db, cfg):
-    """Administrator review only. No raw addresses or private matching tags."""
-    return sorted((item for _, item in _offers(db, cfg)), key=lambda item: -item["total"])
-
-
-def _transfer(db, cfg, source, item):
-    from .identity import check
-
+def _transfer(db, cfg, source, device, owner):
     rows = db.execute(
         "SELECT window,service,first,uploaded,downloaded FROM unassigned_hours WHERE source=?",
         (source,),
@@ -197,7 +169,8 @@ def _transfer(db, cfg, source, item):
                  AND uploaded>=? AND downloaded>=? AND stamp>=? AND stamp<?""",
             (up, down, cfg["patrol"], window, service, up, down, cfg["start"], cfg["end"]),
         )
-        check(changed.rowcount == 1, _CHANGED, 409)
+        if changed.rowcount != 1:
+            raise ValueError("Stale earlier usage")
         db.execute(
             """DELETE FROM traffic_hours WHERE patrol=? AND window=? AND category='unassigned'
                AND service=? AND uploaded=0 AND downloaded=0""", (cfg["patrol"], window, service)
@@ -211,7 +184,7 @@ def _transfer(db, cfg, source, item):
         )
         # This is a reclassification, not a new meter admission. Approval was
         # verified at transfer time, deliberately after the original timestamp.
-        key = item["person"], item["device"], stamp
+        key = owner["person"], device, stamp
         db.execute(
             """INSERT INTO usage VALUES(?,?,?,?,?) ON CONFLICT(person,device,stamp)
                DO UPDATE SET uploaded=uploaded+excluded.uploaded,
@@ -227,32 +200,54 @@ def _transfer(db, cfg, source, item):
     state.totals(db, cfg)  # Abort on signed SQLite overflow, as in the meter.
     db.execute("DELETE FROM unassigned_hours WHERE source=?", (source,))
     db.execute("UPDATE unassigned_scope SET entries=entries-?", (len(rows),))
-    db.execute("UPDATE unassigned_devices SET account=? WHERE id=?", (item["account"], source))
+    uploaded = sum(row["uploaded"] for row in rows)
+    downloaded = sum(row["downloaded"] for row in rows)
+    state.audit(db, "bridge", f"Automatically assigned earlier usage to account #{owner['account']}, "
+                f"device #{device} · {uploaded} bytes up, {downloaded} bytes down")
 
 
-def assign(db, cfg, operator, device, confirmation):
-    """Transfer one reviewed device under an authenticated operator write lock."""
-    from .identity import check
+def assign_hardware(db, cfg, stable):
+    """Sweep the active cycle after pinning links, even on idle controller polls.
 
+    The controller supplies eligible owners verified at successive checkpoints
+    in this write transaction. The tag requires the same VLAN and canonical MAC.
+    """
     if not db.in_transaction:
         raise ValueError("An open write transaction is required")
-    if isinstance(device, str) and device.isascii() and device.isdecimal() and len(device) <= 19:
-        device = int(device)
-    check(type(device) is int and 0 < device < 2**63, "Choose a matching device.")
-    fresh = state.config(db)
-    check(all(fresh[k] == cfg[k] for k in ("patrol", "start", "end")), _CHANGED, 409)
-    offer = next(_offers(db, fresh, device), None)
-    check(offer and isinstance(confirmation, str) and confirmation.isascii()
-          and hmac.compare_digest(confirmation, offer[1]["confirmation"]), _CHANGED, 409)
-    source, item = offer
-    db.execute("SAVEPOINT assign_earlier_usage")
-    try:
-        _transfer(db, fresh, source, item)
-        state.audit(db, operator, f"Assigned earlier usage to account #{item['account']}, "
-                    f"device #{device} · {item['up']} bytes up, {item['down']} bytes down")
-    except BaseException:
-        db.execute("ROLLBACK TO assign_earlier_usage")
-        raise
-    finally:
-        db.execute("RELEASE assign_earlier_usage")
-    return item["total"]
+    scope = _scope(db, cfg)
+    if not scope or not scope["entries"]:
+        return
+    # Batch continuous traffic on a second IP instead of creating a permanent
+    # ledger and audit entry every three seconds. Older matches need no delay.
+    now = cfg["as_of"].astimezone(UTC)
+    quiet = (now - timedelta(seconds=6)).isoformat()
+    batch = (now - timedelta(minutes=1)).isoformat()
+    for (vlan, mac, _address), (device, owner) in stable.items():
+        # Pre-upgrade indexes can include private MACs. Never use those rows,
+        # even when the network allows private addresses for live access.
+        if traffic.local_address(mac):
+            continue
+        row = db.execute(
+            """SELECT s.id,min(h.first),max(h.last)
+               FROM unassigned_devices s JOIN unassigned_hours h ON h.source=s.id
+               WHERE s.tag=? AND s.account=? GROUP BY s.id""",
+            (_tag(scope["secret"], vlan, mac), owner["account"]),
+        ).fetchone()
+        if not row:
+            continue
+        source, first, last = row
+        if last > now.isoformat() or (last > quiet and first > batch):
+            continue
+        db.execute("SAVEPOINT assign_earlier_usage")
+        try:
+            _transfer(db, cfg, source, device, owner)
+        except (ValueError, sqlite3.Error, OverflowError):
+            # A stale source cannot interrupt collection or other transfers.
+            # If SQLite aborted the main transaction, stop the checkpoint too.
+            if not db.in_transaction:
+                raise
+            db.execute("ROLLBACK TO assign_earlier_usage")
+            LOG.warning("Could not assign earlier device usage. Leaving it unassigned.")
+        finally:
+            if db.in_transaction:
+                db.execute("RELEASE assign_earlier_usage")
