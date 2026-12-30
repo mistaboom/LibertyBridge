@@ -14,11 +14,21 @@ Administrators can open **Administration** from the top bar and return with **My
 | People | Accounts, Patrol |
 | Settings | Data plan, Network, Vessel & services, Agreement, Policy alerts |
 
+### Working with tables
+
+Use **+ Account**, **+ Policy** or **+ Service** beside the page title to open the creation form. On narrow screens the button moves below the title.
+
+With JavaScript enabled, select a column heading to sort and select it again to reverse the order. Search and filters work together. **Show all** clears them while keeping the sort order. On a phone, each row stacks its values and keeps its actions with the record.
+
+You can edit several rows in Accounts, Policy alerts and the Network tables. Saving one row keeps unsaved edits in other rows on the page. If an editor is hidden, clear the filters and open the row again or choose **Discard hidden edits**. Discard affects all hidden drafts in that table. Save before leaving the page. If someone else changed the record, reload and check the latest values before retrying.
+
+Without JavaScript, use the review links and the controls in or below each row. When correcting a rejected form, check the restored fields and re-enter passwords and confirmations. Enter a service address again if the portal omitted it for privacy.
+
 ## First installation
 
 Start Debian 13 with DHCP on the management interface. A DHCP reservation keeps the HTTPS address stable. LibertyBridge leaves Debian networking in place, including any existing static address and resolver. On the **Network** page, the form shows a saved draft first, then the installed settings when the host supports inspection. Otherwise it starts at DHCP with blank address and DNS fields. This fallback does not create a draft or apply network changes.
 
-New databases use the fictional vessel **Cutter Harbor Star** and an empty service directory. In **Vessel & services**, set the vessel name and add only the links intended for public access. Review **Data plan** and **Agreement** before inviting crew. Software upgrades preserve vessel names, links, network drafts, agreement versions and signatures for current accounts. See [account removal](#denying-suspending-and-deleting-accounts) for the version 0.20 cleanup.
+New databases use the fictional vessel **Cutter Harbor Star** and an empty service directory. In **Vessel & services**, use **Vessel name** to set the name and **+ Service** to add links intended for public access. Review **Data plan** and **Agreement** before inviting crew. Software upgrades preserve vessel names, links, network drafts, agreement versions and signatures for current accounts. See [account removal](#denying-suspending-and-deleting-accounts) for the version 0.20 cleanup.
 
 ## Shared devices and signing out
 
@@ -83,6 +93,8 @@ Open **Settings → Policy alerts**. Adult and Gambling start enabled with **All
 6. Choose **Save policy**. Saving also queues new lists. An enabled policy needs enough usable lists to meet its threshold. Check **Test a domain** against the saved policies, including disabled policies. It shows which lists matched without visiting the site, recording an alert or sending the domain to a provider.
 
 The monitor picks up saved rules between capture batches. Downloaded lists can take another minute after refresh. Changes apply to new connections. Review the [crew agreement](agreement.md) when changing what the vessel monitors.
+
+When alerts need attention, select **Review in Inbox** above the [policy table](policy-preview.png) to go straight to the unreviewed downloads. The card disappears when the queue is clear. With JavaScript enabled, Policy alerts and Overview check their review cards about every 10 seconds while the page is visible. Without JavaScript, reload to update the count.
 
 In **Inbox**, the most recent 25 unreviewed alert groups appear first. A download can show several policy names together. Review the matched lists, transfer evidence and associated full name, account and device. **Unassigned** shows the local address when there was no reliable account link. Embedded content and background activity can also trigger alerts. A match alone cannot establish what a person viewed.
 
@@ -328,7 +340,7 @@ All accounts sign in through the main portal. The dashboard is the landing page.
 
 ## Patrol archives
 
-In **Patrol → Current signed agreements**, search for a name or username and download individual signed PDF versions for the current patrol. Select **Review and close patrol**, enter an optional name and type `END PATROL`. Unnamed archives use the closing date and provider time. Empty patrols cannot be closed. The internal patrol key isolates each enrollment period and protects against duplicate submissions.
+In **Patrol → Current signed agreements**, search by name, username or account number and download individual signed PDF versions for the current patrol. Select **Review and close patrol**, enter an optional name and type `END PATROL`. Unnamed archives use the closing date and provider time. Empty patrols cannot be closed. The internal patrol key isolates each enrollment period and protects against duplicate submissions.
 
 The appliance builds the ZIP, re-reads its contents and verifies the stored bytes before committing the closure. If verification fails, the active records remain available. On success, previous PDF URLs stop working. Sample data is included if present at closing and removed from active totals. Crew accounts and devices are retired. Closure clears personal site totals, policy alerts and temporary earlier usage matches. The system retains real identity and billing history so re-enrollment does not grant another allowance. Only whole archives can be downloaded afterward.
 

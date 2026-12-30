@@ -2,7 +2,7 @@
 
 LibertyBridge 0.22 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
 
-[Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Stress tests](docs/performance.md) · [Inline deployment plan](docs/inline.md)
+[Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Policy alerts preview](docs/policy-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Stress tests](docs/performance.md) · [Inline deployment plan](docs/inline.md)
 
 ## Install and update
 
@@ -73,7 +73,7 @@ The billing clock uses UTC timestamps converted to the provider’s time zone, i
 
 ## Software and tests
 
-For development, use a trusted checkout and the standard Debian packages. Run the tests as an unprivileged user. Enable the [local publication checks](docs/updates.md) in each checkout before committing. Start with `deploy/install.sh` only on a fresh host.
+For development, use a trusted checkout and the standard Debian packages. See the [portal interface guide](docs/interface.md) for shared components, formatting and browser checks. Run the tests as an unprivileged user. Enable the [local publication checks](docs/updates.md) in each checkout before committing. Start with `deploy/install.sh` only on a fresh host.
 
 ```sh
 bash tools/enable-public-checks.sh
