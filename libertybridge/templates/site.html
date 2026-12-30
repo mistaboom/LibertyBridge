@@ -1,9 +1,7 @@
-{% from "sections.html" import disclosure, page_heading %}
+{% from "sections.html" import page_heading %}
 {% from "feedback.html" import feedback %}
 {% set retry = settings_form|default({}) %}
 {% set adding = retry.get('operation') == 'add' %}
-{% set renaming = 'vessel' in retry %}
-{% set stale = settings_stale|default(false) %}
 
 {% macro service_action(item=none, index=none) %}
   {{action("service")}}
@@ -81,24 +79,3 @@
     <p data-empty>Use + Service to add your first link.</p>
   {% endfor %}
 </section>
-
-{% call disclosure('Vessel name', id='vessel-name', meta=cfg.vessel, opened=renaming) %}
-  <form method="post" action="/admin/settings" class="stack">
-    {{action("publish")}}
-    {% if renaming %}
-      {% call feedback('Check the vessel name', 'vessel-error') %}{{settings_error}}{% endcall %}
-    {% endif %}
-    <input type="hidden" name="origin" value="site">
-    <input type="hidden" name="version" value="{{terms.version}}"{% if stale %} disabled{% endif %}>
-    <label>Name on the portal and agreement
-      <input name="vessel" maxlength="50" value="{{retry.get('vessel', cfg.vessel)}}" required{% if stale %} readonly{% endif %}>
-    </label>
-    <small>Renaming publishes a new agreement with the current text. Earlier signed copies keep their original vessel name.</small>
-    {% if stale %}
-      <a href="/admin/site">Reload vessel settings</a>
-    {% else %}
-      <label class="check"><input type="checkbox" name="publish" value="yes" required>I want all users to sign the new version.</label>
-      <div><button>Change vessel name</button></div>
-    {% endif %}
-  </form>
-{% endcall %}

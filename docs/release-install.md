@@ -4,7 +4,7 @@
 
 Use a dedicated Debian 13 host with systemd. For a new appliance, configure Debian's management interface for DHCP during OS installation. Leave the second cable disconnected. Setup uses the address Debian obtained and leaves interfaces, routes and DNS alone. It never puts the appliance inline.
 
-For an existing installation, keep independent management access and a [verified backup](operations.md#backups). Choose a maintenance window and read the [mode table](#update-behavior) below. The first upgrade installs the update service. Future releases can be installed in **Administration → Overview → Software updates**.
+For an existing installation, keep independent management access and a [verified backup](operations.md#backups). Choose a maintenance window and read the [mode table](#update-behavior) below. The first upgrade installs the update service. Future releases can be installed in **System → Status → Software updates**.
 
 1. Install the bootstrap prerequisites if missing. On a minimal Debian host, run `sudo apt-get update`, then `sudo apt-get install --no-install-recommends python3 openssl ca-certificates`.
 2. Obtain `libertybridge-install.py` from the [official LibertyBridge release](https://github.com/mistaboom/LibertyBridge/releases/latest). Keep a trusted copy. The installer contains the public verification key, so the source of this first file matters. Never execute an installer from a mirror or an unverified message.
@@ -24,7 +24,7 @@ Setup uses text prompts at the console. After sign-in, use the normal administra
 
 1. Enter the first administrator's name and username at the terminal and set a password at the private prompt. If setup ran without a terminal, use `sudo /usr/local/sbin/libertybridge bootstrap-admin` before exposing the portal.
 2. Select the management interface from the displayed addresses to configure HTTPS. Choose explicitly whether administrators may sign in over the LAN. Press Enter to keep local access only. You can [configure LAN HTTPS](tls.md) later.
-3. Verify the certificate fingerprint before signing in. In **Administration → Vessel & services**, replace the fictional vessel name and add local links. Review the agreement, plan, time zone and networks before registration.
+3. Verify the certificate fingerprint before signing in. In **Settings → Agreement**, replace the fictional vessel name. Add local links in **Settings → Services**. Review the agreement, plan, time zone and networks before registration.
 4. Follow the separate [bridge commissioning](inline.md) and [monitoring](monitoring.md#installation-and-recovery) procedures when ready. Software installation does not enable metering or enforcement.
 
 ## Update behavior
@@ -38,7 +38,7 @@ An upgrade retains the database, current accounts and their signatures, service 
 | Enforce quotas | Internet access pauses while workers are replaced. The controller confirms the block before collection stops and verifies fresh workers before restoring quotas. |
 | Block all internet, unknown, changing or unhealthy | Installation stops. Check the bridge before retrying. |
 
-After installation, check the version in Overview and the [portal and worker health](operations.md#routine-checks). Run `systemctl is-active libertybridge-update.socket` to check the updater. An interrupted quota update can leave internet access blocked. Verify both workers, the database, installed version and confirmed mode before restoring quotas. Keep the previous code and a matching database backup together when planning recovery.
+After installation, check the version in **System → Status** and the [portal and worker health](operations.md#routine-checks). Run `systemctl is-active libertybridge-update.socket` to check the updater. An interrupted quota update can leave internet access blocked. Verify both workers, the database, installed version and confirmed mode before restoring quotas. Keep the previous code and a matching database backup together when planning recovery.
 
 ### If the updater cannot switch accounts
 

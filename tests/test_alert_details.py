@@ -53,7 +53,7 @@ class AlertDetailsTests(PortalCase):
         self.assertIn("2.00 GB threshold", rapid)
         self.assertIn("last 60 minutes", rapid)
         self.assertIn("Last recorded " + web.date(recorded.isoformat(), cfg["plan"].zone), rapid)
-        self.assertIn('href="/admin/alerts?rapid=1#warning-settings"', rapid)
+        self.assertIn('href="/admin/alerts/usage"', rapid)
         self.assertNotIn("remaining", rapid)
         self.get(self.member, "/admin/inbox", 403)
         self.assertNotIn("Rapid use", self.get(self.member, "/dashboard").text)

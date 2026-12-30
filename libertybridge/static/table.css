@@ -21,6 +21,12 @@
   .table-tools select { padding-inline: 5px; }
 }
 .directory [data-empty], [data-list] [data-empty] { margin: 20px auto 8px; text-align: center; }
+/* Keep identities, evidence and times aligned across different kinds of alerts. */
+#alert-history .row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px 16px; }
+#alert-history .row-detail { grid-column: 1 / -1; }
+@container directory (min-width: 40rem) {
+  #alert-history .row { grid-template-columns: 1fr 1.3fr 1.4fr; }
+}
 .directory thead { position: sticky; top: 0; z-index: 1; }
 .directory thead th { padding-block: 0; white-space: nowrap; }
 .directory .action-heading { text-align: center; }

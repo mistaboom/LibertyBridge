@@ -307,7 +307,7 @@ class PortalTests(PortalCase):
                 )
         self.assertIn("example.com", self.get(self.member, "/dashboard").text)
         self.assertNotIn("example.com", self.get(self.admin, "/dashboard").text)
-        alerts = self.get(self.admin, "/admin/alerts").text
+        alerts = self.get(self.admin, "/admin/alerts/history").text
         self.assertIn("example.org", alerts)
         self.assertIn("<b>MORGAN STONE</b>", alerts)
         self.get(self.member, "/admin/alerts", 403)
@@ -343,7 +343,7 @@ class PortalTests(PortalCase):
             removal="erase-agreements",
             password=PASSWORD,
         )
-        alerts = self.get(self.admin, "/admin/alerts").text
+        alerts = self.get(self.admin, "/admin/alerts/history").text
         self.assertIn("example.org", alerts)
         self.assertIn("<b>Former member</b>", alerts)
         self.assertNotIn("morgan", alerts.lower())
@@ -472,6 +472,9 @@ class PortalTests(PortalCase):
             "/site",
             "/inbox",
             "/alerts",
+            "/alerts/usage",
+            "/alerts/history",
+            "/status",
         ):
             self.get(self.admin, "/admin" + section)
         self.post(self.admin, "/logout", "/")
@@ -524,7 +527,7 @@ class PortalTests(PortalCase):
         )
         self.assertIn(name, self.get(self.member, "/dashboard").text)
         self.approve(uid)
-        for path in ("/admin", f"/admin/people?account={uid}", "/admin/patrol"):
+        for path in ("/admin", f"/admin/people?account={uid}", "/admin/agreement"):
             with self.subTest(path=path):
                 screen = self.get(self.admin, path).text
                 self.assertIn("ZOË J. O’NEIL-STRASSE", screen)
@@ -699,9 +702,9 @@ class PortalTests(PortalCase):
 
     def test_rapid_use_settings_from_inbox_and_html_retry(self):
         path = "/admin/alerts/usage"
-        target = "/admin/alerts?saved=1#warning-settings"
-        page = self.get(self.admin, "/admin/alerts?rapid=1").text
-        self.assertRegex(page, r'id="warning-settings"[^>]* open>')
+        target = "/admin/alerts/usage?saved=1#warning-settings"
+        page = self.get(self.admin, path).text
+        self.assertIn("warning-settings", page)
         self.assertIn("Rapid use and allowance warnings", page)
         self.assertIn("2 GB in 60 min", page)
         self.assertIn('<option value="on" selected>On', page)
@@ -710,13 +713,13 @@ class PortalTests(PortalCase):
         self.assertIn('id="warning-error"', retry)
         self.assertIn('<option value="off" selected>Off', retry)
         self.post(self.admin, path, target, **form)
-        self.assertIn("Rapid use off", self.get(self.admin, "/admin/alerts").text)
+        self.assertIn("Rapid use off", self.get(self.admin, "/admin/alerts/usage").text)
         form.update(previous="2", rapid_mode="on", minutes="25", rapid_gb="")
         retry = self.post(self.admin, path, 400, **form).text
         self.assertIn("Enter a data threshold", retry)
         self.assertIn('value="25"', retry)
         self.post(self.admin, path, target, **(form | {"rapid_gb": "0.075"}))
-        self.assertIn("0.075 GB in 25 min", self.get(self.admin, "/admin/alerts").text)
+        self.assertIn("0.075 GB in 25 min", self.get(self.admin, "/admin/alerts/usage").text)
 
     def test_shared_warning_workflow_with_two_administrators(self):
         from libertybridge import recent_usage
@@ -754,7 +757,7 @@ class PortalTests(PortalCase):
             recent_usage.record(db, state.config(db), {person: (GB, GB)})
         form = {"previous": "1", "percent": "70", "minutes": "35", "rapid_gb": "2"}
         self.assertNotIn('id="warning-settings"', self.get(self.admin, path).text)
-        self.assertIn('id="warning-settings"', self.get(self.admin, "/admin/alerts").text)
+        self.assertIn('id="warning-settings"', self.get(self.admin, "/admin/alerts/usage").text)
         self.post(self.member, "/admin/alerts/usage", 403, **form)
         self.post(other, "/admin/alerts/usage", 403, csrf="invalid", **form)
         invalid = self.post(
@@ -763,7 +766,10 @@ class PortalTests(PortalCase):
         self.assertIn('id="warning-error"', invalid)
         self.assertIn('value="35"', invalid)
         self.post(
-            self.admin, "/admin/alerts/usage", "/admin/alerts?saved=1#warning-settings", **form
+            self.admin,
+            "/admin/alerts/usage",
+            "/admin/alerts/usage?saved=1#warning-settings",
+            **form,
         )
         self.assertIn(
             "Reload saved settings", self.post(other, "/admin/alerts/usage", 409, **form).text
@@ -971,7 +977,7 @@ class PortalTests(PortalCase):
         )
         self.post(self.admin, path, 404, password=PASSWORD, **(form | {"previous": "suspended"}))
         self.assertNotIn(f'data-id="{uid}"', self.get(self.admin, "/admin/people").text)
-        self.assertNotIn(f"/record/{uid}/", self.get(self.admin, "/admin/patrol").text)
+        self.assertNotIn(f"/record/{uid}/", self.get(self.admin, "/admin/agreement").text)
         self.get(self.admin, f"/record/{uid}/1.pdf", 404)
 
     def linked_crew(self, peer=("192.168.3.12", 2345), mac="00:00:5e:00:53:01", **profile):
@@ -1349,6 +1355,11 @@ class PortalTests(PortalCase):
             publish="yes",
         )
         self.post(self.admin, "/admin/settings", "/admin/agreement?saved=1", **changes)
+        self.assertEqual(
+            tuple(self.row("SELECT vessel,body FROM terms WHERE version=2")),
+            (changes["vessel"], changes["body"]),
+        )
+        self.assertEqual(self.row("SELECT vessel FROM settings")[0], changes["vessel"])
         self.post(self.admin, "/admin/settings", 409, **changes)
         self.approve(pending, 409)
         self.post(
@@ -1375,7 +1386,7 @@ class PortalTests(PortalCase):
             current="1",
             confirm="END PATROL",
         )
-        self.assertNotIn(f"/record/{pending}/1.pdf", self.get(self.admin, "/admin/patrol").text)
+        self.assertNotIn(f"/record/{pending}/1.pdf", self.get(self.admin, "/admin/agreement").text)
 
     def test_patrol_relink_preserves_only_current_cycle_usage(self):
         uid = self.join(self.member)
@@ -1595,6 +1606,23 @@ class PortalTests(PortalCase):
         self.post(client, "/login", 401, **self.admin_login)
         self.post(client, "/login", "/dashboard", **dict(self.admin_login, password=value))
 
+    def test_agreement_editor_receipts_and_patrol_controls(self):
+        services = self.get(self.admin, "/admin/site").text
+        self.assertIn("Onboard services", services)
+        self.assertNotIn('name="vessel"', services)
+        self.assertNotIn('value="publish"', services)
+        uid = self.join(self.member)
+        agreement = self.get(self.admin, "/admin/agreement").text
+        self.assertIn(f"/record/{uid}/1.pdf", agreement)
+        self.assertIn('src="/static/table.js"', agreement)
+        self.assertLess(agreement.index('id="receipts"'), agreement.index("Access agreement"))
+        editor = agreement.split('value="publish"', 1)[1].split("</form>", 1)[0]
+        self.assertLess(editor.index('name="vessel"'), editor.index('name="body"'))
+        patrol = self.get(self.admin, "/admin/patrol").text
+        self.assertNotIn('id="receipts"', patrol)
+        self.assertNotIn("Current patrol", patrol)
+        self.assertIn("Started ", patrol.split('id="close-patrol"', 1)[1].split("</summary>", 1)[0])
+
     def test_cutter_configuration_keeps_signed_history(self):
         uid = self.join(self.member)
         self.approve(uid)
@@ -1613,7 +1641,7 @@ class PortalTests(PortalCase):
         self.post(
             self.admin,
             "/admin/settings",
-            "/admin/site?saved=1",
+            "/admin/agreement?saved=1",
             action="publish",
             origin="site",
             version=1,
@@ -1701,12 +1729,13 @@ class PortalTests(PortalCase):
         url = f"/record/{uid}/1.pdf"
         pdf = self.get(self.admin, url)
         self.assertIn("attachment", pdf.headers["content-disposition"])
-        self.assertIn(url, self.get(self.admin, "/admin/patrol").text)
+        self.assertIn(url, self.get(self.admin, "/admin/agreement").text)
         close = dict(action="retire", current="1", confirm="END PATROL", label="Summer / East")
         with state.database(write=True) as db:
             db.execute("INSERT INTO portal_peers VALUES('10.0.0.2',4321,0,'00:00:5e:00:53:ab',123)")
         self.post(self.admin, "/admin/settings", "/admin/patrol?saved=1", **close)
         self.assertIsNone(self.row("SELECT * FROM portal_peers"))
+        self.assertNotIn('value="retire"', self.get(self.admin, "/admin/patrol").text)
         self.get(self.admin, url, 404)
         self.assertIsNone(self.row("SELECT * FROM acceptance"))
         self.post(self.admin, "/admin/settings", 409, **close)
@@ -1747,6 +1776,31 @@ class PortalTests(PortalCase):
         self.get(self.member, f"/record/{uid}/1.pdf")
         self.assertEqual(self.row("SELECT patrol FROM settings")[0], 1)
 
+    def test_status_is_separate_from_usage_and_preserves_old_bookmarks(self):
+        uid = self.join(self.member)
+        self.approve(uid)
+        with state.database(write=True) as db:
+            db.execute(
+                "UPDATE accounts SET quota_mode='custom',custom_bytes=? WHERE id=?", (5 * TB, uid)
+            )
+            state.audit(db, "operator-test", "Test log entry")
+        with patch("libertybridge.health.snapshot", side_effect=AssertionError):
+            home = self.get(self.admin, "/admin").text
+        self.assertIn("Active allowances exceed the planned crew allocation", home)
+        for removed in ("Plan allocation", "Software updates", "Recent activity", "Test log entry"):
+            self.assertNotIn(removed, home)
+        self.get(self.member, "/admin/status", 403)
+        self.get(self.member, "/admin/alerts/usage", 403)
+        self.get(self.admin, "/admin?updates=1", "/admin/status?updates=1#software-updates")
+        self.get(self.admin, "/admin/alerts?rapid=1", "/admin/alerts/usage")
+        self.get(self.admin, "/admin/alerts?history=1", "/admin/alerts/history")
+        with patch("libertybridge.pace.report", side_effect=AssertionError):
+            status = self.get(self.admin, "/admin/status").text
+        self.assertLess(status.index("Software updates"), status.index("Appliance health"))
+        self.assertLess(status.index("Appliance health"), status.index("<h2>Logs</h2>"))
+        self.assertIn("Test log entry", status)
+        self.assertNotIn("Billing cycle usage", status)
+
     def test_overview_only_shows_recorded_data_even_for_old_sample_links(self):
         self.get(self.member, "/admin?view=sample&crew=1", "/")
         self.approve(self.join(self.member))
@@ -1754,7 +1808,7 @@ class PortalTests(PortalCase):
         home = self.get(self.admin, "/admin").text
         self.assertIn('data-source="recorded"', home)
         self.assertIn("Billing cycle usage", home)
-        self.assertIn("Appliance health", home)
+        self.assertNotIn("Appliance health", home)
         for query in ("?view=sample&crew=1", "?view=recorded"):
             recorded = self.get(self.admin, "/admin" + query).text
             self.assertIn("No traffic recorded this cycle", recorded)

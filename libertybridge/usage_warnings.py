@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 
-from . import accounts, recent_usage, state
+from . import recent_usage, state
 from .data_amounts import capacity, gb_input
 from .identity import check
 
@@ -39,7 +39,7 @@ def save(db, operator, form):
     current = read(db)
     check(
         form.get("previous") == str(current.revision),
-        "Another administrator changed these settings. Reload the policy settings before editing.",
+        "Another administrator changed these settings. Reload the usage alerts page before editing.",
         409,
     )
     check(
@@ -79,10 +79,13 @@ def save(db, operator, form):
                   revision=revision+1 WHERE id=1""",
         (percent, rapid, minutes),
     )
-    if percent != current.percent:
-        db.execute("DELETE FROM usage_reviews WHERE kind='near'")
-    if (rapid, minutes) != (current.rapid_bytes, current.minutes):
-        db.execute("DELETE FROM usage_reviews WHERE kind='rapid'")
+    for kind, changed in (
+        ("near", percent != current.percent),
+        ("rapid", (rapid, minutes) != (current.rapid_bytes, current.minutes)),
+    ):
+        if changed:
+            db.execute("DELETE FROM usage_reviews WHERE kind=?", (kind,))
+            db.execute("UPDATE usage_events SET active=0 WHERE active=1 AND kind=?", (kind,))
     near = f"{percent}%" if percent else "off"
     burst = f"{amount} GB in {minutes} min" if rapid else "off"
     state.audit(db, operator, f"Changed inbox warnings · allowance {near} · rapid use {burst}")
@@ -99,6 +102,8 @@ class Warning:
     scope: str
     token: str
     activity: recent_usage.Activity | None = None
+    percent: int | None = None
+    minutes: int | None = None
 
 
 def pending(db, cfg, members, settings):
@@ -136,12 +141,18 @@ def pending(db, cfg, members, settings):
                 scope=scope,
                 token=token,
                 activity=activity,
+                percent=settings.percent if kind == "near" else None,
+                minutes=settings.minutes if kind == "rapid" else None,
             )
         )
 
     capped = [m for m in active if m["quota_mode"] != "unlimited"]
     if capped:
-        totals = None if "balance" in capped[0] else accounts.cycle_usage(db, cfg)
+        totals = None
+        if "balance" not in capped[0]:
+            from . import accounts
+
+            totals = accounts.cycle_usage(db, cfg)
         for member in capped:
             used = member["balance"]["used"] if totals is None else totals.get(member["id"], 0)
             limit = state.allowance(cfg, member)
@@ -160,6 +171,8 @@ def pending(db, cfg, members, settings):
 
 def review(db, cfg, operator, form):
     """Recheck under the same write lock as the shared acknowledgment."""
+    from . import usage_events
+
     settings = read(db)
     member = db.execute(
         """SELECT id,full_name,username,person,status,is_sample,quota_mode,custom_bytes FROM accounts
@@ -185,6 +198,7 @@ def review(db, cfg, operator, form):
         )
     else:
         check(token == warning.token, stale, 409)
+    usage_events.review(db, cfg, warning, operator)
     db.execute(
         """INSERT INTO usage_reviews(account,kind,scope,reviewed_at) VALUES(?,?,?,?)
                   ON CONFLICT(account,kind) DO UPDATE SET scope=excluded.scope,reviewed_at=excluded.reviewed_at""",

@@ -14,7 +14,7 @@ from libertybridge import __version__, admins, state, updates, web
 
 POST = "/admin/updates"
 STATUS = "/admin/update-status"
-RETURN = "/admin?updates=1#software-updates"
+RETURN = "/admin/status?updates=1#software-updates"
 
 
 class UpdateFormTests(unittest.TestCase):
@@ -63,7 +63,7 @@ class UpdateFormTests(unittest.TestCase):
 
     def test_check_and_progress_can_be_refreshed_without_repeating_the_request(self):
         self.status.return_value = updates.snapshot("idle")
-        page = self.client.get("/admin").text
+        page = self.client.get("/admin/status").text
         self.assertIn("Check for updates", page)
         self.assertIn(__version__, page)
         self.assertNotIn("Install update", page)

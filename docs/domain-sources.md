@@ -6,7 +6,7 @@ LibertyBridge tests a visible hostname against local copies of the lists in each
 
 On a commissioned appliance, `deploy/enable-monitor.sh` starts `libertybridge-catalog.timer` and requests an initial refresh. The daily check runs between 10:25 and 10:55 UTC. Each URL refreshes about once a week. A failed download keeps the last working copy and retries at the next daily check. A missed check runs after boot.
 
-In **Settings → Policy alerts**, open **Manage** to see the URLs and the most recent successful updates. A warning appears above the directory when an enabled policy has a failed list, an update older than eight days or a first download still missing after a full daily check. When an issue clears, the warning disappears on the next page refresh.
+In **Alerts → Domain alerts**, open **Manage** to see the URLs and the most recent successful updates. A warning appears above the directory when an enabled policy has a failed list, an update older than eight days or a first download still missing after a full daily check. When an issue clears, the warning disappears on the next page refresh.
 
 **Save policy** and **Check lists** queue public list addresses through `libertybridge-catalog.path`. The portal writes the saved addresses and any temporary preview requests to `/var/lib/libertybridge-policy-requests/feeds.json`. Previews expire after one day. The worker refreshes only requested addresses. A local portal without the worker can save URLs and test manual domains or available offline data.
 

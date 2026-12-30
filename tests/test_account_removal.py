@@ -8,7 +8,7 @@ from contextlib import closing
 
 from isolated_state import fresh_state, writable_database
 
-from libertybridge import accounts, admins, patrols, state, traffic, unassigned
+from libertybridge import accounts, admins, patrols, state, traffic, unassigned, usage_events
 from libertybridge.identity import Problem
 
 CREW = {"first_name": "Alex", "last_name": "Example", "username": "alex"}
@@ -155,6 +155,8 @@ class RemovalTests(unittest.TestCase):
 
     def test_last_deletion_keeps_patrol_measurements_without_personal_data(self):
         person = self.approved()
+        self.db.execute("UPDATE accounts SET quota_mode='custom',custom_bytes=500")
+        usage_events.observe(self.db, self.cfg)
         self.db.execute(
             "INSERT INTO service_usage SELECT person,device,stamp,'steam',20,30 FROM usage"
         )
@@ -166,12 +168,17 @@ class RemovalTests(unittest.TestCase):
             (self.uid,),
         )
         self.act("delete")
+        (event,) = usage_events.recent(self.db, self.cfg)
+        self.assertEqual(
+            (event.status, event.used, event.username, event.full_name), ("inactive", 500, "", "")
+        )
         self.assertFalse(patrols.receipts(self.db, self.cfg["patrol"]))
         self.assertEqual(
             self.db.execute("SELECT downloaded FROM policy_events").fetchone()[0], 100000
         )
         self.assertEqual(self.db.execute("SELECT downloaded FROM service_usage").fetchone()[0], 30)
         patrols.close(self.db, self.cfg, "operator", {"confirm": "END PATROL", "current": "1"})
+        self.assertFalse(self.db.execute("SELECT 1 FROM usage_events").fetchone())
         with zipfile.ZipFile(
             io.BytesIO(self.db.execute("SELECT content FROM patrol_archives").fetchone()[0])
         ) as z:
@@ -186,6 +193,7 @@ class RemovalTests(unittest.TestCase):
                 contents = " ".join(saved.iterdump()).lower()
                 self.assertNotIn("alex", contents)
                 self.assertNotIn("tablet", contents)
+                self.assertNotIn("usage_events", contents)
                 self.assertEqual(
                     saved.execute("SELECT uploaded+downloaded FROM usage").fetchone()[0], 500
                 )
@@ -312,7 +320,7 @@ class UpgradeTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 20)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 21)
             self.assertIsNone(accounts.login_record(db, cfg, CREW))
             self.assertEqual(db.execute("SELECT count(*) FROM account_removals").fetchone()[0], 0)
             self.assertFalse(db.execute("SELECT 1 FROM acceptance").fetchone())

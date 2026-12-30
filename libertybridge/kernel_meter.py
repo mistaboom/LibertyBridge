@@ -8,7 +8,7 @@ import sqlite3
 from datetime import datetime, timedelta
 from itertools import chain
 
-from . import live_meter, service_estimates, state, traffic, unassigned
+from . import live_meter, service_estimates, state, traffic, unassigned, usage_events
 from .billing import cycle_bounds
 
 LOG = logging.getLogger("libertybridge.traffic")
@@ -136,7 +136,7 @@ def commit(db, cfg, snapshots, networks, bypass):
             )
         overflow = readings.pop((), (0, 0))
         labels = _attribution(db, cfg, start, readings, owners)
-        live_meter.record(
+        charged = live_meter.record(
             db,
             window,
             labels,
@@ -150,6 +150,10 @@ def commit(db, cfg, snapshots, networks, bypass):
     # upgrade. Defer if policy changed while the kernel snapshot was being read.
     if owners and (networks, bypass) == traffic.policy(db):
         unassigned.assign_hardware(db, cfg, owners)
+    # The active cycle always runs last. Sweep once a minute for idle accounts,
+    # expired windows and earlier usage matches. Otherwise only check new charges.
+    same_minute = stable and previous["stamp"][:16] == stamp.isoformat()[:16]
+    usage_events.observe(db, cfg, charged if same_minute else None)
     db.execute(
         "INSERT OR REPLACE INTO kernel_meter VALUES(1,?,?,?,?,?)",
         (

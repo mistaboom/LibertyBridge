@@ -158,6 +158,13 @@ def _save_rule(db, operator, f):
         audit(db, operator, f"Added {category} entry {address}.")
 
 
+def agreement_body(cfg, form):
+    # A rename form opened before the upgrade only confirmed the vessel name.
+    if form.get("origin") == "site":
+        return cfg["terms"]["body"]
+    return form.get("body", "").replace("\r\n", "\n")
+
+
 def save(db, cfg, operator, f):
     action = f.get("action")
     if action in ("service", "ipconfig"):
@@ -203,8 +210,9 @@ def save(db, cfg, operator, f):
             409,
         )
         vessel = text(f.get("vessel", ""), "vessel name", 50)
-        rename = f.get("origin") == "site"
-        body = cfg["terms"]["body"] if rename else f.get("body", "").replace("\r\n", "\n").strip()
+        body = agreement_body(cfg, f)
+        if body != cfg["terms"]["body"]:
+            body = body.strip()
         check(
             10 <= len(body) <= 12000 and all(c.isprintable() or c == "\n" for c in body),
             "Enter 10–12,000 characters of plain text.",
@@ -219,7 +227,7 @@ def save(db, cfg, operator, f):
             "INSERT INTO terms(vessel,body,published) VALUES(?,?,?)", (vessel, body, now())
         ).lastrowid
         audit(db, operator, f"Published agreement v{v}.")
-        return "site" if rename else "agreement"
+        return "agreement"
     if action == "retire":
         from . import patrols
 

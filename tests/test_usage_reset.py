@@ -13,6 +13,7 @@ from libertybridge import (
     policy_events,
     state,
     traffic,
+    usage_events,
     usage_reset,
 )
 
@@ -82,11 +83,14 @@ class UsageResetTests(unittest.TestCase):
             policy_match=lambda host: ("gambling", "gaming.test"),
         )
 
+        db.execute("UPDATE accounts SET quota_mode='custom',custom_bytes=2 WHERE id=1")
+        usage_events.observe(db, cfg)
         db.execute("INSERT INTO usage_reviews VALUES(1,'near','example',123)")
         cleared = (
             "usage",
             "recent_usage",
             "usage_reviews",
+            "usage_events",
             "service_usage",
             "traffic_anchors",
             "infrastructure_usage",

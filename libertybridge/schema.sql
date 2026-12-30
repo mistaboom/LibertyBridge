@@ -84,6 +84,8 @@ CREATE TABLE IF NOT EXISTS usage (
 );
 -- Cycle totals can be read without looking up every ledger row by rowid.
 CREATE INDEX IF NOT EXISTS usage_timeline ON usage(stamp,uploaded,downloaded);
+-- The warning and allowance checks need one person's cycle across all devices.
+CREATE INDEX IF NOT EXISTS usage_by_person_cycle ON usage(person,stamp,uploaded,downloaded);
 -- Check device references on removal without scanning every patrol's readings.
 CREATE INDEX IF NOT EXISTS usage_device ON usage(device);
 CREATE TABLE IF NOT EXISTS admin_people (
@@ -125,6 +127,17 @@ CREATE TABLE IF NOT EXISTS usage_reviews (
     scope TEXT NOT NULL, reviewed_at INTEGER NOT NULL,
     PRIMARY KEY(account,kind)
 ) WITHOUT ROWID;
+-- One observation per warning episode, separate from shared Inbox suppression.
+-- Store the decimal byte count as text: two valid directional sums can exceed int64.
+CREATE TABLE IF NOT EXISTS usage_events (
+    id INTEGER PRIMARY KEY, account INTEGER NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK(kind IN ('near','over','rapid')),
+    scope TEXT NOT NULL, observed TEXT NOT NULL, used TEXT NOT NULL, threshold INTEGER NOT NULL,
+    percent INTEGER, minutes INTEGER, active INTEGER NOT NULL CHECK(active IN (0,1)),
+    reviewed_at TEXT, operator TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS usage_event_active ON usage_events(account,kind) WHERE active=1;
+CREATE INDEX IF NOT EXISTS usage_event_latest ON usage_events(observed);
 -- Short-lived per-person minute totals. No device or destination details.
 CREATE TABLE IF NOT EXISTS recent_usage (
     patrol INTEGER NOT NULL, cycle TEXT NOT NULL, minute INTEGER NOT NULL,

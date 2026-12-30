@@ -22,6 +22,7 @@ from . import (
     state,
     terms,
     updates,
+    usage_events,
     usage_ranking,
     usage_warnings,
 )
@@ -30,15 +31,19 @@ from .ipconfig import IPConfig
 
 # Links and the mode control's return paths share one allowlist.
 ADMIN_GROUPS = {
-    "Activity": {"overview": "Overview", "inbox": "Inbox"},
-    "People": {"people": "Accounts", "patrol": "Patrol"},
+    "Operations": {"overview": "Overview", "inbox": "Inbox", "people": "Accounts"},
     "Settings": {
         "plan": "Data plan",
         "network": "Network",
-        "site": "Vessel & services",
+        "site": "Services",
         "agreement": "Agreement",
-        "alerts": "Policy alerts",
     },
+    "Alerts": {
+        "alerts": "Domain alerts",
+        "alerts/usage": "Usage alerts",
+        "alerts/history": "Alert history",
+    },
+    "System": {"status": "Status", "patrol": "Patrol"},
 }
 ADMIN_PAGES = {key: label for group in ADMIN_GROUPS.values() for key, label in group.items()}
 MODE_PAGES = {
@@ -123,37 +128,53 @@ def _overview(db, query, ctx):
     cfg, members = ctx["cfg"], ctx["members"]
     cycle = pace.report(db, cfg, sample=False, now=cfg["as_of"])
     accounts.populate_balances(db, cfg, members)
-    active = [a for a in members if a["status"] == "active"]
+    ctx.update(
+        cycle=cycle,
+        plot=charts.chart(cycle, cfg["plan"].zone),
+        usage_ranking=usage_ranking.report(members, query.get("ranking")),
+        allocated=sum(a["balance"]["limit"] or 0 for a in members if a["status"] == "active"),
+    )
+
+
+def _status(db, query, ctx):
     ctx.update(
         **update_panel(ctx["traffic"]),
         show_updates=query.get("updates") == "1",
         health=health.snapshot(db),
-        cycle=cycle,
-        plot=charts.chart(cycle, cfg["plan"].zone),
-        usage_ranking=usage_ranking.report(members, query.get("ranking")),
-        history=db.execute(
-            "SELECT stamp,actor,event FROM audit ORDER BY id DESC LIMIT 10"
-        ).fetchall(),
-        active=len(active),
-        unlimited=sum(a["balance"]["limit"] is None for a in active),
-        allocated=sum(a["balance"]["limit"] or 0 for a in active),
+        logs=db.execute("SELECT stamp,actor,event FROM audit ORDER BY id DESC LIMIT 10").fetchall(),
     )
 
 
-def _agreement(query, ctx):
+def alert_history(db, cfg, current, limit=250):
+    """Merge both sources by observation time, keeping each one's original evidence."""
+    alerts = [
+        dict(
+            kind="domain",
+            status="reviewed" if event["reviewed_count"] == event["count"] else "pending",
+            last=event["last"],
+            event=event,
+        )
+        for event in policy_events.recent(db, cfg, limit)
+    ]
+    alerts.extend(
+        dict(kind=event.kind, status=event.status, last=event.last, event=event)
+        for event in usage_events.recent(db, cfg, limit, current=current)
+    )
+    return sorted(alerts, key=lambda item: item["last"], reverse=True)[:limit]
+
+
+def _agreement(db, query, ctx):
     current = ctx["cfg"]["terms"]["body"]
     draft = terms.with_notice(current)
     ctx.update(
+        receipts=patrols.receipts(db, ctx["cfg"]["patrol"]),
         offer_notice=current != draft,
         draft_terms=draft if query.get("notice") == "1" else current,
     )
 
 
-def _alerts(db, query, ctx):
+def _domain_alerts(db, ctx):
     cfg = ctx["cfg"]
-    # Keep any form restored after a failed HTML submission.
-    ctx.setdefault("warning_form", usage_warnings.read(db).form())
-    ctx["show_rapid"] = query.get("rapid") == "1"
     items = policies.read(db)
     ctx.update(
         policies=items,
@@ -168,8 +189,6 @@ def _alerts(db, query, ctx):
     ctx.setdefault("domain", "")
     ctx.setdefault("test_error", "")
     ctx.setdefault("test_results", [])
-    ctx["alerts"] = policy_events.recent(db, cfg, limit=250)
-    ctx["show_history"] = query.get("history") == "1"
     # All database rows are materialized. A large list merge must never
     # hold a SQLite lock that delays the meter or controller.
     if not db.total_changes:
@@ -224,7 +243,6 @@ def _patrol(db, ctx):
     ctx.update(
         has_records=records is not None,
         archives=patrols.catalog(db),
-        receipts=patrols.receipts(db, patrol),
     )
 
 
@@ -269,9 +287,17 @@ def context(db, req, ctx, section, portal_host):
     elif section == "patrol":
         _patrol(db, ctx)
     elif section == "agreement":
-        _agreement(query, ctx)
+        _agreement(db, query, ctx)
     elif section == "alerts":
-        _alerts(db, query, ctx)
+        _domain_alerts(db, ctx)
+    elif section == "alerts/usage":
+        if "warning_form" not in ctx:
+            ctx["warning_form"] = usage_warnings.read(db).form()
+    elif section == "alerts/history":
+        current = (warning for notice in notices for warning in notice.details)
+        ctx["alerts"] = alert_history(db, cfg, current)
+    elif section == "status":
+        _status(db, query, ctx)
     return ctx
 
 

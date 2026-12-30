@@ -205,6 +205,7 @@ def record(
         # from a retired kernel bank still reach the main ledger above.
         unassigned.record(db, cfg, window, stamp, unmatched)
         recent_usage.record(db, cfg, charged)
+    return charged.keys()
 
 
 def diagnostics(db, cfg, counts):

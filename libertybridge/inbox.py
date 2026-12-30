@@ -367,7 +367,7 @@ def _policy(db, cfg, *, details):
     return Notice(
         link.title,
         message,
-        "/admin/alerts?history=1#policy-history",
+        "/admin/alerts/history",
         "View alert history",
         policy=tuple(events[:POLICY_BATCH]),
         review=link,
@@ -412,8 +412,8 @@ def _usage(db, cfg, members):
         yield Notice(
             title,
             message,
-            link="/admin/alerts?rapid=1#warning-settings" if kind == "rapid" else "",
-            action="Rapid use settings" if kind == "rapid" else "",
+            link="/admin/alerts/usage",
+            action="Usage alert settings",
             details=tuple(rows),
         )
 

@@ -501,7 +501,7 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
     a = db.execute("SELECT * FROM accounts WHERE id=?", (s["account"],)).fetchone()
     ctx = dict(cfg=cfg, plan=cfg["plan"], terms=cfg["terms"], user=a, session=s)
     op = s["operator"]
-    overview = path in ("admin", "admin/updates") or (
+    overview = path == "admin" or (
         path == "admin/traffic-status" and req.query_params.get("section", "overview") == "overview"
     )
     ctx["traffic"] = traffic.status(db, cfg, totals=bool(op and overview))
@@ -581,6 +581,14 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             )
             return redirect("/")
         if not post:
+            # Keep links from older Inbox entries and update screens usable after an upgrade.
+            if path == "admin" and req.query_params.get("updates") == "1":
+                return redirect("/admin/status?updates=1#software-updates")
+            if path == "admin/alerts":
+                if req.query_params.get("history") == "1":
+                    return redirect("/admin/alerts/history")
+                if req.query_params.get("rapid") == "1":
+                    return redirect("/admin/alerts/usage")
             if path == "admin/administrators":
                 return redirect("/admin/people")
             if path == "admin/people":
@@ -633,8 +641,8 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                     warning_stale=exc.status == 409,
                     warning_form=draft,
                 )
-                return admin_page(db, req, ctx, "admin/alerts")
-            return redirect("/admin/alerts?saved=1#warning-settings")
+                return admin_page(db, req, ctx, path)
+            return redirect("/admin/alerts/usage?saved=1#warning-settings")
         if path == "admin/inbox/review":
             try:
                 if form.get("kind") == "policy":
@@ -660,8 +668,8 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                 if inline(req):
                     raise
                 ctx.update(status_code=exc.status, update_error=exc.message)
-                return admin_page(db, req, ctx, "admin")
-            return redirect("/admin?updates=1#software-updates")
+                return admin_page(db, req, ctx, "admin/status")
+            return redirect("/admin/status?updates=1#software-updates")
         if path == "admin/captive-portal":
             try:
                 verify_operator(db, op, form.get("password", ""))

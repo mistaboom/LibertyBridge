@@ -1,9 +1,9 @@
-{% macro create_item(item, target, opened=false, inset=false) %}
+{% macro create_item(item, target, opened=false) %}
   <details class="create-item" id="{{target}}"{% if opened %} open{% endif %}>
     <summary class="button" aria-label="Add {{item|lower}}">
       <span aria-hidden="true">+</span> {{item}}
     </summary>
-    <div class="{{'panel ' if not inset else ''}}stack">{{caller()}}</div>
+    <div class="panel stack">{{caller()}}</div>
   </details>
 {% endmacro %}
 

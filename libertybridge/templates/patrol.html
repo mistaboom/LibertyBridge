@@ -1,37 +1,6 @@
 {% from "identity.html" import confirm_operator %}
 {% from "sections.html" import disclosure %}
-{% from "table.html" import empty, list_tools %}
-<section class="panel stack">
-  <div class="line"><h2>Current patrol</h2><small>Started {{cfg.patrol_started|date(plan.zone)}}</small></div>
-  <div class="line">
-    <a href="/admin/people">{{members|length}} crew account{{'' if members|length==1 else 's'}}</a>
-    {% if pending %}<a href="/admin/people?status=pending">{{pending|length}} pending approval →</a>{% endif %}
-  </div>
-</section>
-
-{% call disclosure('Current signed agreements', id='receipts', meta=receipts|length ~ (' PDF' if receipts|length == 1 else ' PDFs')) %}
-  {% if receipts %}
-    <div data-list>
-      {{list_tools('Filter signed agreements', 'Find a crew member', receipts|length, 'PDF', 'PDFs', 'search')}}
-      {% for item in receipts %}
-        <div class="row" data-search="{{item.full_name|admin_name}} {{item.username}} #{{item.id}}">
-          <div>
-            <b>{{item.full_name|admin_name}}</b>
-            {% if item.is_sample %}<span class="tag muted">Simulated</span>{% endif %}
-            {% if item.record_status in ('deleted', 'denied') %}
-              <span class="tag muted">{{item.record_status|capitalize}}</span>
-            {% endif %}
-            <small>{{item.username}} · #{{item.id}} · Signed {{item.accepted_at|date(plan.zone)}}</small>
-          </div>
-          <a href="/record/{{item.id}}/{{item.version}}.pdf" download>Download PDF · v{{item.version}}</a>
-        </div>
-      {% endfor %}
-      {{empty('No signed agreements match this search.', receipts|length)}}
-    </div>
-  {% else %}
-    <p>Signed agreements will appear here until you close the patrol.</p>
-  {% endif %}
-{% endcall %}
+{% from "feedback.html" import feedback %}
 
 {% call disclosure('Patrol archives', id='archives', refresh='archives', meta=archives|length ~ ' saved') %}
   <div>
@@ -57,16 +26,22 @@
   </div>
 {% endcall %}
 
-{% if has_records %}
-  {% call disclosure('Review and close patrol', id='close-patrol') %}
+{% call disclosure('Review and close patrol', id='close-patrol',
+                   meta='Started ' ~ cfg.patrol_started|date(plan.zone), opened=settings_error is defined) %}
+  {% if settings_error is defined %}
+    {% call feedback('Check the patrol details', 'patrol-error') %}{{settings_error}}{% endcall %}
+  {% endif %}
+  {% if has_records %}
     <p>Closing signs out crew and requires them to register again. Administrator logins and the billing cycle continue.</p>
     <p>The ZIP contains the patrol database, usage records and signed agreements. Keep it secure.</p>
     <form class="stack" method="post" action="/admin/settings">{{action("retire")}}
       <input type="hidden" name="current" value="{{cfg.patrol}}">
-      <label>Archive name (optional)<input name="label" maxlength="80" placeholder="Use the closing date and time"></label>
+      <label>Archive name (optional)<input name="label" maxlength="80" value="{{settings_form.label if settings_form is defined else ''}}" placeholder="Use the closing date and time"></label>
       <small>After closing, agreements are available only in the complete ZIP. This cannot be undone from the console.</small>
       <label>Type END PATROL to confirm<input name="confirm" autocomplete="off" required></label>
       <button class="danger">End patrol and save ZIP</button>
     </form>
-  {% endcall %}
-{% endif %}
+  {% else %}
+    <p>There are no crew accounts to archive.</p>
+  {% endif %}
+{% endcall %}

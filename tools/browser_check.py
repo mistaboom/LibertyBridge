@@ -160,6 +160,11 @@ def correct_typed_signature(page, path, full_name, fields=None):
 
 def exercise_overview(page):
     assert page.locator(".admin-nav a[aria-current]").inner_text().strip() == "Overview"
+    assert page.locator(".admin-page h2").all_text_contents() == [
+        "Billing cycle usage",
+        "Crew usage ranking",
+        "Live traffic this cycle",
+    ]
     # Near the two-column breakpoint, some metric labels take a second line.
     page.set_viewport_size({"width": 750, "height": 900})
     page.locator(".menu-toggle").click()
@@ -202,9 +207,17 @@ def exercise_updates(page, password):
     ):
         with state.database(write=True) as db:
             db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),) * 2)
-        page.reload()
+        page.locator(".admin-nav").get_by_role("link", name="Status").click()
+        page.wait_for_url("**/admin/status")
+        assert page.locator(".admin-page h2").all_text_contents() == [
+            "Software updates",
+            "Appliance health",
+            "Logs",
+        ]
+        page.get_by_text("Logs", exact=True).click()
         panel = page.locator("#software-updates")
         panel.locator(":scope > summary").click()
+        check_layout(page)
         status.return_value = updates.snapshot("checking", "Checking for updates…")
         panel.get_by_role("button", name="Check for updates").click()
         panel.locator("[data-update-progress]").wait_for()
@@ -235,6 +248,7 @@ def exercise_updates(page, password):
         status.return_value = updates.snapshot("failed", "Simulated interruption.")
         check_feedback(panel.locator("[role=alert]"))
         assert request.call_count == 2 and not panel.locator("[name=password]").count()
+        assert page.url.endswith("/admin/status")
         page.set_viewport_size({"width": 1340, "height": 880})
     print("PASS  Admin update check, maintenance confirmation, progress and interruption feedback")
 
@@ -287,6 +301,11 @@ def check_policy_edit(page, source):
     check_url_lines(urls)
     assert fallback.locator("[name=threshold_kib]").input_value() == "50"
     check_layout(basic)
+    basic.locator("#policy-test > summary").click()
+    basic.locator("#policy-test [name=domain]").fill("cdn.example.org")
+    basic.get_by_role("button", name="Test domain").click()
+    basic.locator("#policy-test-results").get_by_text("Match", exact=True).wait_for()
+    assert basic.locator("#policy-test [name=domain]").input_value() == "cdn.example.org"
     basic.close()
 
 
@@ -313,10 +332,13 @@ def exercise_policies(page):
     page.locator("[data-reset]").click()
     assert page.locator(".table-summary [role=status]:focus").is_visible()
     assert name.input_value() == "Unsaved edit"
-    section = page.locator("#domain-alerts")
-    assert section.get_by_role("heading", name="Domain alerts").is_visible()
-    assert section.locator("#policy-test > summary").is_visible()
-    editor = section.locator("#new-policy")
+    assert page.locator(".page-heading h1").inner_text() == "Domain alerts"
+    assert page.locator(".admin-page h2").all_text_contents() == [
+        "Test a domain",
+        "Domain policies",
+    ]
+    assert not page.locator("#warning-settings, #alert-history").count()
+    editor = page.locator(".page-heading #new-policy")
     editor.locator("summary").click()
     editor.locator("[name=name]").fill("Example policy")
     threshold = editor.locator("[name=threshold_kib]")
@@ -350,7 +372,6 @@ def exercise_policies(page):
         category, domain = index.match(b"cdn.example.org")
         event = ((0, "00:00:5e:00:53:01", "192.0.2.3"), category, "tls", domain, 70000)
         assert policy_events.record(db, state.config(db), [event], {}, policy_match=index.match)
-    url = page.url
     # A new policy match should surface while a different policy is being edited.
     name.fill("Keep this edit")
     banner = page.locator(".pending-banner")
@@ -362,6 +383,7 @@ def exercise_policies(page):
     banner.click()
     page.wait_for_url("**/admin/inbox#policy-reviews")
     assert page.locator("#policy-reviews").is_visible()
+    assert page.locator('#policy-reviews a[href="/admin/alerts/history"]').is_visible()
     alert = page.locator(".transfer-row").filter(has_text="Example policy")
     confirm = alert.get_by_role("button", name="Mark reviewed for all admins")
     assert not confirm.is_visible()
@@ -375,9 +397,11 @@ def exercise_policies(page):
     check_layout(page)
     confirm.click()
     alert.wait_for(state="detached")
-    page.goto(url + "?history=1")
+    page.locator(".menu-toggle").click()
+    page.locator(".admin-nav").get_by_role("link", name="Alert history").click()
+    page.wait_for_url("**/admin/alerts/history")
     assert not page.locator(".pending-banner").count()
-    page.locator("#policy-history").get_by_text("Checked in the lab").wait_for()
+    page.locator("#alert-history").get_by_text("Checked in the lab").wait_for()
     page.set_viewport_size({"width": 1340, "height": 880})
     print("PASS  Policy URLs, thresholds, script-free retry, domain checks and shared reviews")
 
@@ -389,11 +413,10 @@ def exercise_inbox(page):
     settings = page.context.browser.new_page(storage_state=page.context.storage_state())
     settings.set_default_timeout(6000)
     settings.set_viewport_size({"width": 320, "height": 740})
-    settings.goto(page.url.replace("/inbox", "/alerts"))
+    settings.goto(page.url.replace("/inbox", "/alerts/usage"))
     panel = settings.locator("#warning-settings")
-    assert not panel.evaluate("node => node.open")
-    assert "Rapid use" in panel.locator("summary").inner_text()
-    panel.locator("summary").click()
+    assert settings.locator(".page-heading h1").inner_text() == "Usage alerts"
+    assert not settings.locator("#domain-alerts, #alert-history").count()
     check_layout(settings)
     assert panel.locator("[name=rapid_mode]").input_value() == "on"
     assert panel.locator("[name=percent]").input_value() == "80"
@@ -413,7 +436,6 @@ def exercise_inbox(page):
     basic.set_default_timeout(5000)
     basic.goto(settings.url)
     fallback = basic.locator("#warning-settings")
-    fallback.locator("summary").click()
     fallback.locator("[name=percent]").fill("95")
     with state.database(write=True) as db:
         person = db.execute(
@@ -426,8 +448,9 @@ def exercise_inbox(page):
     page.reload()
     review = page.locator('#inbox form:has([value="rapid"]) button')
     review.wait_for()
+    assert page.locator('#inbox a[href="/admin/alerts/usage"]').is_visible()
     assert "135.00 MB used" in page.locator("#inbox").inner_text()
-    assert panel.evaluate("node => node.open")
+    assert rapid.is_visible() and rapid.input_value() == "0.125"
     # An already-open inbox should clear too, without losing its settings draft.
     other = page.context.browser.new_page(storage_state=page.context.storage_state())
     other.clock.install()
@@ -447,13 +470,17 @@ def exercise_inbox(page):
     check_feedback(fallback.locator("[role=alert]"))
     assert fallback.locator("[name=percent]").input_value() == "95"
     fallback.get_by_text("Reload saved settings").click()
-    fallback.locator("summary").click()
     assert fallback.locator("[name=rapid_gb]").input_value() == "0.125"
     assert not basic.locator('#inbox [value="rapid"]').count()
     fallback.locator("[name=percent]").fill("")
     fallback.locator("[name=rapid_mode]").select_option("off")
     fallback.get_by_role("button", name="Save warning settings").click()
     basic.locator("[data-saved-banner]").wait_for()
+    basic.locator(".admin-nav").get_by_role("link", name="Alert history").click()
+    basic.wait_for_url("**/admin/alerts/history")
+    history = basic.locator("#alert-history")
+    assert "135.00 MB used" in history.inner_text() and "Checked in the lab" in history.inner_text()
+    history.locator("[data-query]").wait_for(state="hidden")
     basic.close()
 
     panel.locator("[name=minutes]").fill("45")
@@ -461,12 +488,35 @@ def exercise_inbox(page):
     check_feedback(panel.locator("[role=alert]"))
     assert panel.locator("[name=minutes]").input_value() == "45"
     panel.get_by_text("Reload page").click()
-    panel.locator("summary").click()
     assert panel.locator("[name=rapid_mode]").input_value() == "off"
     assert not rapid.input_value() and not panel.locator("[name=percent]").input_value()
     settings.close()
     page.set_viewport_size({"width": 1340, "height": 880})
     print("PASS  Shared inbox reviews, drafts, stale edits and script-free warning settings")
+
+
+def exercise_alert_history(page):
+    page.locator(".admin-nav").get_by_role("link", name="Alert history").click()
+    page.wait_for_url("**/admin/alerts/history")
+    history = page.locator("#alert-history")
+    usage = history.get_by_text("135.00 MB used", exact=True)
+    note = history.get_by_text("Checked in the lab", exact=True)
+    assert usage.is_visible() and note.is_visible()
+    assert not page.locator("#warning-settings, #domain-alerts, #alert-history form").count()
+    check_layout(page)
+    history.locator("[name=status]").select_option("pending")
+    assert history.locator("[data-empty]").is_visible()
+    history.locator("[name=status]").select_option("reviewed")
+    assert usage.is_visible() and note.is_visible()
+    history.locator("[data-query]").fill("Example policy")
+    assert note.is_visible() and not usage.is_visible()
+    history.locator("[name=kind]").select_option("rapid")
+    assert history.locator("[data-empty]").is_visible()
+    history.locator("[data-query]").fill("")
+    assert usage.is_visible() and not note.is_visible()
+    history.locator("[data-reset]").click()
+    assert usage.is_visible() and note.is_visible()
+    print("PASS  Shared domain and usage alert history, search, filtering and script-free access")
 
 
 def exercise_rule_tables(page):
@@ -668,7 +718,12 @@ def check_directory_navigation(page):
     nav = page.locator("#admin-tabs")
     assert nav.is_hidden()
     menu.tap()
-    assert nav.get_by_role("heading").all_text_contents() == ["Activity", "People", "Settings"]
+    assert nav.get_by_role("heading").all_text_contents() == [
+        "Operations",
+        "Settings",
+        "Alerts",
+        "System",
+    ]
     check_layout(page)
     target = page.locator(".pending-banner").get_attribute("href")
     nav.locator('a[href="/admin/inbox"]').tap()
@@ -1112,6 +1167,41 @@ def check_pending_approval(page):
     assert warning.locator("[data-check-status]").is_visible()
 
 
+def check_agreement_publish(page):
+    """One script-free publish updates both fields and preserves existing receipts."""
+    basic = page.context.browser.new_page(
+        java_script_enabled=False,
+        storage_state=page.context.storage_state(),
+        viewport={"width": 390, "height": 844},
+    )
+    basic.set_default_timeout(5000)
+    basic.goto(page.url)
+    basic.locator(".admin-nav").get_by_role("link", name="Agreement").click()
+    form = basic.locator("form:has([name=publish])")
+    vessel, body = form.locator("[name=vessel]"), form.locator("[name=body]")
+    assert vessel.bounding_box()["y"] < body.bounding_box()["y"]
+    version = int(form.locator("[name=version]").input_value())
+    receipt = basic.locator("#receipts a[download]").first
+    original = receipt.get_attribute("href")
+    vessel.fill("Test vessel")
+    body.fill("Short")
+    form.locator("[name=publish]").check()
+    form.get_by_role("button").click()
+    check_feedback(basic.locator("#agreement-error"))
+    assert vessel.input_value() == "Test vessel" and body.input_value() == "Short"
+    check_layout(basic)
+    body.fill("Sample agreement for a test vessel.")
+    form.locator("[name=publish]").check()
+    form.get_by_role("button").click()
+    basic.wait_for_url("**/admin/agreement?saved=1")
+    assert int(form.locator("[name=version]").input_value()) == version + 1
+    assert basic.locator("header .ship").inner_text() == "Test vessel"
+    assert body.input_value() == "Sample agreement for a test vessel."
+    assert receipt.get_attribute("href") == original
+    basic.close()
+    print("PASS  Combined vessel and agreement publishing, script-free retry and prior receipts")
+
+
 def exercise(browser, url):
     exercise_guides(browser, url)
     admin = browser.new_page(viewport={"width": 1340, "height": 880}, has_touch=True)
@@ -1228,7 +1318,7 @@ def exercise(browser, url):
                 inbox.observe(db, {(0, mac, str(LAB_NETWORK[i])) for i in (5, 6)}, {mac}, ())
         result = admin.goto(url + "/admin/" + section)
         assert result.status == 200
-        if section == "patrol":
+        if section == "agreement":
             admin.locator("#receipts > summary").click()
             query = admin.locator("#receipts [data-query]")
             query.fill("No receipt matches this")
@@ -1237,6 +1327,10 @@ def exercise(browser, url):
             assert admin.locator("#receipts [data-count]").inner_text() == "1"
             admin.locator("#receipts [data-reset]").click()
             assert not query.input_value()
+        if section == "patrol":
+            assert not admin.locator("#receipts").count()
+            admin.locator("#close-patrol > summary").click()
+            assert "Started" in admin.locator("#close-patrol").inner_text()
         if section == "plan":
             zone = admin.locator("[name=zone]")
             original = zone.input_value()
@@ -1258,22 +1352,23 @@ def exercise(browser, url):
             exercise_policies(admin)
         if section == "inbox":
             exercise_inbox(admin)
+            exercise_alert_history(admin)
         if section == "site":
             admin.evaluate("window.sameSitePage=true")
-            admin.locator("#vessel-name > summary").click()
+            assert not admin.locator("[name=vessel]").count()
             admin.locator("#add-service > summary").click()
-            admin.fill("input[name=vessel]", "Unsaved draft")
+            add = admin.locator(".service-editor:has([value=add])")
             for name in ("Library", "News"):
-                add = admin.locator(".service-editor:has([value=add])")
                 add.locator("[name=title]").fill(name)
                 add.locator("[name=url]").fill("https://" + name.lower() + ".example.test/")
                 add.get_by_text("Add service", exact=True).click()
                 admin.get_by_text(name + ".example.test", exact=False).first.wait_for()
+            add.locator("[name=title]").fill("Unsaved draft")
             admin.get_by_role("button", name="Move News up").click()
             admin.get_by_text("1. News · Edit").wait_for()
             assert (
                 admin.evaluate("window.sameSitePage")
-                and admin.input_value("input[name=vessel]") == "Unsaved draft"
+                and add.locator("[name=title]").input_value() == "Unsaved draft"
             )
         if section == "plan":
             admin.evaluate("window.samePlanPage=true")
@@ -1313,7 +1408,7 @@ def exercise(browser, url):
     assert not mobile.locator('a[href="/admin"], #traffic-control').count()
     assert mobile.request.get(url + "/admin").status == 403
     assert not mobile.get_by_role("heading", name="Overview").count()
-    admin.goto(url + "/admin/patrol")
+    admin.goto(url + "/admin/agreement")
     assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")
     admin.locator("#receipts > summary").click()
     admin.locator("#search").fill("straße")
@@ -1321,6 +1416,7 @@ def exercise(browser, url):
     with admin.expect_download() as receipt:
         admin.get_by_text("Download PDF", exact=False).first.click()
     assert receipt.value.path().read_bytes().startswith(b"%PDF-")
+    admin.goto(url + "/admin/patrol")
     admin.get_by_text("Review and close patrol", exact=True).click()
     admin.fill("input[name=label]", "Test cruise")
     admin.fill("input[name=confirm]", "END PATROL")
@@ -1339,6 +1435,10 @@ def exercise(browser, url):
     admin.fill("[name=current_password]", password)
     admin.get_by_text("Delete this ZIP", exact=True).click()
     admin.get_by_text("Completed patrols will appear", exact=False).wait_for()
+    admin.goto(url + "/admin/alerts/history")
+    assert admin.locator("#alert-history").is_visible()
+    assert not admin.locator("#alert-history [data-search], #alert-history [data-query]").count()
+    check_layout(admin)
     admin.goto(url + "/admin")
     admin.get_by_role("link", name="My usage", exact=True).click()
     # The agreement and private-address notices must both precede the balance.
@@ -1395,6 +1495,7 @@ def exercise(browser, url):
     pending = mobile.locator("main").inner_text()
     assert "Bring your ID" in pending and "Test Operator" in pending
     assert "browser-check" not in pending
+    check_agreement_publish(admin)
     check_layout(mobile)
     assert not errors, errors
     print("PASS  Phone, tablet, landscape and desktop layouts across public, crew and admin views")

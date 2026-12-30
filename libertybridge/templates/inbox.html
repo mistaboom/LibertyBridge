@@ -1,7 +1,7 @@
 {% from "feedback.html" import feedback %}
 {% from "account_actions.html" import reset with context %}
 {% from "policy_alert.html" import policy_alert with context %}
-{% from "alert_details.html" import account, network, observations %}
+{% from "alert_details.html" import account, network, observations, usage_amounts %}
 {% from "traffic_status.html" import worker_heartbeats with context %}
 {% macro conflict_fields(conflict, choice) -%}
   {{action(choice)}}
@@ -52,20 +52,7 @@
       {% for detail in notice.details %}
         <article class="row usage-warning">
           <div>{{account(detail, detail.account)}}</div>
-          <div>
-            <b>{{detail.used|warning_volume(detail)}} used</b> · {{detail.limit|warning_volume(detail)}} {{'threshold' if detail.activity else 'allowed'}}
-            {% if detail.activity %}
-              <small>{{detail.activity.uploaded|volume}} uploaded · {{detail.activity.downloaded|volume}} downloaded</small>
-              <small>Last recorded {{detail.activity.last_recorded|date(plan.zone)}}</small>
-            {% else %}
-              <small>
-                {% if detail.limit %}{{detail.used * 100 // detail.limit}}% used · {% endif %}
-                {% if detail.used > detail.limit %}{{(detail.used - detail.limit)|volume}} over allowance
-                {% elif detail.used == detail.limit %}Allowance reached
-                {% else %}{{(detail.limit - detail.used)|volume}} remaining{% endif %}
-              </small>
-            {% endif %}
-          </div>
+          {{usage_amounts(detail, plan.zone, detail.activity)}}
           <form method="post" action="/admin/inbox/review" data-saved="Warning reviewed for all administrators">
             {{csrf()}}
             <input type="hidden" name="kind" value="{{detail.kind}}">

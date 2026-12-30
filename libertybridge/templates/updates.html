@@ -30,7 +30,7 @@
   {% endif %}
   {% if busy %}
     <div class="actions">
-      <a href="/admin?updates=1#software-updates" data-update-progress>Refresh status</a>
+      <a href="/admin/status?updates=1#software-updates" data-update-progress>Refresh status</a>
       <small class="warning" data-reconnecting hidden>Waiting to reconnect to the portal…</small>
     </div>
   {% elif update.phase != 'disabled' %}
@@ -58,7 +58,7 @@
       </form>
     {% elif available %}
       <p>Installation requires a working bridge in Monitor only or Enforce quotas.
-        <a href="/admin?updates=1#software-updates">Refresh status</a>
+        <a href="/admin/status?updates=1#software-updates">Refresh status</a>
       </p>
     {% endif %}
   {% endif %}

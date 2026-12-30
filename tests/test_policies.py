@@ -357,7 +357,7 @@ class EditorTests(PortalCase):
         live.refresh(self.items())
         self.assertEqual(live.match(b"example.net"), ("unknown", ""))
         self.assertIn("Research", self.get(self.admin, "/admin/inbox").text)
-        self.assertIn("Research", self.get(self.admin, PATH + "?history=1").text)
+        self.assertIn("Research", self.get(self.admin, PATH + "/history").text)
 
     def test_custom_sources_use_isolated_queue_without_leaking_test_domains(self):
         with (

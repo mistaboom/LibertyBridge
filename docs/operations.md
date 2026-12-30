@@ -10,9 +10,10 @@ Administrators can open **Administration** from the top bar and return with **My
 
 | Group | Pages |
 | --- | --- |
-| Activity | Overview, Inbox |
-| People | Accounts, Patrol |
-| Settings | Data plan, Network, Vessel & services, Agreement, Policy alerts |
+| Operations | Overview, Inbox, Accounts |
+| Settings | Data plan, Network, Services, Agreement |
+| Alerts | Domain alerts, Usage alerts, Alert history |
+| System | Status, Patrol |
 
 ### Working with tables
 
@@ -20,7 +21,7 @@ Use **+ Account**, **+ Policy** or **+ Service** beside the page title to open t
 
 With JavaScript enabled, select a column heading to sort and select it again to reverse the order. Search and filters work together. **Show all** clears them while keeping the sort order. Narrow screens stack each record’s values. In [landscape](accounts-landscape.png) or on a tablet, figures fit beside the name and the actions stay on the right. Rotating the screen keeps open editors and filters in place.
 
-You can edit several rows in Accounts, Policy alerts and the Network tables. Saving one row keeps unsaved edits in other rows on the page. If an editor is hidden, clear the filters and open the row again or choose **Discard hidden edits**. Discard affects all hidden drafts in that table. Save before leaving the page. If someone else changed the record, reload and check the latest values before retrying.
+You can edit several rows in Accounts, Domain alerts and the Network tables. Saving one row keeps unsaved edits in other rows on the page. If an editor is hidden, clear the filters and open the row again or choose **Discard hidden edits**. Discard affects all hidden drafts in that table. Save before leaving the page. If someone else changed the record, reload and check the latest values before retrying.
 
 Without JavaScript, use the review links and the controls in or below each row. When correcting a rejected form, check the restored fields and re-enter passwords and confirmations. Enter a service address again if the portal omitted it for privacy.
 
@@ -28,7 +29,7 @@ Without JavaScript, use the review links and the controls in or below each row. 
 
 Start Debian 13 with DHCP on the management interface. A DHCP reservation keeps the HTTPS address stable. LibertyBridge leaves Debian networking in place, including any existing static address and resolver. Use **Network → Appliance IP and DNS** to review installed settings or pending changes. **Network → Network interfaces** lists the wired ports available for a [planned change](#changing-network-interfaces).
 
-New databases use the fictional vessel **Cutter Harbor Star** and an empty service directory. In **Vessel & services**, use **Vessel name** to set the name and **+ Service** to add links intended for public access. Review **Data plan** and **Agreement** before inviting crew. Software upgrades preserve vessel names, links, pending network changes, agreement versions and signatures for current accounts. See [account removal](#denying-suspending-and-deleting-accounts) for the version 0.20 cleanup.
+New databases use the fictional vessel **Cutter Harbor Star** and an empty service directory. Open **Settings → Agreement** and review the vessel name and agreement text together. Publishing either change creates a new version that everyone must sign. Earlier signed PDFs retain their original name and wording. Use **Settings → Services → + Service** to add public links. Review **Data plan** before inviting crew. Software upgrades preserve vessel names, links, pending network changes, agreement versions and signatures for current accounts. See [account removal](#denying-suspending-and-deleting-accounts) for the version 0.20 cleanup.
 
 ## Shared devices and signing out
 
@@ -57,7 +58,7 @@ If a device stays pending, check the active adapter, the network and the [meteri
 
 Use the **Internet mode** menu in the top bar on a management-enabled portal, including your personal dashboard. It appears once the traffic workers have reported in. **Monitor only** measures without cutting off traffic. **Enforce quotas** applies account and device permissions. **Block all internet** includes administrators and server bypasses. Every change requires the current operator's password. Review the [metering guide](monitoring.md) before changing modes. The [emergency cable bypass](inline.md#emergency-bypass-with-one-cable) works without the portal.
 
-Review **Network → Device addresses** before enforcement. The default warns users about private addresses in monitoring and denies those personal connections in quota mode. See [address checks](monitoring.md#matching-and-limitations) for exceptions. Use [Policy alerts](monitoring.md#policy-alerts) to review substantial downloads associated with listed domains. The [domain catalog](domain-sources.md) refreshes automatically.
+Review **Network → Device addresses** before enforcement. The default warns users about private addresses in monitoring and denies those personal connections in quota mode. See [address checks](monitoring.md#matching-and-limitations) for exceptions. Use [Inbox](monitoring.md#policy-alerts) to review substantial downloads associated with listed domains. The [domain catalog](domain-sources.md) refreshes automatically.
 
 ### Worker health and recovery
 
@@ -83,9 +84,9 @@ In **Inbox**, check the person's ID and username in person before using **Help w
 
 #### Policy alerts
 
-Open **Settings → Policy alerts → Domain alerts**. Adult and Gambling start enabled with **All lists** selected. Use **Manage** on either row to rename it, change its lists or matching rule, disable it or confirm deletion. These controls work the same for every policy. Saved settings persist across patrols, and removing a default keeps it removed.
+Open **Alerts → Domain alerts**. Adult and Gambling start enabled with **All lists** selected. Use **Manage** on either row to rename it, change its lists or matching rule, disable it or confirm deletion. These controls work the same for every policy. Saved settings persist across patrols, and removing a default keeps it removed.
 
-1. Select **+ Policy** beside **Test a domain**. Give the policy a unique name of up to 60 characters.
+1. Select **+ Policy** beside the page title. Give the policy a unique name of up to 60 characters.
 2. Enter one blocklist address per line in **Public list URLs**. Use direct public HTTPS links. Scroll horizontally inside the field to see the rest of a long address. Each line counts as one list. **Manual domains** together count as another list and also work on their own. Each policy supports up to eight lists. The appliance supports 16 policies and 20 distinct list URLs.
 3. Choose **Any list**, **All lists** or **At least N lists**. For the last option, enter the required count in **Minimum lists**. For example, requiring two of three sources lets one source miss a domain. Each list gets one vote. Sources can share upstream data.
 4. Add **Exceptions** to ignore specific domains for this policy. Manual domains and exceptions each accept up to 500 registrable names such as `example.org`. The rule also covers child hosts such as `www.example.org`. Enter the parent domain without a wildcard, scheme or path.
@@ -97,17 +98,17 @@ On a commissioned appliance, a warning above the table appears if a list in an e
 
 The monitor picks up saved rules between capture batches. Downloaded lists can take another minute after refresh. Changes apply to new connections. Review the [crew agreement](agreement.md) when changing what the vessel monitors.
 
-When alerts need attention, select **Review in Inbox** above the [policy table](policy-preview.png) to go straight to the unreviewed downloads. The card disappears when the queue is clear. With JavaScript enabled, Policy alerts and Overview check their review cards about every 10 seconds while the page is visible. Without JavaScript, reload to update the count.
+When alerts need attention, select **Review in Inbox** above the [policy table](policy-preview.png) to go straight to the unreviewed downloads. The card disappears when the queue is clear. With JavaScript enabled, Domain alerts and Overview check their review cards about every 10 seconds while the page is visible. Without JavaScript, reload to update the count.
 
 In **Inbox**, the most recent 25 unreviewed alert groups appear first. A download can show several policy names together. Review the matched lists, transfer evidence and associated full name, account and device. **Unassigned** shows the local address when there was no reliable account link. Embedded content and background activity can also trigger alerts. A match alone cannot establish what a person viewed.
 
 Select **Review** to open the confirmation. Enter an optional note of up to 500 characters, then choose **Mark reviewed for all admins**. **Cancel** leaves the alert pending. No password is required. This clears only the displayed activity for everyone. New activity reopens the alert, even in the same 15-minute group. Reviews leave access and usage unchanged.
 
-**View alert history** opens **Settings → Policy alerts → Alert history**. Previous matches retain their policy names even after edits or deletion. The reviewing username, time and note are visible to administrators and expire with the alert. Avoid including sensitive information in notes. See [how the monitor identifies transfers](monitoring.md#policy-alerts).
+**View alert history** opens **Alerts → Alert history**. Previous matches retain their policy names even after edits or deletion. The reviewing username, time and note are visible to administrators and expire with the alert. Avoid including sensitive information in notes. See [how the monitor identifies transfers](monitoring.md#policy-alerts).
 
 #### Usage warning settings
 
-Open **Settings → Policy alerts → Rapid use and allowance warnings** or follow **Rapid use settings** from the Inbox. Choose **On**, set the data threshold in GB and the time window in minutes, then choose **Save warning settings**. **Off** clears the rapid-use threshold and keeps the window. For near-limit warnings, leave the percentage blank to disable them. These settings apply to the shared Inbox for all administrators. Access and billing stay unchanged. If another administrator saved first, reload before retrying.
+Open **Alerts → Usage alerts** or follow **Usage alert settings** from the Inbox. Choose **On**, set the data threshold in GB and the time window in minutes, then choose **Save warning settings**. **Off** clears the rapid-use threshold and keeps the window. For near-limit warnings, leave the percentage blank to disable them. These settings apply to the shared Inbox for all administrators. Access and billing stay unchanged. If another administrator saved first, reload before retrying.
 
 | Warning | Default and range | What counts |
 | --- | --- | --- |
@@ -117,7 +118,15 @@ Open **Settings → Policy alerts → Rapid use and allowance warnings** or foll
 
 The rapid-use window includes the current UTC minute and the preceding whole minutes. Bytes enter the window when the bridge records a counter reading. For example, the 60-minute setting at 12:15 includes readings from 11:16 through the current part of 12:15. Minute totals start at upgrade and cannot be reconstructed from hourly history. The bridge keeps up to 24 hours of these totals without device or destination details. Sample accounts, infrastructure and unassigned traffic do not generate personal warnings.
 
-**Mark reviewed** clears that account's warning for everyone. A rapid-use warning can return after one configured window if use is still high. Allowance reviews apply to the current allowance and billing cycle. Changing a threshold rechecks the affected warnings. A review leaves other accounts and other kinds of warnings visible. Review actions appear in **Recent activity**. Patrol closure and usage reset clear the short-lived totals and reviews. Snapshots omit both and preserve the warning settings.
+**Mark reviewed** clears that account's warning for everyone. A rapid-use warning can return after one configured window if use is still high. Allowance reviews apply to the current allowance and billing cycle. Changing a threshold rechecks the affected warnings. A review leaves other accounts and other kinds of warnings visible. Review actions appear in **System → Status → Logs**. Patrol closure and usage reset clear the short-lived totals, reviews and alert history. Snapshots omit these records and preserve the warning settings.
+
+#### Alert history
+
+Open [Alerts → Alert history](alert-history-preview.png) to see the latest 250 alerts for the current patrol, newest observations first. Search by account, domain or policy. Filter by alert type or review status. Select **Show all** to clear the filters. Without JavaScript, the same entries appear in order and you can use the browser’s Find command. Select **Review in Inbox** to act on an outstanding alert.
+
+Domain entries show the matching policies, download evidence and any review notes. Usage entries show the amount and threshold when the warning first appeared. Ongoing usage does not create a new entry on each reading. Reaching an allowance creates a separate alert from nearing it. **No longer active** means the condition cleared or changed without a review. A reviewed entry keeps the administrator’s username and review time.
+
+The appliance retains up to 20,000 domain groups and 20,000 usage alerts for up to 30 days. Closing the patrol or resetting usage clears both histories. The list is shared by administrators only.
 
 #### Device conflicts
 
@@ -174,7 +183,7 @@ Routine checks and correctable errors appear next to the relevant control. Dismi
 
 ## Overview and billing pace
 
-**Overview** uses recorded uploads and downloads from all crew, infrastructure and unassigned traffic. An empty ledger shows zero. Review the pending banner for account requests. Expand **Plan allocation**, **Appliance health** or **Recent activity** for details. The health section opens automatically for backup, clock or disk warnings.
+**Overview** uses recorded uploads and downloads from all crew, infrastructure and unassigned traffic. An empty ledger shows zero. Review the pending banner for account requests. If active capped allowances exceed the planned crew allocation, follow the warning to **Data plan**.
 
 Expand **Crew usage ranking** to see active and suspended crew on the current patrol, highest usage first. **Unlimited only** narrows the list and subtotal to unlimited accounts, including administrators with unlimited personal access. Select a name to manage that account. The bars compare usage with the largest amount in the selected list. Refresh for new readings.
 
@@ -183,6 +192,10 @@ The ranking and Accounts page use the same billing-cycle totals. They include al
 The dashed line is the elapsed fraction of the whole ISP plan. The reserve reduces the crew allocation and remains available for infrastructure and unlimited traffic. The solid line stops at the current time. Each point is a cumulative reading through that provider-local reset hour, with a final partial day. The projection scales the average since reset to the full cycle. It is sensitive to bursts early in a cycle. Exceeding the plan triggers no global cutoff. Refresh the page to get a new reading.
 
 Tap or hover on the graph, use the arrow keys, or expand **Daily figures** for the vessel table. Personal dashboards show only the billing cycle graph and one [ranked breakdown](monitoring.md#how-service-and-site-estimates-work). **Unclassified** covers the remaining usage. Estimates never add bytes to a bill.
+
+## System status
+
+Open **System → Status** for **Software updates**, **Appliance health** and **Logs**. Logs list the ten most recent audit entries with the actor and time. Appliance health opens automatically for backup, clock or disk warnings.
 
 **Appliance health** shows the provider clock and the operating system’s clock synchronization status, cached for up to a minute. Unknown means the local check was unavailable. Review missing or stale snapshots, future timestamps and low free space before starting a patrol. Archive sizes are part of the database. Snapshots consume additional disk space. The status command performs the same checks.
 
@@ -216,7 +229,7 @@ If the change fails, check `sudo journalctl -b -u libertybridge-interfaces.servi
 
 ## Portal updates and the test lab
 
-For a published release, use **Administration → Overview → Software updates**. Review the version and expected interruption before confirming. Keep independent management access and a verified backup. After the portal restarts, return to Overview to check the result. For an existing installation without the updater, follow the [verified release installation guide](release-install.md).
+For a published release, use **System → Status → Software updates**. Review the version and expected interruption before confirming. Keep independent management access and a verified backup. After the portal restarts, return to **Status** to check the result. For an existing installation without the updater, follow the [verified release installation guide](release-install.md).
 
 ### Manual maintenance from source
 
@@ -239,6 +252,8 @@ Schema 16 preserves verified links, existing usage, signatures, and settings. In
 **Schema 19 (0.22)** creates the editable alert policies and preserves existing pending and reviewed alerts. Earlier reviews have no individual note, reviewer or timestamp on the alert. Existing agreements and signatures stay unchanged. Install the portal, monitor and catalog worker together. The installer adds a list request directory and a systemd path unit so the web portal can request downloads without accessing external sites.
 
 **Schema 20 (0.23)** moves each selected blocklist into the policy’s URL field and keeps existing URLs and manual entries. Each existing policy starts at the former 64 KiB threshold. Earlier alerts and review notes stay unchanged. Reload editors that were open during the upgrade. Update the portal, monitor and list updater together.
+
+**Schema 21** adds usage alert history and an index for per-person billing totals. Allow disk space and startup time for the index. Install the portal and workers together. Existing domain alerts, reviews, warning settings and signatures carry over. Usage alerts start with current and new conditions. Older reviews did not store the original readings and cannot be reconstructed.
 
 For a portal-only update on a configured workstation, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 
@@ -285,7 +300,7 @@ sudo ls -lh /var/lib/libertybridge/snapshots
 
 A snapshot includes names, password hashes, agreement signatures, settings, device history and usage. Older snapshots can retain credentials from before a patrol ended. Keep snapshots private. A second copy on the same SSD cannot protect against drive loss. Set the retention and external backup policy before real enrollment.
 
-Snapshots retain device links, including VLAN, MAC and IP. Version 0.15 preserves a healthy **Monitor only** state in the copy. For restrictive, changing or faulted modes the copy starts in **Block all internet**. The backup clears pending connection requests, counter checkpoints and short-lived classifier data. Check older snapshots carefully, as they can default to Monitor only. Snapshots include policy definitions, manual lists, exceptions and public feed addresses. Both snapshots and patrol ZIPs exclude personal domain totals, detailed policy alerts and their notes and the temporary index used to match earlier unassigned usage. Both can retain per-device service estimates, including adult and gambling categories, completed assignments and audit records. A copy of the live database can contain all of these details.
+Snapshots retain device links, including VLAN, MAC and IP. Version 0.15 preserves a healthy **Monitor only** state in the copy. For restrictive, changing or faulted modes the copy starts in **Block all internet**. The backup clears pending connection requests, counter checkpoints and short-lived classifier data. Check older snapshots carefully, as they can default to Monitor only. Snapshots include policy definitions, manual lists, exceptions and public feed addresses. Both snapshots and patrol ZIPs exclude personal domain totals, detailed domain and usage alerts and their reviews and the temporary index used to match earlier unassigned usage. Both can retain per-device service estimates, including adult and gambling categories, completed assignments and audit records. A copy of the live database can contain all of these details.
 
 For recovery, first verify a candidate separately with the same software version. Keep the original database and any journal files together. First verify Monitor only and bypass physically. Stop both traffic workers, the web service and backup timer, wait for any running backup to finish and set aside the entire state directory. Create a new directory owned by `libertybridge:libertybridge` with mode 0700, copy the selected snapshot into it as `libertybridge.sqlite3` with the same owner and mode 0600, then start the service. Check integrity, patrol, terms and plan before restarting the timer. A restore can re-enable old accounts and change balances. Reconcile access and usage before admitting anyone.
 
@@ -347,7 +362,7 @@ Earlier usage stays **Unassigned** if the MAC was private or locally assigned, o
 
 Allow a few seconds for a match. The bridge groups continuous traffic on another IP into batches of about a minute. After an upgrade, it also checks matches still in the temporary index. Previous assignments stay in place.
 
-Each transfer moves bytes from **Unassigned** to **Crew** and counts toward the person’s allowance without changing the vessel total. Check **Overview → Recent activity** for the account number, device number and byte counts.
+Each transfer moves bytes from **Unassigned** to **Crew** and counts toward the person’s allowance without changing the vessel total. Check **System → Status → Logs** for the account number, device number and byte counts.
 
 ## Administrator access and previous test records
 
@@ -357,9 +372,9 @@ All accounts sign in through the main portal. The dashboard is the landing page.
 
 ## Patrol archives
 
-In **Patrol → Current signed agreements**, search by name, username or account number and download individual signed PDF versions for the current patrol. Select **Review and close patrol**, enter an optional name and type `END PATROL`. Unnamed archives use the closing date and provider time. Empty patrols cannot be closed. The internal patrol key isolates each enrollment period and protects against duplicate submissions.
+In **Settings → Agreement → Current signed agreements**, search by name, username or account number and download individual signed PDF versions for the current patrol. Open **System → Patrol → Review and close patrol**, check the start date, enter an optional name and type `END PATROL`. Unnamed archives use the closing date and provider time. Empty patrols cannot be closed. The internal patrol key isolates each enrollment period and protects against duplicate submissions.
 
-The appliance builds the ZIP, re-reads its contents and verifies the stored bytes before committing the closure. If verification fails, the active records remain available. On success, previous PDF URLs stop working. Sample data is included if present at closing and removed from active totals. Crew accounts and devices are retired. Closure clears personal site totals, policy alerts and temporary earlier usage matches. The system retains real identity and billing history so re-enrollment does not grant another allowance. Only whole archives can be downloaded afterward.
+The appliance builds the ZIP, re-reads its contents and verifies the stored bytes before committing the closure. If verification fails, the active records remain available. On success, previous PDF URLs stop working. Sample data is included if present at closing and removed from active totals. Crew accounts and devices are retired. Closure clears personal site totals, domain and usage alerts and temporary earlier usage matches. The system retains real identity and billing history so re-enrollment does not grant another allowance. Only whole archives can be downloaded afterward.
 
 Each ZIP contains the following files.
 

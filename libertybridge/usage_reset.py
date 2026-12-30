@@ -21,6 +21,7 @@ def clear(db):
         db.execute("DELETE FROM device_conflicts")
         db.execute("DELETE FROM recent_usage")
         db.execute("DELETE FROM usage_reviews")
+        db.execute("DELETE FROM usage_events")
         from . import kernel_meter
 
         kernel_meter.clear(db)

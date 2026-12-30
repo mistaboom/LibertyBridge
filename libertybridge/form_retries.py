@@ -1,6 +1,7 @@
 """Allowlisted draft fields for server-rendered form retries."""
 
 from . import accounts, identity, site
+from .settings import agreement_body
 
 
 def profile(form):
@@ -83,12 +84,12 @@ def settings(cfg, form, error):
         section = "site"
         draft = _service(cfg, form)
     elif action == "publish":
-        if form.get("origin") == "site":
-            section = "site"
-            draft = {"vessel": form.get("vessel", "")[:50]}
-        else:
-            section = "agreement"
-            draft = {"body": form.get("body", "").replace("\r\n", "\n")[:12000]}
+        section = "agreement"
+        draft = {"vessel": form.get("vessel", "")[:50], "body": agreement_body(cfg, form)[:12000]}
+    elif action == "retire" and error.status == 400 and form.get("current") == str(cfg["patrol"]):
+        # Only retry input errors. Archive failures must roll back the transaction.
+        section = "patrol"
+        draft = {"label": form.get("label", "")[:80]}
     else:
         raise error
     return section, dict(

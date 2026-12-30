@@ -2,6 +2,7 @@
 
 import re
 import secrets
+from html import unescape
 
 from test_portal import APPLICATION, PortalCase
 
@@ -74,23 +75,34 @@ class FormRetryTests(PortalCase):
         self.assertIn('value="invalid"', page)
         self.assertNotIn('action="/admin/apply-network"', page)
         fields = dict(action="publish", origin="site", vessel="New Vessel", version="1")
-        page = self.retry(self.admin, "/admin/settings", "vessel", fields)
+        page = self.retry(self.admin, "/admin/settings", "agreement", fields)
         self.assertIn('value="New Vessel"', page)
-        self.assertRegex(page, r'id="vessel-name"[^>]* open>')
+        self.assertIn(self.row("SELECT body FROM terms")[0], unescape(page))
         self.assertEqual(tuple(self.row("SELECT plan,ipconfig,vessel FROM settings")), original)
 
     def test_agreement_retry_cannot_publish_a_stale_draft(self):
         fields = dict(action="publish", version="1", vessel="Test vessel", body="Draft <text>.")
         page = self.retry(self.admin, "/admin/settings", "agreement", fields)
+        self.assertIn('value="Test vessel"', page)
         self.assertIn("Draft &lt;text&gt;.", page)
         self.assertIn("Publish version", page)
         stale = self.retry(
             self.admin, "/admin/settings", "agreement", dict(fields, version="0"), 409
         )
         self.assertIn("Draft &lt;text&gt;.", stale)
+        self.assertRegex(stale, r'name="vessel"[^>]*value="Test vessel"[^>]*readonly')
         self.assertIn("Reload agreement", stale)
         self.assertNotIn("Publish version", stale)
         self.assertEqual(self.row("SELECT max(version) FROM terms")[0], 1)
+
+    def test_retire_retry_keeps_only_the_archive_name(self):
+        self.join(self.member)
+        fields = dict(action="retire", current="1", label="Test cruise", confirm="wrong wording")
+        page = self.retry(self.admin, "/admin/settings", "patrol", fields)
+        self.assertRegex(page, r'id="close-patrol"[^>]* open>')
+        self.assertIn('value="Test cruise"', page)
+        self.assertNotIn("wrong wording", page)
+        self.assertIsNone(self.row("SELECT 1 FROM patrol_archives"))
 
     def test_service_retry_stays_on_the_reviewed_row(self):
         fields = dict(

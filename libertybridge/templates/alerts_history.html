@@ -1,0 +1,54 @@
+{% from "alert_details.html" import account, usage_amounts %}
+{% from "policy_alert.html" import policy_alert with context %}
+{% from "table.html" import empty, filter, search, summary %}
+{% set kinds = {'domain': 'Domain match', 'rapid': 'Rapid use', 'near': 'Near limit', 'over': 'Allowance reached'} %}
+{% set statuses = {'pending': 'Awaiting review', 'reviewed': 'Reviewed', 'inactive': 'No longer active'} %}
+
+<section class="panel" id="alert-history"{% if alerts %} data-list{% endif %}>
+  <div class="line">
+    <h2>Recent alerts</h2>
+    <a href="/admin/alerts/history">Refresh</a>
+  </div>
+  <p>Current patrol · {{plan.zone}} · <a href="/admin/inbox">Review in Inbox</a></p>
+  {% if alerts %}
+    <div class="table-tools table-summary" hidden>
+      {{search('Search alerts', 'Account, domain or policy')}}
+      {{filter('Alert type', 'kind', 'All types', kinds.items())}}
+      {{filter('Status', 'status', 'All statuses', statuses.items())}}
+      <div class="line">{{summary(alerts|length, 'alert', 'alerts')}}</div>
+    </div>
+    {% if alerts|selectattr('kind', 'equalto', 'domain')|first is defined %}
+      <small>Domain matches are grouped in 15-minute windows. Background apps and embedded content can trigger downloads. A match cannot establish what someone viewed.</small>
+    {% endif %}
+    {% for alert in alerts %}
+      {% set event = alert.event %}
+      <div data-kind="{{alert.kind}}" data-status="{{alert.status}}"
+           data-search="{% if event.username %}{{event.full_name|admin_name}} {{event.username}} #{{event.account}}{% endif %} {% if alert.kind == 'domain' %}{{event.site}} {{event.matches|map(attribute='name')|join(' ')}}{% endif %}">
+        {% if alert.kind == 'domain' %}
+          {{policy_alert(event)}}
+        {% else %}
+          <article class="row">
+            <div>{{account(event, event.account)}}</div>
+            <div>
+              <b>{{kinds[alert.kind]}}</b>
+              {% if event.minutes %}<small>{{event.minutes}} minute{{'s' if event.minutes != 1 else ''}}</small>
+              {% elif event.percent %}<small>{{event.percent}}% threshold</small>{% endif %}
+              {{usage_amounts(event, plan.zone)}}
+            </div>
+            <div>
+              <small>Detected {{event.last|date(plan.zone)}}</small>
+              {% if event.reviewed_at %}
+                <small>Reviewed by {{event.operator}} · {{event.reviewed_at|date(plan.zone)}}</small>
+              {% else %}
+                <small>{{statuses[alert.status]}}</small>
+              {% endif %}
+            </div>
+          </article>
+        {% endif %}
+      </div>
+    {% endfor %}
+    {{empty('No alerts match these filters.', alerts|length)}}
+  {% else %}
+    <p>No recent alerts for this patrol.</p>
+  {% endif %}
+</section>

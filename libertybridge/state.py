@@ -251,6 +251,9 @@ def init():
 
             policies.migrate_lists(db)
             db.execute("PRAGMA user_version=20")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 21:
+            # schema.sql adds warning history. Earlier reviews have no recorded amounts.
+            db.execute("PRAGMA user_version=21")
         if legacy:
             from .patrols import migrate_archives
 

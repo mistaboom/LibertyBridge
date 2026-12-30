@@ -1,10 +1,11 @@
 {% from "feedback.html" import feedback %}
-{% from "sections.html" import disclosure %}
 {% set near = warning_form.percent ~ '% of allowance' if warning_form.percent else 'Near limit off' %}
 {% set rapid = warning_form.rapid_gb ~ ' GB in ' ~ warning_form.minutes ~ ' min' if warning_form.rapid_gb else 'Rapid use off' %}
-{% call disclosure('Rapid use and allowance warnings', id='warning-settings',
-                   meta='Check your changes' if warning_error is defined else rapid ~ ' · ' ~ near,
-                   opened=show_rapid or warning_error is defined, refresh='warning-settings admin-tabs') %}
+<section class="panel stack" id="warning-settings" data-refresh="warning-settings admin-tabs">
+  <div class="line">
+    <h2>Rapid use and allowance warnings</h2>
+    <small>{{rapid}} · {{near}}</small>
+  </div>
   <form class="stack" method="post" action="/admin/alerts/usage#warning-settings" data-saved="Usage warning settings saved">
     {{csrf()}}
     <input type="hidden" name="previous" value="{{warning_form.previous}}"{% if warning_stale|default(false) %} disabled{% endif %}>
@@ -32,7 +33,7 @@
     </label>
     <small id="warning-help">Choose 1–99% or leave blank to turn off the near-limit warning. Reaching the allowance always triggers a separate warning. These settings leave internet access and billing unchanged.</small>
     {% if warning_stale|default(false) %}
-      <a href="/admin/alerts#warning-settings">Reload saved settings</a>
+      <a href="/admin/alerts/usage">Reload saved settings</a>
     {% else %}
       <button>Save warning settings</button>
     {% endif %}
@@ -40,4 +41,4 @@
   {% if warning_error is defined %}
     {% call feedback('Check usage warning settings', 'warning-error') %}{{warning_error}}{% endcall %}
   {% endif %}
-{% endcall %}
+</section>

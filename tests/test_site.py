@@ -190,15 +190,14 @@ class ServiceTemplateTests(unittest.TestCase):
         page = env.get_template("site.html")
         context = dict(
             cfg=cfg,
-            terms={"version": 2},
             action=lambda name: name,
-            heading="Vessel & services",
+            heading="Services",
             saved=False,
         )
         editor = page.render(context)
-        self.assertEqual(editor.count("<h1>Vessel &amp; services</h1>"), 1)
+        self.assertEqual(editor.count("<h1>Services</h1>"), 1)
         self.assertIn('aria-label="Add service"', editor)
-        self.assertIn("Ship &amp; Crew", editor)
+        self.assertNotIn("Ship &amp; Crew", editor)
         self.assertIn('name="index" value="0"', editor)
         self.assertIn('name="previous_title" value="&lt;b&gt;Library&lt;/b&gt;"', editor)
         self.assertNotIn('value="down"', editor)

@@ -1,4 +1,4 @@
-{# Shared identity and observation fields for the inbox and policy history. #}
+{# Shared identity and observation fields for the Inbox and alert history. #}
 {% macro account(person, number, device='') -%}
   {% set url = '/admin/people?account=' ~ number ~ '#user-' ~ number %}
   {% if person and person.username %}
@@ -26,3 +26,20 @@
   {% if start != end %}<small>First seen {{start}}</small>{% endif %}
   <small>Last seen {{end}} · {{count}} observation{{'s' if count != 1 else ''}}</small>
 {%- endmacro %}
+
+{% macro usage_amounts(detail, zone, activity=none) %}
+  <div>
+    <b>{{detail.used|warning_volume(detail)}} used</b> · {{detail.limit|warning_volume(detail)}} {{'threshold' if detail.kind == 'rapid' else 'allowed'}}
+    {% if activity %}
+      <small>{{activity.uploaded|volume}} uploaded · {{activity.downloaded|volume}} downloaded</small>
+      <small>Last recorded {{activity.last_recorded|date(zone)}}</small>
+    {% elif detail.kind != 'rapid' %}
+      <small>
+        {% if detail.limit %}{{detail.used * 100 // detail.limit}}% used · {% endif %}
+        {% if detail.used > detail.limit %}{{(detail.used - detail.limit)|volume}} over allowance
+        {% elif detail.used == detail.limit %}Allowance reached
+        {% else %}{{(detail.limit - detail.used)|volume}} remaining{% endif %}
+      </small>
+    {% endif %}
+  </div>
+{% endmacro %}

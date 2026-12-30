@@ -65,6 +65,7 @@ def backup():
                 "device_conflicts",
                 "recent_usage",
                 "usage_reviews",
+                "usage_events",
                 "password_requests",
             ):
                 if copy.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():

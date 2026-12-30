@@ -4,10 +4,11 @@ import sqlite3
 import unittest
 from contextlib import closing
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 from isolated_state import fresh_state, writable_database
 
-from libertybridge import cli, recent_usage, state, usage_warnings
+from libertybridge import cli, recent_usage, state, usage_events, usage_warnings
 from libertybridge.billing import GB
 from libertybridge.identity import Problem
 
@@ -165,11 +166,77 @@ class WarningTests(unittest.TestCase):
         self.db.execute("UPDATE accounts SET is_sample=0, status='suspended'")
         self.assertFalse(self.pending())
 
+    def test_history_reuses_current_inbox_then_keeps_first_observation_and_review(self):
+        self.db.execute("INSERT INTO usage VALUES(1,1,?,?,?)", (self.cfg["start"], 2 * GB, 6 * GB))
+        current = self.pending()
+        before = self.db.total_changes
+        with patch.object(usage_warnings, "pending", side_effect=AssertionError):
+            preview = usage_events.recent(self.db, self.cfg, current=current.values())
+        self.assertEqual(before, self.db.total_changes)
+        self.assertEqual(
+            [(e.kind, e.status, e.percent) for e in preview], [("near", "pending", 80)]
+        )
+        usage_events.observe(self.db, self.cfg)
+        self.cfg["as_of"] += timedelta(minutes=5)
+        self.db.execute("UPDATE usage SET downloaded=downloaded+?", (GB,))
+        usage_events.observe(self.db, self.cfg, {1})
+        self.assertEqual(usage_events.recent(self.db, self.cfg), preview)
+        self.review(current["near"])
+        self.db.execute("UPDATE usage SET downloaded=downloaded+?", (GB,))
+        usage_events.observe(self.db, self.cfg)
+        history = usage_events.recent(self.db, self.cfg)
+        self.assertEqual(
+            [(e.kind, e.status) for e in history], [("over", "pending"), ("near", "reviewed")]
+        )
+        self.assertEqual(history[1].used, 8 * GB)
+        self.assertEqual(history[1].limit, 10 * GB)
+        self.assertEqual(history[1].operator, "reviewer")
+        self.assertEqual(history[1].reviewed_at, self.cfg["as_of"].isoformat())
+        self.assertEqual(usage_events.recent(self.db, self.cfg, limit=1), history[:1])
+        self.assertFalse(usage_events.recent(self.db, dict(self.cfg, patrol=2)))
+        self.assertFalse(usage_events.recent(self.db, self.cfg, limit=0))
+
+    def test_history_keeps_distinct_bursts_and_original_settings(self):
+        recent_usage.record(self.db, self.cfg, {1: (2**62, 2**62)})
+        usage_events.observe(self.db, self.cfg)
+        self.cfg["as_of"] += timedelta(minutes=60)
+        usage_events.observe(self.db, self.cfg)
+        (initial,) = usage_events.recent(self.db, self.cfg)
+        self.assertEqual((initial.used, initial.minutes, initial.status), (2**63, 60, "inactive"))
+        recent_usage.record(self.db, self.cfg, {1: (GB, GB)})
+        usage_events.observe(self.db, self.cfg)
+        self.save(minutes="10", rapid_gb="1.5")
+        self.review(self.pending()["rapid"])  # Reviewed before the next poll.
+        usage_events.observe(self.db, self.cfg)
+        history = usage_events.recent(self.db, self.cfg)
+        self.assertEqual(
+            [(e.minutes, e.status) for e in history],
+            [(10, "reviewed"), (60, "inactive"), (60, "inactive")],
+        )
+        self.assertEqual(history[0].limit, 1_500_000_000)
+        self.assertEqual(history[1].limit, 2 * GB)
+        self.assertEqual(history[2], initial)
+        with patch.object(usage_events, "_MAX_EVENTS", 2):
+            usage_events.observe(self.db, self.cfg)
+        self.assertEqual(usage_events.recent(self.db, self.cfg), history[:2])
+
+    def test_history_expires_before_cleanup_without_masking_the_live_warning(self):
+        self.db.execute("INSERT INTO usage VALUES(1,1,?,?,?)", (self.cfg["start"], 2 * GB, 8 * GB))
+        self.cfg["as_of"] = datetime(2026, 1, 1, tzinfo=UTC)
+        usage_events.observe(self.db, self.cfg)
+        self.cfg["as_of"] += timedelta(days=30, minutes=1)
+        self.assertFalse(usage_events.recent(self.db, self.cfg, current=[]))
+        visible = usage_events.recent(self.db, self.cfg)
+        self.assertEqual(visible[0].last, self.cfg["as_of"].isoformat())
+        usage_events.observe(self.db, self.cfg)
+        self.assertEqual(usage_events.recent(self.db, self.cfg), visible)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM usage_events").fetchone()[0], 1)
+
 
 class WarningUpgradeTests(unittest.TestCase):
     def test_upgrade_and_snapshot_keep_settings_without_short_lived_activity(self):
         fresh_state(self)
-        transient = ("recent_usage", "usage_reviews")
+        transient = ("recent_usage", "usage_reviews", "usage_events")
         with state.database(write=True) as db:
             for table in (*transient, "usage_warning_settings"):
                 db.execute(f"DROP TABLE {table}")
@@ -179,7 +246,7 @@ class WarningUpgradeTests(unittest.TestCase):
         cli.backup()
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 20)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 21)
             self.assertEqual(
                 tuple(
                     db.execute("SELECT unsupported,last_unsupported FROM traffic_state").fetchone()
@@ -196,6 +263,7 @@ class WarningUpgradeTests(unittest.TestCase):
                 (state.now(),),
             )
             recent_usage.record(db, state.config(db), {1: (GB, GB)})
+            usage_events.observe(db, state.config(db))
             db.execute("INSERT INTO usage_reviews VALUES(1,'rapid','example',123)")
         state.init()
         with closing(sqlite3.connect(cli.backup())) as copy, state.database() as db:
@@ -204,3 +272,32 @@ class WarningUpgradeTests(unittest.TestCase):
                 self.assertIsNotNone(db.execute(f"SELECT 1 FROM {table}").fetchone())
             self.assertEqual(usage_warnings.read(copy).percent, 67)
             self.assertEqual(usage_warnings.read(db), usage_warnings.read(copy))
+
+    def test_v20_upgrade_keeps_reviews_and_does_not_invent_trigger_amounts(self):
+        fresh_state(self)
+        with state.database(write=True) as db:
+            db.execute("DROP TABLE usage_events")
+            db.execute("DROP INDEX usage_by_person_cycle")
+            db.execute("PRAGMA user_version=20")
+            db.execute(
+                "INSERT INTO people(id,name_key,full_name) VALUES(1,'alex example','Alex Example')"
+            )
+            db.execute(
+                """INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,status)
+                          VALUES(1,1,1,'alex','Alex Example','alex example',?,'active')""",
+                (state.now(),),
+            )
+            cfg = state.config(db)
+            recent_usage.record(db, cfg, {1: (GB, GB)})
+            scope = f"1|{cfg['start']}|{2 * GB}"
+            db.execute(
+                "INSERT INTO usage_reviews VALUES(1,'rapid',?,?)",
+                (scope, int(cfg["as_of"].timestamp())),
+            )
+        state.init()
+        state.init()
+        with state.database() as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 21)
+            self.assertTrue(db.execute("PRAGMA index_info(usage_by_person_cycle)").fetchall())
+            self.assertEqual(db.execute("SELECT scope FROM usage_reviews").fetchone()[0], scope)
+            self.assertFalse(usage_events.recent(db, cfg))
