@@ -89,6 +89,7 @@ def _check_name(value, label):
 
 def registration(form, *, existing_identity=False):
     """Derive both the signature text and review key from the individual name fields."""
+
     def name_part(field, *, optional=False):
         label = field.replace("_", " ")
         try:

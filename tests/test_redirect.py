@@ -81,7 +81,9 @@ class RedirectTests(unittest.IsolatedAsyncioTestCase):
         with patch("uvicorn.run") as run:
             redirect.main()
         options = run.call_args.kwargs
-        self.assertFalse(options["proxy_headers"] or options["access_log"] or options["server_header"])
+        self.assertFalse(
+            options["proxy_headers"] or options["access_log"] or options["server_header"]
+        )
         config = Config(app, **options, log_config=None)
         state = ServerState()
         for address, expected in (("203.0.113.11", b"302"), (HOST.decode(), b"400")):
@@ -96,7 +98,9 @@ class RedirectTests(unittest.IsolatedAsyncioTestCase):
             protocol = options["http"](config, state, {})
             protocol.connection_made(transport)
             protocol.data_received(
-                b"GET /admin HTTP/1.1\r\nHost: probe.example\r\nX-Forwarded-Host: " + HOST + b"\r\n\r\n"
+                b"GET /admin HTTP/1.1\r\nHost: probe.example\r\nX-Forwarded-Host: "
+                + HOST
+                + b"\r\n\r\n"
             )
             await asyncio.gather(*state.tasks)
             response = b"".join(call.args[0] for call in transport.write.call_args_list)

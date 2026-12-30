@@ -27,7 +27,9 @@ def interface(port):
 
 
 def _tc(*args):
-    result = subprocess.run(["/usr/sbin/tc", "-j", *args], text=True, capture_output=True, timeout=4)
+    result = subprocess.run(
+        ["/usr/sbin/tc", "-j", *args], text=True, capture_output=True, timeout=4
+    )
     if result.returncode:
         raise RuntimeError("Cannot configure the local VLAN reply path")
     return json.loads(result.stdout) if result.stdout.strip() else []
@@ -40,10 +42,17 @@ def _ours(rows, pref, mark, proto):
     row = selected[0]
     opts = row["options"]
     actions = opts.get("actions", [])
-    if (len(selected) != 1 or row.get("kind") != "fw" or row.get("protocol") != "ip"
-            or opts.get("fw") != {"mark": mark, "mask": "0xffffffff"} or len(actions) != 1
-            or actions[0].get("cookie") != mark[2:] or actions[0].get("protocol") != proto
-            or actions[0].get("vlan_action") != "push" or actions[0].get("id") != 0):
+    if (
+        len(selected) != 1
+        or row.get("kind") != "fw"
+        or row.get("protocol") != "ip"
+        or opts.get("fw") != {"mark": mark, "mask": "0xffffffff"}
+        or len(actions) != 1
+        or actions[0].get("cookie") != mark[2:]
+        or actions[0].get("protocol") != proto
+        or actions[0].get("vlan_action") != "push"
+        or actions[0].get("id") != 0
+    ):
         raise RuntimeError("Conflicting VLAN filter")
     return True
 
@@ -79,9 +88,29 @@ class ReturnPath:
         result = ReturnPath(self.bridge, self.lan, self.router, create or self.own_queue)
         try:
             for _, proto, mark, pref in missing:
-                _tc("filter", "add", "dev", self.bridge, "egress", "protocol", "ip",
-                    "pref", str(pref), "handle", mark, "fw", "action", "vlan",
-                    "push", "protocol", proto, "id", "0", "cookie", mark[2:])
+                _tc(
+                    "filter",
+                    "add",
+                    "dev",
+                    self.bridge,
+                    "egress",
+                    "protocol",
+                    "ip",
+                    "pref",
+                    str(pref),
+                    "handle",
+                    mark,
+                    "fw",
+                    "action",
+                    "vlan",
+                    "push",
+                    "protocol",
+                    proto,
+                    "id",
+                    "0",
+                    "cookie",
+                    mark[2:],
+                )
         except Exception:
             result.remove()
             raise
@@ -91,10 +120,23 @@ class ReturnPath:
         rows = _tc("filter", "show", "dev", self.bridge, "egress")
         for _, proto, mark, pref in TAGS:
             if _ours(rows, pref, mark, proto):
-                _tc("filter", "del", "dev", self.bridge, "egress", "protocol", "ip",
-                    "pref", str(pref), "handle", mark, "fw")
-        if self.own_queue and not any(_tc("filter", "show", "dev", self.bridge, side)
-                                      for side in ("ingress", "egress")):
+                _tc(
+                    "filter",
+                    "del",
+                    "dev",
+                    self.bridge,
+                    "egress",
+                    "protocol",
+                    "ip",
+                    "pref",
+                    str(pref),
+                    "handle",
+                    mark,
+                    "fw",
+                )
+        if self.own_queue and not any(
+            _tc("filter", "show", "dev", self.bridge, side) for side in ("ingress", "egress")
+        ):
             _tc("qdisc", "del", "dev", self.bridge, "clsact")
 
     def rules(self):
@@ -106,17 +148,27 @@ class ReturnPath:
         maps, learn, destination, restore = [], [], [], []
         for tag, _, mark, pref in TAGS:
             match = f"ether type {tag} vlan type ip"
-            for name, key, value in (("mac", source, "ether saddr"),
-                                     ("tag", source + " . ether saddr", tci)):
-                maps.append(f"map {name}{pref} {{ typeof {key} : {value}; "
-                            "flags dynamic,timeout; timeout 10s; size 4096; }")
-            learn.append(f"{match} ip saddr {PRIVATE} tcp dport 80 "
-                         f"update @mac{pref} {{ {source} : ether saddr }} "
-                         f"update @tag{pref} {{ {source} . ether saddr : {tci} }}")
-            destination.append(f"meta mark {mark} ether type ip tcp sport 80 "
-                               f"ether daddr set {reverse} map @mac{pref} accept")
-            restore.append(f"meta mark {mark} {match} tcp sport 80 "
-                           f"{tci} set {reverse} . ether daddr map @tag{pref} accept")
+            for name, key, value in (
+                ("mac", source, "ether saddr"),
+                ("tag", source + " . ether saddr", tci),
+            ):
+                maps.append(
+                    f"map {name}{pref} {{ typeof {key} : {value}; "
+                    "flags dynamic,timeout; timeout 10s; size 4096; }"
+                )
+            learn.append(
+                f"{match} ip saddr {PRIVATE} tcp dport 80 "
+                f"update @mac{pref} {{ {source} : ether saddr }} "
+                f"update @tag{pref} {{ {source} . ether saddr : {tci} }}"
+            )
+            destination.append(
+                f"meta mark {mark} ether type ip tcp sport 80 "
+                f"ether daddr set {reverse} map @mac{pref} accept"
+            )
+            restore.append(
+                f"meta mark {mark} {match} tcp sport 80 "
+                f"{tci} set {reverse} . ether daddr map @tag{pref} accept"
+            )
         lines = [
             f"create table netdev {TABLE} {{",
             f'comment "{_OWNER} {self.bridge} {self.lan} {self.router} {int(self.own_queue)}"',
@@ -128,9 +180,13 @@ class ReturnPath:
             ("restore", "egress", self.lan, restore),
             ("guard", "egress", self.router, []),
         ):
-            lines.extend([f"chain {name} {{",
-                          f'type filter hook {hook} device "{device}" priority 0; policy accept;',
-                          *rules])
+            lines.extend(
+                [
+                    f"chain {name} {{",
+                    f'type filter hook {hook} device "{device}" priority 0; policy accept;',
+                    *rules,
+                ]
+            )
             if hook == "egress":
                 lines.append(f"meta mark {MARKS} drop")
             lines.append("}")

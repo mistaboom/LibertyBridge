@@ -168,9 +168,12 @@ def bind_browser(db, uid, browser, name, *, verify_attachment=False):
     if verify_attachment:
         # The same cookie can return after expiry while a handoff is pending.
         # Keep this new session separate until the observer verifies its owner.
-        db.execute("""UPDATE devices SET browser_key='verified:'||id
+        db.execute(
+            """UPDATE devices SET browser_key='verified:'||id
                       WHERE account=? AND browser_key=? AND id IN
-                      (SELECT device FROM device_owners WHERE released<seq)""", (uid, browser))
+                      (SELECT device FROM device_owners WHERE released<seq)""",
+            (uid, browser),
+        )
     db.execute(
         """INSERT INTO devices(account,browser_key,name,last_login) VALUES(?,?,?,?)
             ON CONFLICT(account,browser_key) DO UPDATE SET last_login=excluded.last_login, revoked=0""",
@@ -347,8 +350,11 @@ def review(db, cfg, operator, f):
         if action == "deny":
             check(state == "pending", "This request has already been reviewed.", 409)
         else:
-            check(state in ("active", "suspended") and state == f.get("previous"),
-                  "Account state changed. Refresh this page.", 409)
+            check(
+                state in ("active", "suspended") and state == f.get("previous"),
+                "Account state changed. Refresh this page.",
+                409,
+            )
             check(f.get("confirm") == a["username"], "Type the exact username to confirm deletion.")
         account_removal.erase(db, uid)
         audit(db, operator, "Denied crew request" if action == "deny" else "Deleted crew account")

@@ -167,9 +167,13 @@ def _analysis_database(db, path, patrol):
                 source = table
                 if table == "accounts":
                     source = "account_records"
-                    fields = [f"record_{key}" if key in ("person", "username", "status") else key
-                              for key in fields]
-                rows = db.execute(f"SELECT {','.join(fields)} FROM {source} WHERE {scope}", {"patrol": patrol})
+                    fields = [
+                        f"record_{key}" if key in ("person", "username", "status") else key
+                        for key in fields
+                    ]
+                rows = db.execute(
+                    f"SELECT {','.join(fields)} FROM {source} WHERE {scope}", {"patrol": patrol}
+                )
                 placeholders = ",".join("?" for _ in fields)
                 inserted = snapshot.executemany(
                     f"INSERT INTO {table} VALUES ({placeholders})", rows

@@ -29,7 +29,9 @@ REASONS = {
 
 def watch_macs(db, manual, bypass):
     """Observe only the addresses we already manage, including server exceptions."""
-    return frozenset(manual).union(bypass, (r[0] for r in db.execute("SELECT mac FROM traffic_links")))
+    return frozenset(manual).union(
+        bypass, (r[0] for r in db.execute("SELECT mac FROM traffic_links"))
+    )
 
 
 def _record(db, conflicts, *, owners=(None, None)):
@@ -38,7 +40,9 @@ def _record(db, conflicts, *, owners=(None, None)):
     try:
         db.execute("SAVEPOINT conflict_log")
         try:
-            db.execute("DELETE FROM device_conflicts WHERE last_seen < ?", ((now - RETENTION).isoformat(),))
+            db.execute(
+                "DELETE FROM device_conflicts WHERE last_seen < ?", ((now - RETENTION).isoformat(),)
+            )
             if conflicts:
                 # Keep a continuous observation together. Each ownership change
                 # reopens the warning with a fresh review ID, even within the
@@ -53,12 +57,17 @@ def _record(db, conflicts, *, owners=(None, None)):
                            first_seen=CASE WHEN last_seen<?5 THEN ?4 ELSE first_seen END,
                            occurrences=CASE WHEN last_seen<?5 THEN 1 ELSE occurrences+1 END,
                            reviewed=CASE WHEN kind='owner' OR last_seen<?5 THEN 0 ELSE reviewed END""",
-                    ((kind, vlan, mac, stamp, (now - QUIET).isoformat(), *owners)
-                     for kind, vlan, mac in sorted(conflicts)[:MAX_CONFLICTS]),
+                    (
+                        (kind, vlan, mac, stamp, (now - QUIET).isoformat(), *owners)
+                        for kind, vlan, mac in sorted(conflicts)[:MAX_CONFLICTS]
+                    ),
                 )
-                db.execute("""DELETE FROM device_conflicts WHERE id IN
+                db.execute(
+                    """DELETE FROM device_conflicts WHERE id IN
                               (SELECT id FROM device_conflicts ORDER BY last_seen DESC,id DESC
-                               LIMIT -1 OFFSET ?)""", (MAX_CONFLICTS,))
+                               LIMIT -1 OFFSET ?)""",
+                    (MAX_CONFLICTS,),
+                )
         except sqlite3.Error:
             db.execute("ROLLBACK TO conflict_log")
             raise
@@ -77,10 +86,18 @@ def observe(db, attachments, watched, networks):
             by_address[vlan, address].add(mac)
             by_network[mac].add(vlan)
     conflicts = {("addresses", vlan, mac) for (vlan, mac), ips in by_mac.items() if len(ips) > 1}
-    conflicts.update(("shared", vlan, mac) for (vlan, _), macs in by_address.items()
-                     if len(macs) > 1 for mac in macs)
-    conflicts.update(("networks", vlan, mac) for mac, vlans in by_network.items()
-                     if len(vlans) > 1 for vlan in vlans)
+    conflicts.update(
+        ("shared", vlan, mac)
+        for (vlan, _), macs in by_address.items()
+        if len(macs) > 1
+        for mac in macs
+    )
+    conflicts.update(
+        ("networks", vlan, mac)
+        for mac, vlans in by_network.items()
+        if len(vlans) > 1
+        for vlan in vlans
+    )
     _record(db, conflicts)
 
 
@@ -141,8 +158,16 @@ def _registrations(db):
 def _snapshot(conflict, registrations):
     # A re-login, replacement or move to another VLAN invalidates the whole
     # choice, including "all". Never use the form to choose a MAC or network.
-    return state.digest(str((conflict["id"], conflict["first_seen"], conflict["mac"],
-                             [tuple(row) for row in registrations])))
+    return state.digest(
+        str(
+            (
+                conflict["id"],
+                conflict["first_seen"],
+                conflict["mac"],
+                [tuple(row) for row in registrations],
+            )
+        )
+    )
 
 
 def review(db, operator, form):
@@ -155,8 +180,11 @@ def review(db, operator, form):
         event = db.execute(
             """SELECT * FROM device_conflicts WHERE id=? AND first_seen=? AND reviewed=0
                AND kind='owner' AND last_seen>=?""",
-            (form.get("id"), form.get("first_seen"),
-             (datetime.fromisoformat(state.now()) - RETENTION).isoformat()),
+            (
+                form.get("id"),
+                form.get("first_seen"),
+                (datetime.fromisoformat(state.now()) - RETENTION).isoformat(),
+            ),
         ).fetchone()
         check(event, stale, 409)
         registrations = _registrations(db)[event["mac"]]
@@ -165,16 +193,24 @@ def review(db, operator, form):
             target = form.get("target")
             targets = [r for r in registrations if target in ("all", str(r["device"]))]
             check(targets, "Choose a current registration or all accounts.")
-            check(form.get("confirm") == "yes", "Confirm removal of the selected device registrations.")
+            check(
+                form.get("confirm") == "yes",
+                "Confirm removal of the selected device registrations.",
+            )
     changed = db.execute(
         """UPDATE device_conflicts SET reviewed=1
-           WHERE id=? AND first_seen=? AND reviewed=0""", (form.get("id"), form.get("first_seen"))
+           WHERE id=? AND first_seen=? AND reviewed=0""",
+        (form.get("id"), form.get("first_seen")),
     )
     check(changed.rowcount == 1, stale, 409)
     for target in targets:
         device_ownership.remove(db, target["device"])
-        state.audit(db, operator, f"Removed device #{target['device']} from account #{target['account']} "
-                    "after a device conflict")
+        state.audit(
+            db,
+            operator,
+            f"Removed device #{target['device']} from account #{target['account']} "
+            "after a device conflict",
+        )
     if not targets:
         state.audit(db, operator, "Reviewed a device conflict")
 
@@ -236,17 +272,23 @@ class Notice:
 def _health(db, cfg, info, pending, members):
     if info["enabled"] and not info["healthy"]:
         target = "traffic-error" if info["error"] else "traffic-control"
-        return Notice("Check internet controls", info["error"] or info["grant_message"]
-                      or "Verify both workers and the requested mode.", f"/admin#{target}", "Check bridge")
+        return Notice(
+            "Check internet controls",
+            info["error"] or info["grant_message"] or "Verify both workers and the requested mode.",
+            f"/admin#{target}",
+            "Check bridge",
+        )
 
 
 def _resets(db, cfg, info, pending, members):
     requests = reset_requests.pending(db, cfg)
     if requests:
         count = len(requests)
-        return Notice(f"{count} password reset request{'s' if count != 1 else ''}",
-                      "Anyone can enter a username. Check ID in person before giving out a one-time code.",
-                      resets=requests)
+        return Notice(
+            f"{count} password reset request{'s' if count != 1 else ''}",
+            "Anyone can enter a username. Check ID in person before giving out a one-time code.",
+            resets=requests,
+        )
 
 
 def _requests(db, cfg, info, pending, members):
@@ -276,13 +318,26 @@ def _conflicts(db, cfg, info, pending, members):
     for row in rows:
         registrations = active[row["mac"]]
         current = next((r for r in registrations if r["vlan"] == row["vlan"]), None)
-        issues.append(dict(row, reason=REASONS[row["kind"]], private=traffic.local_address(row["mac"]),
-                           previous=people.get(row["previous_account"]), latest=people.get(row["new_account"]),
-                           current=current, registrations=registrations, snapshot=_snapshot(row, registrations)))
-    return Notice(f"{len(issues)} device conflict{'s' if len(issues) != 1 else ''}",
-                  "Shared adapters and address changes can trigger warnings. Check the current "
-                  "registrations before removing a device.",
-                  "/admin/network", "Review network", conflicts=tuple(issues))
+        issues.append(
+            dict(
+                row,
+                reason=REASONS[row["kind"]],
+                private=traffic.local_address(row["mac"]),
+                previous=people.get(row["previous_account"]),
+                latest=people.get(row["new_account"]),
+                current=current,
+                registrations=registrations,
+                snapshot=_snapshot(row, registrations),
+            )
+        )
+    return Notice(
+        f"{len(issues)} device conflict{'s' if len(issues) != 1 else ''}",
+        "Shared adapters and address changes can trigger warnings. Check the current "
+        "registrations before removing a device.",
+        "/admin/network",
+        "Review network",
+        conflicts=tuple(issues),
+    )
 
 
 def _policy(db, cfg, *, details):
@@ -322,19 +377,27 @@ def _usage(db, cfg, members):
         if kind == "rapid":
             interval = f"{settings.minutes} minute{'s' if settings.minutes != 1 else ''}"
             title = f"Rapid use · {count}"
-            message = (f"Uploads and downloads across all devices in the last {interval}. "
-                       f"Review clears this warning for all administrators for {interval}.")
+            message = (
+                f"Uploads and downloads across all devices in the last {interval}. "
+                f"Review clears this warning for all administrators for {interval}."
+            )
             rows.sort(key=lambda w: -w.used)
         elif kind == "near":
             title = f"{count} nearing allowance"
-            message = (f"At least {settings.percent}% used this cycle. Review clears this warning for everyone. "
-                       "Reaching the allowance triggers a separate warning.")
+            message = (
+                f"At least {settings.percent}% used this cycle. Review clears this warning for everyone. "
+                "Reaching the allowance triggers a separate warning."
+            )
             rows.sort(key=lambda w: w.limit - w.used)
         else:
-            label = "at or over allowance" if any(w.used == w.limit for w in rows) else "over allowance"
+            label = (
+                "at or over allowance" if any(w.used == w.limit for w in rows) else "over allowance"
+            )
             title = f"{count} {label}"
-            message = ("Current cycle, including uploads and downloads. Monitor only allows continued use. "
-                       "Review clears this warning for everyone for the current allowance and cycle.")
+            message = (
+                "Current cycle, including uploads and downloads. Monitor only allows continued use. "
+                "Review clears this warning for everyone for the current allowance and cycle."
+            )
             rows.sort(key=lambda w: w.limit - w.used)
         yield Notice(title, message, details=tuple(rows))
 

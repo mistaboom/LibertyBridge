@@ -43,7 +43,7 @@ def registrable(host):
     if labels[-1] not in public:
         return ""
     longest = 1
-    for count in range(1, min(8, len(labels))+1):
+    for count in range(1, min(8, len(labels)) + 1):
         suffix = b".".join(labels[-count:])
         if suffix in wild:
             return ""
@@ -51,4 +51,4 @@ def registrable(host):
             longest = count
     if len(labels) <= longest:
         return ""
-    return b".".join(labels[-longest-1:]).decode("ascii")
+    return b".".join(labels[-longest - 1 :]).decode("ascii")

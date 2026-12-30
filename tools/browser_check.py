@@ -26,7 +26,7 @@ from libertybridge import (
     web,
 )
 
-LAB_NETWORK = ip_network('10.0.0.0/24')
+LAB_NETWORK = ip_network("10.0.0.0/24")
 
 
 def login(page, username, password):
@@ -96,7 +96,12 @@ def check_personal_chart(page, legend):
     assert page.locator(".pace-dates span").last.is_visible()
     assert legend in page.locator(".pace-key").inner_text()
     line = page.locator(".pace-plan")
-    assert [float(line.get_attribute(attr)) for attr in ("x1", "y1", "x2", "y2")] == [0, 100, 100, 0]
+    assert [float(line.get_attribute(attr)) for attr in ("x1", "y1", "x2", "y2")] == [
+        0,
+        100,
+        100,
+        0,
+    ]
     assert not page.locator(".pace-foot").count()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
@@ -213,7 +218,9 @@ def exercise_updates(page, password):
         install.click()
         check_feedback(panel.locator("[role=alert]"))
         assert not field.input_value(), "The confirmation must be cleared after a failed check"
-        assert ready.is_checked() and page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert ready.is_checked() and page.evaluate(
+            "document.documentElement.scrollWidth <= innerWidth"
+        )
         request.assert_called_once_with("check")
 
         def started(*args):
@@ -262,7 +269,9 @@ def exercise_policies(page):
     page.locator("#policy-test button").click()
     page.locator("#policy-test-results").get_by_text("Match", exact=True).wait_for()
     with state.database(write=True) as db:
-        db.execute("INSERT INTO policy(category,address,label) VALUES('network','192.0.2.0/24','Lab')")
+        db.execute(
+            "INSERT INTO policy(category,address,label) VALUES('network','192.0.2.0/24','Lab')"
+        )
         index = policy_index.Index(policies.read(db))
         category, domain = index.match(b"cdn.example.org")
         event = ((0, "00:00:5e:00:53:01", "192.0.2.3"), category, "tls", domain, 70000)
@@ -322,14 +331,18 @@ def exercise_inbox(page):
     assert rapid.is_visible() and rapid.input_value() == "0.125"
 
     # Another tab keeps its own revision, including when JavaScript is unavailable.
-    basic = page.context.browser.new_page(java_script_enabled=False, storage_state=page.context.storage_state())
+    basic = page.context.browser.new_page(
+        java_script_enabled=False, storage_state=page.context.storage_state()
+    )
     basic.set_default_timeout(5000)
     basic.goto(settings.url)
     fallback = basic.locator("#warning-settings")
     fallback.locator("summary").click()
     fallback.locator("[name=percent]").fill("95")
     with state.database(write=True) as db:
-        person = db.execute("SELECT person FROM accounts WHERE administrator='browser-check'").fetchone()[0]
+        person = db.execute(
+            "SELECT person FROM accounts WHERE administrator='browser-check'"
+        ).fetchone()[0]
         recent_usage.record(db, state.config(db), {person: (65_000_000, 70_000_000)})
     save = panel.get_by_role("button", name="Save warning settings")
     save.click()
@@ -546,7 +559,9 @@ def exercise_account_editor(page, password):
     admin.uncheck()
     confirm.fill(password)
     edit.get_by_text("Save changes", exact=True).click()
-    page.locator('tbody[data-username=rowan-test][data-role=crew][data-limit="3500000000"]').wait_for()
+    page.locator(
+        'tbody[data-username=rowan-test][data-role=crew][data-limit="3500000000"]'
+    ).wait_for()
     assert "ROWAN JORDAN TEST" in row.inner_text()
     assert not admin.is_checked() and confirm.is_hidden()
     # The reloaded, lazily cloned editor belongs to this account.
@@ -556,7 +571,9 @@ def exercise_account_editor(page, password):
     confirm.fill(password)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     edit.get_by_text("Save changes", exact=True).click()
-    page.locator('tbody[data-username=rowan-test][data-role=administrator][data-limit="3500000000"]').wait_for()
+    page.locator(
+        'tbody[data-username=rowan-test][data-role=administrator][data-limit="3500000000"]'
+    ).wait_for()
     deletion = row.locator(".delete-account")
     deletion.locator("summary").click()
     deletion.locator("[name=confirm]").fill("rowan-test")
@@ -564,13 +581,15 @@ def exercise_account_editor(page, password):
     deletion.locator("button").click()
     row.wait_for(state="detached")
     page.set_viewport_size({"width": 390, "height": 844})
-    print("PASS  Mobile account creation, role filtering, combined edits and administrator confirmation")
+    print(
+        "PASS  Mobile account creation, role filtering, combined edits and administrator confirmation"
+    )
 
 
 def exercise_accounts(page, password):
     badge = page.locator('.admin-nav a[href="/admin/people"] .pending-count')
     banner = page.locator("a.pending-banner")
-    duplicates = page.locator('a[data-preset=duplicates]')
+    duplicates = page.locator("a[data-preset=duplicates]")
     reset = page.locator("a[data-reset]")
     rows = page.locator("tbody[data-row]:visible")
 
@@ -656,7 +675,10 @@ def exercise_accounts(page, password):
     add.locator("summary").click()
     assert add.locator("[name=current_password]").is_hidden()
     add.locator("[name=administrator]").check()
-    assert add.locator("[name=current_password]").is_visible() and not add.locator("[name=verified]").is_visible()
+    assert (
+        add.locator("[name=current_password]").is_visible()
+        and not add.locator("[name=verified]").is_visible()
+    )
     add.locator("summary").click()
     applicant = basic.locator("tbody[data-username=applicant]")
     applicant.get_by_text("Review request", exact=True).click()
@@ -813,15 +835,22 @@ def exercise_accounts(page, password):
     assert custom.locator("[name=id]").evaluate_all(
         "ids => ids.every(input => input.value === input.closest('tbody').dataset.id)"
     )
-    assert "DEVON LEE TEST (test_custom)" in custom.locator("form[action='/admin/setup']").text_content()
+    assert (
+        "DEVON LEE TEST (test_custom)"
+        in custom.locator("form[action='/admin/setup']").text_content()
+    )
     other = page.locator("tbody[data-username=test_unlimited]")
     other.locator("button[data-expand]").click()
     assert other.locator("select[name=mode]").input_value() == "unlimited"
     assert other.get_by_label("Custom GB").is_hidden()
     assert custom.get_by_label("Custom GB").is_visible()
     assert not other.locator("input[name=amount]").input_value()
-    assert "KAI TEST (test_unlimited)" in other.locator("form[action='/admin/setup']").text_content()
-    assert other.locator(".delete-account [data-row-text=username]").text_content() == "test_unlimited"
+    assert (
+        "KAI TEST (test_unlimited)" in other.locator("form[action='/admin/setup']").text_content()
+    )
+    assert (
+        other.locator(".delete-account [data-row-text=username]").text_content() == "test_unlimited"
+    )
     search.fill("test_custom")
     page.select_option("select[name=status]", "active")
     used.locator("button").click()
@@ -1018,8 +1047,10 @@ def exercise(browser, url):
         and login_form.locator("[name=username]").input_value() == "browser-check"
     )
     with state.database(write=True) as db:
-        db.execute("UPDATE traffic_state SET capture=unixepoch(),controller=unixepoch(),management_address=?",
-                   (str(LAB_NETWORK[1]),))
+        db.execute(
+            "UPDATE traffic_state SET capture=unixepoch(),controller=unixepoch(),management_address=?",
+            (str(LAB_NETWORK[1]),),
+        )
     login(admin, "browser-check", password)
     admin.locator("header .mode-switch").click()
     admin.locator(".mode-options details summary").last.click()
@@ -1027,9 +1058,11 @@ def exercise(browser, url):
     confirmation.fill(secrets.token_urlsafe())
     confirmation.press("Escape")
     admin.locator(".mode-picker[open]").wait_for(state="detached")
-    assert not any(admin.locator(".mode-options input[type=password]").evaluate_all(
-        "fields => fields.map(f => f.value)"
-    ))
+    assert not any(
+        admin.locator(".mode-options input[type=password]").evaluate_all(
+            "fields => fields.map(f => f.value)"
+        )
+    )
     open_administration(admin)
     exercise_overview(admin)
     exercise_updates(admin, password)

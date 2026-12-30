@@ -27,8 +27,11 @@ def _eligible(name, suffixes):
         return False
     # Accept exactly one registrable label before a known ICANN suffix.
     # Discard wildcard registries and exceptions rather than infer ownership.
-    return (name not in public and b".".join(labels[1:]) in public
-            and wild.isdisjoint([*family, labels[-1]]))
+    return (
+        name not in public
+        and b".".join(labels[1:]) in public
+        and wild.isdisjoint([*family, labels[-1]])
+    )
 
 
 def _feed(blob):
@@ -38,16 +41,23 @@ def _feed(blob):
 
 
 def _agreement(primary, secondary, suffixes):
-    names = {name for line in _feed(primary)
-             if (name := domains._name(line)) and _eligible(name, suffixes)}
+    names = {
+        name
+        for line in _feed(primary)
+        if (name := domains._name(line)) and _eligible(name, suffixes)
+    }
     return names.intersection(_feed(secondary))
 
 
 def _pack(groups):
     # A conflicting classification is less useful than no classification.
     conflict = groups[0] & groups[1]
-    rows = sorted(domains._digest(name) + bytes([i]) for i, group in enumerate(groups)
-                  for name in group if name not in conflict)
+    rows = sorted(
+        domains._digest(name) + bytes([i])
+        for i, group in enumerate(groups)
+        for name in group
+        if name not in conflict
+    )
     if any(a[:-1] == b[:-1] for a, b in zip(rows, rows[1:])):
         raise ValueError("Ambiguous policy catalog entry")
     counts = {key: len(group - conflict) for key, group in zip(domains._CATEGORIES, groups)}

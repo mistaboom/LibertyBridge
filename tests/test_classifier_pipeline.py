@@ -53,6 +53,10 @@ class CaptureTimingTests(unittest.TestCase):
                 ring = packet_ring.PacketRing(router, "router", True)
                 self.assertTrue(ring.egress_only)
                 ring.close()
-        self.assertEqual(router.setsockopt.call_args_list[0].args[:2],
-                         (socket.SOL_SOCKET, packet_ring._ATTACH_FILTER))
-        self.assertTrue(all(call.args[0] == packet_ring._SOL_PACKET for call in lan.setsockopt.call_args_list))
+        self.assertEqual(
+            router.setsockopt.call_args_list[0].args[:2],
+            (socket.SOL_SOCKET, packet_ring._ATTACH_FILTER),
+        )
+        self.assertTrue(
+            all(call.args[0] == packet_ring._SOL_PACKET for call in lan.setsockopt.call_args_list)
+        )

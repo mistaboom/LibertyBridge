@@ -90,11 +90,18 @@ class MediaTests(unittest.TestCase):
         report = struct.pack("!BBHI", 0x8F, 205, 3, 197) + bytes(8)
         for n in (50, 51, 51, 52):
             index = struct.pack("!I", 0x80000000 | n)
-            for invalid in (report + bytes(12) + index, report + bytes(16) + struct.pack("!I", n),
-                            b"\x80\xc9" + report[2:] + bytes(16) + index):
+            for invalid in (
+                report + bytes(12) + index,
+                report + bytes(16) + struct.pack("!I", n),
+                b"\x80\xc9" + report[2:] + bytes(16) + index,
+            ):
                 self.assertIsNone(self.detect(invalid))
-            for body in (report + bytes(16) + index, report + index + bytes(10),
-                         turn(report + bytes(28) + index), turn(b"\xaf" + report[1:] + bytes(16) + index, 0x4002)):
+            for body in (
+                report + bytes(16) + index,
+                report + index + bytes(10),
+                turn(report + bytes(28) + index),
+                turn(b"\xaf" + report[1:] + bytes(16) + index, 0x4002),
+            ):
                 self.assertEqual(self.detect(body), "proto_srtcp" if n == 52 else None)
                 if n == 52:
                     self.assertIsNone(self.detect(body, down=False))

@@ -35,10 +35,11 @@ def block(name, frames):
     offset = 64
     for second, nanos, frame in frames:
         step = (80 + len(frame) + 15) & ~15
-        struct.pack_into("=6IH", ring.queue, offset, step, second, nanos, len(frame),
-                         len(frame), 0, 80)
+        struct.pack_into(
+            "=6IH", ring.queue, offset, step, second, nanos, len(frame), len(frame), 0, 80
+        )
         ring.queue[offset + 58] = socket.PACKET_OUTGOING
-        ring.queue[offset + 80:offset + 80 + len(frame)] = frame
+        ring.queue[offset + 80 : offset + 80 + len(frame)] = frame
         offset += step
     struct.pack_into("=4I", ring.queue, 8, 1, len(frames), 64, offset)
     return ring
@@ -51,6 +52,7 @@ def capture(lan, router):
         sock.getsockopt.return_value = bytes(8)
         source._rings[sock] = block(side, data)
     with patch.object(observe.time, "monotonic", return_value=1) as clock:
+
         def ready(*_):
             clock.return_value = 3
             return source._sockets, [], []
@@ -72,13 +74,17 @@ class CaptureBillingTests(unittest.TestCase):
         self.db.execute("""INSERT INTO people(id,full_name,name_key,first_name,last_name)
                         VALUES(1,'Test User','test user','Test','User')""")
         stamp = datetime(2023, 1, 1, tzinfo=UTC).isoformat()
-        self.db.execute("""INSERT INTO accounts(id,patrol,person,username,full_name,name_key,
+        self.db.execute(
+            """INSERT INTO accounts(id,patrol,person,username,full_name,name_key,
                         created,status,approved_at,quota_mode,custom_bytes,first_name,last_name)
                         VALUES(1,1,1,'test','Test User','test user',?,'active',?,'custom',100,'Test','User')""",
-                        (stamp, stamp))
+            (stamp, stamp),
+        )
         self.db.execute("INSERT INTO acceptance VALUES(1,1,?,'typed','Test User',NULL)", (stamp,))
-        self.db.execute("INSERT INTO devices(id,account,browser_key,name,last_login) VALUES(1,1,'test','Lab',?)",
-                        (stamp,))
+        self.db.execute(
+            "INSERT INTO devices(id,account,browser_key,name,last_login) VALUES(1,1,'test','Lab',?)",
+            (stamp,),
+        )
         self.db.execute("INSERT INTO traffic_links VALUES(1,?,?,?)", DEVICE)
         self.policy = traffic.policy(self.db)
         self.owners = traffic.bindings(self.db, state.config(self.db), *self.policy)
@@ -88,10 +94,18 @@ class CaptureBillingTests(unittest.TestCase):
         previous, self.cutoff = billing.cycle_bounds(plan, datetime(2024, 12, 5, tzinfo=UTC))
         _, end = billing.cycle_bounds(plan, self.cutoff)
         settings = dict(state.config(self.db), plan=plan)
-        self.old = dict(settings, start=previous.isoformat(), end=self.cutoff.isoformat(),
-                        as_of=self.cutoff - timedelta(microseconds=1))
-        self.new = dict(settings, start=self.cutoff.isoformat(), end=end.isoformat(),
-                        as_of=self.cutoff + timedelta(seconds=3))
+        self.old = dict(
+            settings,
+            start=previous.isoformat(),
+            end=self.cutoff.isoformat(),
+            as_of=self.cutoff - timedelta(microseconds=1),
+        )
+        self.new = dict(
+            settings,
+            start=self.cutoff.isoformat(),
+            end=end.isoformat(),
+            as_of=self.cutoff + timedelta(seconds=3),
+        )
         self.previous = kernel_counters.Snapshot("a" * 32, previous, {})
         self.current = kernel_counters.Snapshot("b" * 32, self.cutoff, {})
         kernel_meter.clear(self.db)
@@ -100,25 +114,40 @@ class CaptureBillingTests(unittest.TestCase):
     def save(self, intervals, *, previous=None, current=None, same_patrol=True):
         """Supply cumulative counter snapshots independently of sampled packet evidence."""
         if previous is not None:
-            self.previous = kernel_counters.Snapshot(self.previous.generation, self.previous.start, previous)
+            self.previous = kernel_counters.Snapshot(
+                self.previous.generation, self.previous.start, previous
+            )
         if current is not None:
-            self.current = kernel_counters.Snapshot(self.current.generation, self.current.start, current)
-        live_meter.record_evidence(self.db, self.new, intervals, *self.policy, self.owners,
-                                   policy_match=lambda name: ("adult", name.decode()),
-                                   same_patrol=same_patrol)
+            self.current = kernel_counters.Snapshot(
+                self.current.generation, self.current.start, current
+            )
+        live_meter.record_evidence(
+            self.db,
+            self.new,
+            intervals,
+            *self.policy,
+            self.owners,
+            policy_match=lambda name: ("adult", name.decode()),
+            same_patrol=same_patrol,
+        )
         kernel_meter.commit(self.db, self.new, (self.previous, self.current), *self.policy)
 
     def test_both_rings_split_at_nanosecond_in_either_delivery_order(self):
         second = int(self.cutoff.timestamp())
         intervals = capture(
-            [(second - 1, 999_999_999, frame(DEVICE, True, 61)), (second, 0, frame(DEVICE, True, 2))],
+            [
+                (second - 1, 999_999_999, frame(DEVICE, True, 61)),
+                (second, 0, frame(DEVICE, True, 2)),
+            ],
             [(second - 1, 0, frame(DEVICE, False, 3)), (second, 40, frame(DEVICE, False, 4))],
         )
         # The first frame of the preceding minute is the earlier upload.
-        self.assertEqual([i.stamp for i in intervals], [self.cutoff - timedelta(seconds=1), self.cutoff])
+        self.assertEqual(
+            [i.stamp for i in intervals], [self.cutoff - timedelta(seconds=1), self.cutoff]
+        )
         self.assertEqual(intervals[0].readings[(*DEVICE, "unknown_tcp")], [43, 101])
         self.assertEqual(intervals[1].readings[(*DEVICE, "unknown_tcp")], [44, 42])
-        last, = capture([(second - 1, 999_999_999, frame(DEVICE, True))], [])
+        (last,) = capture([(second - 1, 999_999_999, frame(DEVICE, True))], [])
         self.assertEqual(last.stamp, self.old["as_of"])
         self.save(intervals, previous={DEVICE: (43, 101)}, current={DEVICE: (44, 42)})
         self.assertEqual(state.totals(self.db, self.old, 1), {"up": 43, "down": 101})
@@ -130,8 +159,9 @@ class CaptureBillingTests(unittest.TestCase):
         self.windows(billing.Plan(day=15, hour=7, minute=43, zone="Asia/Kathmandu"))
         second = int(self.cutoff.timestamp())
         self.assertNotEqual(self.cutoff.minute, 0)
-        self.save(capture([(second - 1, 500, frame(DEVICE, True, 100))], []),
-                  previous={DEVICE: (0, 140)})
+        self.save(
+            capture([(second - 1, 500, frame(DEVICE, True, 100))], []), previous={DEVICE: (0, 140)}
+        )
         self.assertEqual(traffic.status(self.db, self.old, totals=True)["observed"], 140)
         self.assertEqual(traffic.status(self.db, self.new, totals=True)["observed"], 0)
         self.assertEqual(list(traffic.allowed(self.db, self.new, *self.policy)), [DEVICE])
@@ -153,26 +183,40 @@ class CaptureBillingTests(unittest.TestCase):
 
         def interval(stamp, size, domain):
             return observe.Interval(
-                stamp, {key: (0, size), (*GUEST, "unknown"): (size, 0), (*SERVER, "steam"): (size, size)},
-                {(DEVICE, "adult", "tls", domain): 66_000}, {(DEVICE, domain): (0, size)},
+                stamp,
+                {key: (0, size), (*GUEST, "unknown"): (size, 0), (*SERVER, "steam"): (size, size)},
+                {(DEVICE, "adult", "tls", domain): 66_000},
+                {(DEVICE, domain): (0, size)},
                 Counter(matches=size),
             )
 
-        self.save((interval(self.cutoff, 6, "example.org"),),
-                  current={DEVICE: (0, 6), GUEST: (6, 0), SERVER: (6, 6)})
-        self.save((interval(old, 7, "example.com"),),
-                  previous={DEVICE: (0, 7), GUEST: (7, 0), SERVER: (7, 7)})
+        self.save(
+            (interval(self.cutoff, 6, "example.org"),),
+            current={DEVICE: (0, 6), GUEST: (6, 0), SERVER: (6, 6)},
+        )
+        self.save(
+            (interval(old, 7, "example.com"),),
+            previous={DEVICE: (0, 7), GUEST: (7, 0), SERVER: (7, 7)},
+        )
         self.save(())
-        self.assertEqual([tuple(r) for r in self.db.execute("SELECT domain,site_down FROM personal_sites")],
-                         [("example.org", 6)])
-        self.assertEqual([tuple(r) for r in self.db.execute("SELECT uploaded FROM unassigned_hours")], [(6,)])
-        self.assertEqual([r[0] for r in self.db.execute("SELECT site FROM policy_events ORDER BY first")],
-                         ["example.com", "example.org"])
+        self.assertEqual(
+            [tuple(r) for r in self.db.execute("SELECT domain,site_down FROM personal_sites")],
+            [("example.org", 6)],
+        )
+        self.assertEqual(
+            [tuple(r) for r in self.db.execute("SELECT uploaded FROM unassigned_hours")], [(6,)]
+        )
+        self.assertEqual(
+            [r[0] for r in self.db.execute("SELECT site FROM policy_events ORDER BY first")],
+            ["example.com", "example.org"],
+        )
         for cfg, size in ((self.old, 7), (self.new, 6)):
             report = pace.report(self.db, cfg, now=cfg["as_of"], sample=False)
             info = traffic.status(self.db, cfg, totals=True)
             self.assertEqual(info["detection"]["matches"], size)
-            self.assertEqual((report.crew, report.unassigned, report.infrastructure), (size, size, size * 2))
+            self.assertEqual(
+                (report.crew, report.unassigned, report.infrastructure), (size, size, size * 2)
+            )
             self.assertEqual(report.used, info["observed"])
 
     def test_interleaved_rings_match_only_questions_captured_before_the_answer(self):
@@ -184,11 +228,13 @@ class CaptureBillingTests(unittest.TestCase):
         # Both rings are ready. LAN starts earlier and includes the reply.
         # Reading one whole ring before the other would miss this match.
         received = [(second, 1, data), (second, 3, answer), (second, 4, data)]
-        matched, = capture(received, [(second, 2, question)])
+        (matched,) = capture(received, [(second, 2, question)])
         self.assertEqual(matched.diagnostics["matches"], 1)
-        self.assertEqual({key[-1]: pair for key, pair in matched.readings.items()},
-                         {"unknown_udp": [0, 78], "instagram": [0, 78]})
-        unmatched, = capture(received, [(second, 5, question)])
+        self.assertEqual(
+            {key[-1]: pair for key, pair in matched.readings.items()},
+            {"unknown_udp": [0, 78], "instagram": [0, 78]},
+        )
+        (unmatched,) = capture(received, [(second, 5, question)])
         self.assertEqual(unmatched.diagnostics["matches"], 0)
         self.assertEqual(list(unmatched.readings.values()), [[0, 156]])
 
@@ -203,9 +249,12 @@ class CaptureBillingTests(unittest.TestCase):
             self.assertEqual(info["observed"], 0)
 
     def test_no_personal_details_after_patrol_change(self):
-        batch = observe.Interval(self.cutoff, {(*DEVICE, "site"): (0, 30)},
-                                 {(DEVICE, "adult", "tls", "old.example"): 66_000},
-                                 {(DEVICE, "old.example"): (0, 30)})
+        batch = observe.Interval(
+            self.cutoff,
+            {(*DEVICE, "site"): (0, 30)},
+            {(DEVICE, "adult", "tls", "old.example"): 66_000},
+            {(DEVICE, "old.example"): (0, 30)},
+        )
         self.db.execute("UPDATE settings SET patrol=patrol+1")
         self.new["patrol"] += 1
         self.save((batch,), current={DEVICE: (0, 30)}, same_patrol=False)
@@ -220,14 +269,23 @@ class CaptureBillingTests(unittest.TestCase):
         future = dict(self.new, as_of=self.new["as_of"] + timedelta(minutes=3))
         kernel_meter.commit(self.db, future, (self.previous, self.current), *self.policy)
         stamps = [self.new["as_of"] + timedelta(minutes=n) for n in (1, 2)]
-        self.save(tuple(observe.Interval(t, {(*DEVICE, "site"): (1, 2), (*SERVER, "steam"): (3, 4)})
-                        for t in stamps), current={DEVICE: (2, 4), SERVER: (6, 8)})
+        self.save(
+            tuple(
+                observe.Interval(t, {(*DEVICE, "site"): (1, 2), (*SERVER, "steam"): (3, 4)})
+                for t in stamps
+            ),
+            current={DEVICE: (2, 4), SERVER: (6, 8)},
+        )
         # A retired block carrying a different label can be older than the
         # first committed observation of the same hour.
-        self.save((observe.Interval(self.cutoff + timedelta(seconds=1), {(*SERVER, "youtube"): (1, 0)}),),
-                  current={DEVICE: (2, 4), SERVER: (7, 8)})
-        self.save((observe.Interval(self.cutoff + timedelta(seconds=2), {(*SERVER, "steam"): (2, 0)}),),
-                  current={DEVICE: (2, 4), SERVER: (9, 8)})
+        self.save(
+            (observe.Interval(self.cutoff + timedelta(seconds=1), {(*SERVER, "youtube"): (1, 0)}),),
+            current={DEVICE: (2, 4), SERVER: (7, 8)},
+        )
+        self.save(
+            (observe.Interval(self.cutoff + timedelta(seconds=2), {(*SERVER, "steam"): (2, 0)}),),
+            current={DEVICE: (2, 4), SERVER: (9, 8)},
+        )
         report = pace.report(self.db, self.new, now=self.new["as_of"], sample=False)
         self.assertEqual((report.crew, report.unassigned, report.infrastructure), (0, 6, 17))
         self.assertEqual(traffic.status(self.db, self.new, totals=True)["observed"], report.used)
@@ -239,7 +297,9 @@ class CaptureBillingTests(unittest.TestCase):
         self.save((), current={DEVICE: (1, 80)})
         self.save((batch,), current={DEVICE: (6, 94)})
         info = traffic.status(self.db, self.new, totals=True)
-        self.assertEqual({e.key: (e.up, e.down) for e in info["services"]},
-                         {"unknown": (1, 80), "steam": (5, 14)})
+        self.assertEqual(
+            {e.key: (e.up, e.down) for e in info["services"]},
+            {"unknown": (1, 80), "steam": (5, 14)},
+        )
         self.assertEqual(state.totals(self.db, self.new, 1), {"up": 6, "down": 94})
         self.assertFalse(list(traffic.allowed(self.db, self.new, *self.policy)))

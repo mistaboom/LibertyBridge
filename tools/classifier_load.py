@@ -23,7 +23,9 @@ from tools.traffic_rules_lab import MAC, addr, configure
 TAG = 2
 CLIENT, REMOTE = addr(TAG, 4, 1), addr(TAG, 4, 3)
 LOCAL = (ip_network("10.0.0.0/24"), ip_network(addr(0, 4, 2)), ip_network(addr(TAG, 4, 2)))
-PORTS = SimpleNamespace(lan="lan", router="router", address=str(LOCAL[0][1]), macs=(), bridge_mac="")
+PORTS = SimpleNamespace(
+    lan="lan", router="router", address=str(LOCAL[0][1]), macs=(), bridge_mac=""
+)
 KEY = TAG, MAC, CLIENT
 SECONDS = 4
 REPEATS = 3
@@ -78,15 +80,22 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
 
 
 def _bytes(start, down):
-    snapshot, = kernel_counters.sample(PORTS, LOCAL, start, start + timedelta(days=1))
+    (snapshot,) = kernel_counters.sample(PORTS, LOCAL, start, start + timedelta(days=1))
     if snapshot.overflow:
         raise RuntimeError("Unexpected accounting overflow")
     return snapshot.readings.get(KEY, (0, 0))[down]
 
 
 def _endpoint(lab, node, program, *args):
-    return lab.spawn(*lab.nodes[node], sys.executable, "-IB", "-c", program, *map(str, args),
-                     stdout=subprocess.PIPE)
+    return lab.spawn(
+        *lab.nodes[node],
+        sys.executable,
+        "-IB",
+        "-c",
+        program,
+        *map(str, args),
+        stdout=subprocess.PIPE,
+    )
 
 
 def receiver(lab, down):
@@ -140,18 +149,31 @@ def _trial(lab, start, size, pps, direction):
         captured = sum(labels.values())
         if sender.returncode or sink.returncode or kernel != count * size:
             raise RuntimeError("Transport or kernel reconciliation failed")
-        if (observer.unsupported or captured > kernel or captured != observer.packets * size
-                or set(labels) - {"proto_rtp", "unknown_udp"} or labels["proto_rtp"] > kernel // 2):
+        if (
+            observer.unsupported
+            or captured > kernel
+            or captured != observer.packets * size
+            or set(labels) - {"proto_rtp", "unknown_udp"}
+            or labels["proto_rtp"] > kernel // 2
+        ):
             raise RuntimeError("Unexpected packet size, classification or double counting")
         # The first two datagrams of each of eight RTP streams can remain
         # unclassified if a minute or poll boundary splits their confirmation.
         if captured == kernel and labels["proto_rtp"] < kernel // 2 - 16 * size:
             raise RuntimeError("Did not recognize all eight advancing RTP streams")
         return {
-            "ip_bytes": size, "direction": direction, "sent": count, "received": received,
-            "actual_pps": round(count / elapsed), "mbps": round(kernel * 8e-6 / elapsed, 2),
-            "kernel_bytes": kernel, "captured_bytes": captured, "capture_pct": round(100 * captured / kernel, 2),
-            "labels": dict(labels), "drops": observer.drops, "cpu_seconds": round(cpu_seconds, 3),
+            "ip_bytes": size,
+            "direction": direction,
+            "sent": count,
+            "received": received,
+            "actual_pps": round(count / elapsed),
+            "mbps": round(kernel * 8e-6 / elapsed, 2),
+            "kernel_bytes": kernel,
+            "captured_bytes": captured,
+            "capture_pct": round(100 * captured / kernel, 2),
+            "labels": dict(labels),
+            "drops": observer.drops,
+            "cpu_seconds": round(cpu_seconds, 3),
         }
     finally:
         observer.close()

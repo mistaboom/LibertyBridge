@@ -17,7 +17,8 @@ _MAX_LABELS = 6
 
 # Conservatively exclude both shared platforms and their hosted subdomains.
 # The generator also excludes every private suffix from the Public Suffix List.
-_SHARED = frozenset(b"""
+_SHARED = frozenset(
+    b"""
 google.com googleapis.com gstatic.com googleusercontent.com googledrive.com
 googlesyndication.com doubleclick.net youtube.com youtu.be ytimg.com googlevideo.com
 googleadservices.com bing.com yahoo.com duckduckgo.com yandex.com yandex.ru baidu.com
@@ -36,7 +37,8 @@ vimeo.com dailymotion.com giphy.com tenor.com flickr.com soundcloud.com spotify.
 steamcommunity.com steampowered.com roblox.com epicgames.com xbox.com playstation.com
 mega.nz dropbox.com dropboxusercontent.com box.com mediafire.com bit.ly tinyurl.com
 one.one.one.one dns.google quad9.net nextdns.io opendns.com adguard.com adguard-dns.com
-""".split())
+""".split()
+)
 
 
 def _name(host):
@@ -58,7 +60,7 @@ def _suffixes(name):
 
 
 def _digest(name):
-    return hashlib.sha256(name).digest()[:_WIDTH - 1]
+    return hashlib.sha256(name).digest()[: _WIDTH - 1]
 
 
 @lru_cache(maxsize=1)
@@ -75,7 +77,7 @@ def _find(data, name):
     while begin < end:
         mid = (begin + end) // 2
         offset = mid * _WIDTH
-        candidate = data[offset:offset + _WIDTH - 1]
+        candidate = data[offset : offset + _WIDTH - 1]
         if candidate == key:
             return _CATEGORIES[data[offset + _WIDTH - 1]]
         if candidate < key:

@@ -10,9 +10,10 @@ from libertybridge import boot_guard
 
 class BootGuardTests(unittest.TestCase):
     def test_privileged_process_never_opens_the_store(self):
-        with patch.object(boot_guard.os, "geteuid", return_value=0), patch.object(
-            boot_guard.sqlite3, "connect"
-        ) as connect:
+        with (
+            patch.object(boot_guard.os, "geteuid", return_value=0),
+            patch.object(boot_guard.sqlite3, "connect") as connect,
+        ):
             with self.assertRaises(RuntimeError):
                 boot_guard.report_networks()
             connect.assert_not_called()
@@ -37,6 +38,8 @@ class BootGuardTests(unittest.TestCase):
             rules.apply.assert_not_called()
             with self.assertRaises(RuntimeError):
                 boot_guard.guard("lan", "router", ())
-            rules.apply.assert_called_once_with("block", "lan", "router", (), (), (), install_only=True)
+            rules.apply.assert_called_once_with(
+                "block", "lan", "router", (), (), (), install_only=True
+            )
             # The controller won the create race. Keep its verified table.
             boot_guard.guard("lan", "router", ())

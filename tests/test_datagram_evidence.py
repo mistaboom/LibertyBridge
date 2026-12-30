@@ -1,4 +1,5 @@
 """Exercise the registered detectors together and reconcile actual IP lengths."""
+
 import random
 import struct
 import unittest
@@ -22,7 +23,7 @@ class EvidenceTests(unittest.TestCase):
             for i in range(3):
                 label = self.send(wireguard(i), key=1)
             self.assertEqual(label, "proto_wireguard")
-            self.assertEqual(self.send(b"opaque"*50, key=1), "unknown")
+            self.assertEqual(self.send(b"opaque" * 50, key=1), "unknown")
             self.assertEqual(self.send(wireguard(3), key=2), "unknown")
             self.assertEqual(self.send(wireguard(4), key=3), "unknown")
             self.assertEqual(len(self.cache.flows), 2)
@@ -52,10 +53,11 @@ class EvidenceTests(unittest.TestCase):
     def test_short_quic_needs_multidirectional_continuity_and_variety(self):
         def short(i, prefix=b"abcdefgh"):
             return bytes([64 + i % 32]) + prefix + bytes(32 + i)
+
         for i in range(30):
             self.assertEqual(self.send(short(i), 1), "unknown")  # One direction
             self.assertEqual(self.send(short(0), 2, i % 2), "unknown")  # Replay
-            self.assertEqual(self.send(short(i, b"abcdefg"+bytes([i])), 3, i % 2), "unknown")
+            self.assertEqual(self.send(short(i, b"abcdefg" + bytes([i])), 3, i % 2), "unknown")
             self.assertEqual(self.send(short(i, bytes(8)), 4, i % 2), "unknown")
             label = self.send(short(i), 5, i % 2, port=8443)
         self.assertEqual(label, "proto_quic_likely")

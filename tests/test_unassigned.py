@@ -34,31 +34,36 @@ class UnassignedTests(unittest.TestCase):
         self.last = start + timedelta(hours=26)
         if self.last >= self.cfg["as_of"]:
             span = self.cfg["as_of"] - start
-            self.first, self.last = start + span/4, start + span/2
+            self.first, self.last = start + span / 4, start + span / 2
         self.db.execute("INSERT INTO policy VALUES(1,'network','10.0.0.0/24','Test')")
         for uid in (1, 2):
             name = f"Test User {uid}"
-            self.db.execute("INSERT INTO people(id,full_name,name_key) VALUES(?,?,?)",
-                            (uid, name, name.lower()))
+            self.db.execute(
+                "INSERT INTO people(id,full_name,name_key) VALUES(?,?,?)", (uid, name, name.lower())
+            )
             self.db.execute(
                 """INSERT INTO accounts(id,patrol,person,username,full_name,name_key,
                    created,status,approved_at,approved_by) VALUES(?,1,?,?,?,?,?,'active',?,?)""",
                 (uid, uid, f"crew{uid}", name, name.lower(), state.now(), state.now(), "test"),
             )
-            self.db.execute("INSERT INTO acceptance VALUES(?,1,?,'typed',?,NULL)",
-                            (uid, state.now(), name))
-            self.db.execute("INSERT INTO devices(id,account,browser_key,name,last_login) VALUES(?,?,?,?,?)",
-                            (uid, uid, "browser", "Sample", state.now()))
+            self.db.execute(
+                "INSERT INTO acceptance VALUES(?,1,?,'typed',?,NULL)", (uid, state.now(), name)
+            )
+            self.db.execute(
+                "INSERT INTO devices(id,account,browser_key,name,last_login) VALUES(?,?,?,?,?)",
+                (uid, uid, "browser", "Sample", state.now()),
+            )
         self.cfg = state.config(self.db)
 
     def links(self, uid=1, mac=MAC, vlan=7, address=IP):
         endpoint = (address, 54321)
         traffic.queue_peer(self.db, uid, endpoint)
-        traffic.match_peers(self.db, {endpoint:(vlan, mac)}, *traffic.policy(self.db))
+        traffic.match_peers(self.db, {endpoint: (vlan, mac)}, *traffic.policy(self.db))
 
     def capture(self, stamp, chunks):
-        live_meter.record(self.db, dict(self.cfg, as_of=stamp), dict(chunks),
-                          *traffic.policy(self.db), {})
+        live_meter.record(
+            self.db, dict(self.cfg, as_of=stamp), dict(chunks), *traffic.policy(self.db), {}
+        )
 
     def report(self):
         return pace.report(self.db, self.cfg, sample=False, now=self.cfg["as_of"])
@@ -74,12 +79,15 @@ class UnassignedTests(unittest.TestCase):
         self.poll()
 
     def test_previous_usage_moves_once_including_services_and_both_directions(self):
-        self.capture(self.first, [
-            ((7, MAC.upper().replace(":", "-"), IP, "steam"), (1, 20)),
-            ((7, MAC, IP, "unknown"), (10, 15)),
-            ((7, OTHER, IP, "steam"), (2, 3)),
-            ((8, MAC, IP, "steam"), (1, 4)),
-        ])
+        self.capture(
+            self.first,
+            [
+                ((7, MAC.upper().replace(":", "-"), IP, "steam"), (1, 20)),
+                ((7, MAC, IP, "unknown"), (10, 15)),
+                ((7, OTHER, IP, "steam"), (2, 3)),
+                ((8, MAC, IP, "steam"), (1, 4)),
+            ],
+        )
         self.capture(self.last, [((7, MAC, "10.0.0.5", "steam"), (2, 7))])
         before = self.report()
         self.assertEqual(before.used, 65)
@@ -92,7 +100,9 @@ class UnassignedTests(unittest.TestCase):
         self.assertEqual((after.used, after.crew, after.unassigned), (65, 55, 10))
         self.assertEqual(state.totals(self.db, self.cfg, 1), {"up": 13, "down": 42})
         services = attribution.breakdown(self.db, self.cfg, 1)[None]
-        self.assertEqual([(e.key, e.up, e.down) for e in services], [("steam", 3, 27), ("unknown", 10, 15)])
+        self.assertEqual(
+            [(e.key, e.up, e.down) for e in services], [("steam", 3, 27), ("unknown", 10, 15)]
+        )
         self.poll()
         self.assertEqual(self.report(), after)
         (event,) = self.db.execute("SELECT event FROM audit WHERE actor='bridge'").fetchall()
@@ -100,8 +110,10 @@ class UnassignedTests(unittest.TestCase):
         self.assertIn("13 bytes up, 42 bytes down", event[0])
         self.assertNotIn(MAC, event[0])
         live = traffic.status(self.db, self.cfg, totals=True)
-        self.assertEqual((live["mode"], live["observed"], live["assigned"], live["unassigned"]),
-                         ("monitor", 65, 55, 10))
+        self.assertEqual(
+            (live["mode"], live["observed"], live["assigned"], live["unassigned"]),
+            ("monitor", 65, 55, 10),
+        )
 
     def test_private_addresses_never_match_even_after_upgrade_or_when_permitted(self):
         link = (7, PRIVATE, IP)
@@ -109,7 +121,9 @@ class UnassignedTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT entries FROM unassigned_scope").fetchone()[0], 0)
         # Reproduce a private match already indexed and pinned before upgrading.
         secret = self.db.execute("SELECT secret FROM unassigned_scope").fetchone()[0]
-        self.db.execute("INSERT INTO unassigned_devices VALUES(1,?,1)", (unassigned._tag(secret, 7, PRIVATE),))
+        self.db.execute(
+            "INSERT INTO unassigned_devices VALUES(1,?,1)", (unassigned._tag(secret, 7, PRIVATE),)
+        )
         self.db.execute("""INSERT INTO unassigned_hours
                            SELECT 1,window,service,stamp,stamp,uploaded,downloaded FROM traffic_hours""")
         self.db.execute("UPDATE unassigned_scope SET entries=1")
@@ -133,8 +147,10 @@ class UnassignedTests(unittest.TestCase):
         traffic.match_peers(self.db, {(IP, 54321): (7, MAC)}, *traffic.policy(self.db))
         self.settle()
         self.assertEqual(self.report().crew, 0)
-        self.db.execute("INSERT INTO acceptance VALUES(1,1,?,'typed','Test User 1',NULL)",
-                        (self.cfg["as_of"].isoformat(),))
+        self.db.execute(
+            "INSERT INTO acceptance VALUES(1,1,?,'typed','Test User 1',NULL)",
+            (self.cfg["as_of"].isoformat(),),
+        )
         self.db.execute("UPDATE devices SET paused=1")
         self.settle()
         self.assertEqual(self.report().crew, 0)
@@ -147,11 +163,14 @@ class UnassignedTests(unittest.TestCase):
         self.assertEqual(self.report().crew, 21)
 
     def test_bad_source_rolls_back_one_device_without_stopping_the_meter(self):
-        self.capture(self.first, [
-            ((7, MAC, IP, "steam"), (1, 20)),
-            ((7, MAC, IP, "youtube"), (3, 40)),
-            ((7, OTHER, "10.0.0.4", "steam"), (1, 2)),
-        ])
+        self.capture(
+            self.first,
+            [
+                ((7, MAC, IP, "steam"), (1, 20)),
+                ((7, MAC, IP, "youtube"), (3, 40)),
+                ((7, OTHER, "10.0.0.4", "steam"), (1, 2)),
+            ],
+        )
         self.links()
         self.links(uid=2, mac=OTHER, address="10.0.0.4")
         self.poll()
@@ -215,8 +234,10 @@ class UnassignedTests(unittest.TestCase):
 
     def test_legacy_aggregate_counts_but_cannot_be_attached(self):
         window = live_meter._window(self.cfg, self.first)
-        self.db.execute("INSERT INTO traffic_hours VALUES(1,?,?,'unassigned','steam',17,19)",
-                        (window, self.first.isoformat()))
+        self.db.execute(
+            "INSERT INTO traffic_hours VALUES(1,?,?,'unassigned','steam',17,19)",
+            (window, self.first.isoformat()),
+        )
         self.links()
         self.settle()
         self.assertEqual(self.report().unassigned, 36)
@@ -229,7 +250,9 @@ class UnassignedTests(unittest.TestCase):
         self.capture(self.first, [((7, MAC, IP, "steam"), (2, 12))])
         self.links()
         start = datetime.fromisoformat(self.cfg["end"])
-        other = dict(self.cfg, start=start.isoformat(), end=(start+timedelta(days=30)).isoformat())
+        other = dict(
+            self.cfg, start=start.isoformat(), end=(start + timedelta(days=30)).isoformat()
+        )
         unassigned.record(self.db, other, "next", start, [])
         self.settle()
         self.assertEqual(self.report().unassigned, 14)
@@ -237,11 +260,14 @@ class UnassignedTests(unittest.TestCase):
 
     def test_bounded_index_expires_without_erasing_plan_usage(self):
         with patch.object(unassigned, "_MAX_DEVICES", 1), patch.object(unassigned, "_MAX_ROWS", 1):
-            self.capture(self.first, [
-                ((7, MAC, IP, "steam"), (1, 20)),
-                ((7, MAC, IP, "youtube"), (1, 40)),
-                ((7, OTHER, IP, "steam"), (1, 10)),
-            ])
+            self.capture(
+                self.first,
+                [
+                    ((7, MAC, IP, "steam"), (1, 20)),
+                    ((7, MAC, IP, "youtube"), (1, 40)),
+                    ((7, OTHER, IP, "steam"), (1, 10)),
+                ],
+            )
             self.capture(self.first, [((7, MAC, IP, "steam"), (1, 4))])
         self.assertEqual(self.report().used, 78)
         for table in ("unassigned_scope", "unassigned_devices", "unassigned_hours"):
@@ -252,7 +278,9 @@ class UnassignedTests(unittest.TestCase):
         old_key = self.db.execute("SELECT secret FROM unassigned_scope").fetchone()[0]
         other = dict(self.cfg, patrol=22)
         unassigned.record(self.db, other, "different", self.last, [])
-        self.assertNotEqual(old_key, self.db.execute("SELECT secret FROM unassigned_scope").fetchone()[0])
+        self.assertNotEqual(
+            old_key, self.db.execute("SELECT secret FROM unassigned_scope").fetchone()[0]
+        )
         unassigned.clear(self.db)
         self.settle()
         self.assertEqual(self.report().unassigned, 78)

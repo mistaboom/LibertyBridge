@@ -33,8 +33,14 @@ class ReleaseTests(unittest.TestCase):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
         self.payload = build.bundle(self.root, self.members)
-        self.info = dict(format=1, repository=release.REPOSITORY, version="1.2.3", commit="a" * 40,
-                         size=len(self.payload), sha256=hashlib.sha256(self.payload).hexdigest())
+        self.info = dict(
+            format=1,
+            repository=release.REPOSITORY,
+            version="1.2.3",
+            commit="a" * 40,
+            size=len(self.payload),
+            sha256=hashlib.sha256(self.payload).hexdigest(),
+        )
         self.manifest = build.sign(self.info, self.key)
         (self.root / release.MANIFEST).write_bytes(self.manifest)
         (self.root / release.BUNDLE).write_bytes(self.payload)
@@ -45,12 +51,19 @@ class ReleaseTests(unittest.TestCase):
         info = release.latest(self.public, self.root)
         release.stage(self.stage, info, self.public, self.root)
         names = {str(p.relative_to(self.stage)) for p in self.stage.rglob("*") if p.is_file()}
-        self.assertEqual(names, {"deploy/setup.sh", "deploy/release-signing.pub", "libertybridge/__init__.py"})
+        self.assertEqual(
+            names, {"deploy/setup.sh", "deploy/release-signing.pub", "libertybridge/__init__.py"}
+        )
         self.assertTrue((self.stage / "deploy/setup.sh").stat().st_mode & 0o100)
 
     def test_signature_binds_length_version_source_and_digest(self):
-        for field, value in (("version", "1.2.4"), ("size", 3), ("sha256", "0" * 64),
-                             ("repository", "someone/else"), ("commit", "b" * 40)):
+        for field, value in (
+            ("version", "1.2.4"),
+            ("size", 3),
+            ("sha256", "0" * 64),
+            ("repository", "someone/else"),
+            ("commit", "b" * 40),
+        ):
             with self.subTest(field=field), self.assertRaises(release.ReleaseError):
                 data = json.loads(self.manifest)
                 data["release"][field] = value
@@ -69,8 +82,12 @@ class ReleaseTests(unittest.TestCase):
             self.assertFalse(self.stage.exists())
 
     def test_unsafe_members_rejected_even_with_correct_digest(self):
-        for name, kind in (("../escape", tarfile.REGTYPE), ("deploy/../escape", tarfile.REGTYPE),
-                           ("deploy/run", tarfile.SYMTYPE), ("libertybridge/link", tarfile.LNKTYPE)):
+        for name, kind in (
+            ("../escape", tarfile.REGTYPE),
+            ("deploy/../escape", tarfile.REGTYPE),
+            ("deploy/run", tarfile.SYMTYPE),
+            ("libertybridge/link", tarfile.LNKTYPE),
+        ):
             buffer = io.BytesIO()
             with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
                 item = tarfile.TarInfo(name)
@@ -91,6 +108,10 @@ class ReleaseTests(unittest.TestCase):
                     release.require_newer(dict(version=version))
 
     def test_redirect_rejects_other_origins_and_tls_downgrade(self):
-        for url in ("http://github.com/test", "https://github.com.example.test/test", "file:///tmp/data"):
+        for url in (
+            "http://github.com/test",
+            "https://github.com.example.test/test",
+            "file:///tmp/data",
+        ):
             with self.assertRaises(release.ReleaseError):
                 release._GitHubOnly().redirect_request(None, None, 302, "", {}, url)

@@ -18,39 +18,59 @@ class Settings:
 
     def form(self):
         amount = gb_input(self.rapid_bytes) if self.rapid_bytes else ""
-        return {"previous": str(self.revision), "percent": str(self.percent or ""),
-                "rapid_gb": amount, "minutes": str(self.minutes)}
+        return {
+            "previous": str(self.revision),
+            "percent": str(self.percent or ""),
+            "rapid_gb": amount,
+            "minutes": str(self.minutes),
+        }
 
 
 def read(db):
-    return Settings(*db.execute(
-        "SELECT revision,percent,rapid_bytes,minutes FROM usage_warning_settings WHERE id=1"
-    ).fetchone())
+    return Settings(
+        *db.execute(
+            "SELECT revision,percent,rapid_bytes,minutes FROM usage_warning_settings WHERE id=1"
+        ).fetchone()
+    )
 
 
 def save(db, operator, form):
     current = read(db)
-    check(form.get("previous") == str(current.revision),
-          "Another administrator changed these settings. Reload the policy settings before editing.", 409)
-    check(all(field in form for field in ("percent", "rapid_gb", "minutes")),
-          "Check the allowance, data amount and time window.")
+    check(
+        form.get("previous") == str(current.revision),
+        "Another administrator changed these settings. Reload the policy settings before editing.",
+        409,
+    )
+    check(
+        all(field in form for field in ("percent", "rapid_gb", "minutes")),
+        "Check the allowance, data amount and time window.",
+    )
     percent, amount, minutes = (form[key].strip() for key in ("percent", "rapid_gb", "minutes"))
-    check(not percent or re.fullmatch(r"[1-9][0-9]?", percent),
-          "Enter a whole percentage from 1 to 99 or leave it blank.")
-    check(re.fullmatch(r"[0-9]{1,4}", minutes) and 1 <= int(minutes) <= recent_usage.MAX_MINUTES,
-          f"Enter a time window of 1 to {recent_usage.MAX_MINUTES} whole minutes.")
+    check(
+        not percent or re.fullmatch(r"[1-9][0-9]?", percent),
+        "Enter a whole percentage from 1 to 99 or leave it blank.",
+    )
+    check(
+        re.fullmatch(r"[0-9]{1,4}", minutes) and 1 <= int(minutes) <= recent_usage.MAX_MINUTES,
+        f"Enter a time window of 1 to {recent_usage.MAX_MINUTES} whole minutes.",
+    )
     if amount.startswith("."):
         amount = "0" + amount
-    check(not amount or (re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,3})?", amount)
-                         and 0 < Decimal(amount) <= 10000),
-          "Enter 0.001 to 10,000 GB with up to three decimal places or leave it blank.")
+    check(
+        not amount
+        or (re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,3})?", amount) and 0 < Decimal(amount) <= 10000),
+        "Enter 0.001 to 10,000 GB with up to three decimal places or leave it blank.",
+    )
     percent = int(percent) if percent else None
     rapid = capacity(amount, "GB") if amount else None
     minutes = int(minutes)
     if (percent, rapid, minutes) == (current.percent, current.rapid_bytes, current.minutes):
         return
-    db.execute("""UPDATE usage_warning_settings SET percent=?, rapid_bytes=?, minutes=?,
-                  revision=revision+1 WHERE id=1""", (percent, rapid, minutes))
+    db.execute(
+        """UPDATE usage_warning_settings SET percent=?, rapid_bytes=?, minutes=?,
+                  revision=revision+1 WHERE id=1""",
+        (percent, rapid, minutes),
+    )
     if percent != current.percent:
         db.execute("DELETE FROM usage_reviews WHERE kind='near'")
     if (rapid, minutes) != (current.rapid_bytes, current.minutes):
@@ -76,8 +96,12 @@ def pending(db, cfg, members, settings):
     active = [m for m in members if m["status"] == "active" and not m["is_sample"]]
     if not active:
         return []
-    reviews = {(uid, kind): (scope, at) for uid, kind, scope, at in
-               db.execute("SELECT account,kind,scope,reviewed_at FROM usage_reviews")}
+    reviews = {
+        (uid, kind): (scope, at)
+        for uid, kind, scope, at in db.execute(
+            "SELECT account,kind,scope,reviewed_at FROM usage_reviews"
+        )
+    }
     now = int(cfg["as_of"].timestamp())
     warnings = []
 
@@ -117,22 +141,34 @@ def review(db, cfg, operator, form):
     settings = read(db)
     member = db.execute(
         """SELECT id,username,person,status,is_sample,quota_mode,custom_bytes FROM accounts
-           WHERE patrol=? AND id=?""", (cfg["patrol"], form.get("id"))
+           WHERE patrol=? AND id=?""",
+        (cfg["patrol"], form.get("id")),
     ).fetchone()
     members = [dict(member, balance=state.balance(db, cfg, member))] if member else []
-    warning = next((w for w in pending(db, cfg, members, settings) if w.kind == form.get("kind")), None)
+    warning = next(
+        (w for w in pending(db, cfg, members, settings) if w.kind == form.get("kind")), None
+    )
     stale = "This warning changed or was already reviewed. Refresh the inbox."
     check(warning is not None, stale, 409)
     now = int(cfg["as_of"].timestamp())
     token = form.get("token", "")
     if warning.kind == "rapid":
         key, _, stamp = token.partition(".")
-        check(key == warning.token.partition(".")[0] and re.fullmatch(r"[0-9]{1,12}", stamp)
-              and 0 <= now - int(stamp) < settings.minutes * 60, stale, 409)
+        check(
+            key == warning.token.partition(".")[0]
+            and re.fullmatch(r"[0-9]{1,12}", stamp)
+            and 0 <= now - int(stamp) < settings.minutes * 60,
+            stale,
+            409,
+        )
     else:
         check(token == warning.token, stale, 409)
-    db.execute("""INSERT INTO usage_reviews(account,kind,scope,reviewed_at) VALUES(?,?,?,?)
+    db.execute(
+        """INSERT INTO usage_reviews(account,kind,scope,reviewed_at) VALUES(?,?,?,?)
                   ON CONFLICT(account,kind) DO UPDATE SET scope=excluded.scope,reviewed_at=excluded.reviewed_at""",
-               (warning.account, warning.kind, warning.scope, now))
-    label = {"near": "allowance warning", "over": "allowance reached", "rapid": "rapid use"}[warning.kind]
+        (warning.account, warning.kind, warning.scope, now),
+    )
+    label = {"near": "allowance warning", "over": "allowance reached", "rapid": "rapid use"}[
+        warning.kind
+    ]
     state.audit(db, operator, f"Reviewed {label} · account #{warning.account}")

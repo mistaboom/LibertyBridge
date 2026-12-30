@@ -50,8 +50,11 @@ class Download:
                 self.ready = True
             return 0
         if self.evidence == "http" and not self.server_seen:
-            if not frame.startswith((b"HTTP/1.1 200 ", b"HTTP/1.0 200 ", b"HTTP/1.1 206 ",
-                                     b"HTTP/1.0 206 "), offset, end):
+            if not frame.startswith(
+                (b"HTTP/1.1 200 ", b"HTTP/1.0 200 ", b"HTTP/1.1 206 ", b"HTTP/1.0 206 "),
+                offset,
+                end,
+            ):
                 self.invalid = True
                 return 0
             self.ready = True
@@ -116,16 +119,22 @@ class DatagramDownloads:
         if not client or not server or size < 9 or start + size != end:
             return "unknown"
         key = device, peer, client, server
-        header = frame[start+8]
+        header = frame[start + 8]
         # A client Initial has high bits 1100 (v1) or 1101 (v2). Most large
         # datagrams on an established flow are short headers, even on upload.
-        if (not down and size >= 1208 and header & 0xE0 == 0xC0
-                and protocols.quic_initial(frame, start+8, end)):
+        if (
+            not down
+            and size >= 1208
+            and header & 0xE0 == 0xC0
+            and protocols.quic_initial(frame, start + 8, end)
+        ):
             self.flows.pop(key, None)
             self.evidence.forget(key)
             service = observer.dns.transfer(device, peer, now, length)
-            item = dns_download(observer, device, peer, now, service, "udp", allow_policy=server == 443)
-            version = struct.unpack_from("!I", frame, start+9)[0]
+            item = dns_download(
+                observer, device, peer, now, service, "udp", allow_policy=server == 443
+            )
+            version = struct.unpack_from("!I", frame, start + 9)[0]
             self.flows[key] = _DatagramFlow(now, version, service, item)
             if len(self.flows) > _MAX_UDP:
                 self.flows.popitem(last=False)
@@ -138,10 +147,10 @@ class DatagramDownloads:
             # Only STUN (top two bits zero) or NTP (server port 123)
             # can match the stateless checks. Both still need full framing.
             if header < 64 or server == 123:
-                label = protocols.datagram(frame, start+8, end, server, down)
+                label = protocols.datagram(frame, start + 8, end, server, down)
                 if label != "unknown":
                     return label
-            detail, token = self.evidence.detect(key, frame, start+8, end, server, down, now)
+            detail, token = self.evidence.detect(key, frame, start + 8, end, server, down, now)
             # A paired service or delivery name still has priority over a
             # protocol. One packet can enter only one ledger bucket.
             if detail != "unknown":
@@ -152,7 +161,9 @@ class DatagramDownloads:
             return StreamStart(detail, token, detail != "unknown") if token is not None else detail
         if size < 8 + 21:
             return "unknown"
-        if header & 0x80 and not protocols.quic_long(frame, start+8, end, flow_version=flow.version, down=down):
+        if header & 0x80 and not protocols.quic_long(
+            frame, start + 8, end, flow_version=flow.version, down=down
+        ):
             return "unknown"
         flow.seen = now
         self.flows.move_to_end(key)
@@ -170,10 +181,10 @@ class DatagramDownloads:
             return fallback
         if down and header & 0x80:
             item.server_seen = True
-        if not down and item.server_seen and header & 0xc0 == 0x40:
+        if not down and item.server_seen and header & 0xC0 == 0x40:
             item.ready = True
         delta = 0
-        if down and item.ready and header & 0xc0 == 0x40:
+        if down and item.ready and header & 0xC0 == 0x40:
             delta = item.advance(size - 8)
         result = observer.delivery(device, item, delta)
         return fallback if result == "unknown" else result

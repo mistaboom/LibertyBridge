@@ -91,6 +91,10 @@ class BypassTests(unittest.TestCase):
             ("198.51.100.1", "fault", "Fault"),
             ("192.0.2.1", "fault", "Local"),
         ):
-            decision = evaluate(remote, networks=policy.networks, healthy=status != "fault",
-                                infrastructure=SERVER in policy.infrastructure)
+            decision = evaluate(
+                remote,
+                networks=policy.networks,
+                healthy=status != "fault",
+                infrastructure=SERVER in policy.infrastructure,
+            )
             self.assertEqual(decision, result.lower())

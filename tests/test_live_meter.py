@@ -23,14 +23,23 @@ class AccountingTests(unittest.TestCase):
         with state.database(write=True) as db:
             db.execute("INSERT INTO policy VALUES(1,'network','10.0.0.0/24','Lab')")
             db.execute("INSERT INTO policy VALUES(2,'infrastructure',?,'Server')", (SERVER[1],))
-            db.execute("INSERT INTO people(id,full_name,name_key) VALUES(1,'Test User','test user')")
-            db.execute("""INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,
+            db.execute(
+                "INSERT INTO people(id,full_name,name_key) VALUES(1,'Test User','test user')"
+            )
+            db.execute(
+                """INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,
                           status,approved_at,approved_by,quota_mode,custom_bytes)
                           VALUES(4,1,1,'test','Test User','test user',?,'active',?,'test','custom',100)""",
-                       (state.now(), state.now()))
-            db.execute("INSERT INTO acceptance VALUES(4,1,?,'typed','Test User',NULL)", (state.now(),))
-            db.execute("""INSERT INTO devices(id,account,browser_key,name,last_login)
-                          VALUES(3,4,'browser','Sample',?)""", (state.now(),))
+                (state.now(), state.now()),
+            )
+            db.execute(
+                "INSERT INTO acceptance VALUES(4,1,?,'typed','Test User',NULL)", (state.now(),)
+            )
+            db.execute(
+                """INSERT INTO devices(id,account,browser_key,name,last_login)
+                          VALUES(3,4,'browser','Sample',?)""",
+                (state.now(),),
+            )
             self.policy = traffic.policy(db)
             traffic.queue_peer(db, 3, (CLIENT, 35173))
             traffic.match_peers(db, {(CLIENT, 35174): DEVICE[:2]}, *self.policy)
@@ -41,8 +50,10 @@ class AccountingTests(unittest.TestCase):
 
     def test_hourly_reconciliation_and_exact_labels(self):
         readings = {
-            (*DEVICE, "youtube"): (5, 18), (*DEVICE, "unknown"): (4, 5),
-            (*SERVER, "youtube"): (10, 50), (8, *DEVICE[1:], "unknown"): (1, 2),
+            (*DEVICE, "youtube"): (5, 18),
+            (*DEVICE, "unknown"): (4, 5),
+            (*SERVER, "youtube"): (10, 50),
+            (8, *DEVICE[1:], "unknown"): (1, 2),
         }
         for _ in range(2):
             with state.database(write=True) as db:
@@ -50,29 +61,33 @@ class AccountingTests(unittest.TestCase):
         with state.database() as db:
             cfg = state.config(db)
             report = pace.report(db, cfg, sample=False, now=cfg["as_of"])
-            self.assertEqual((report.used, report.crew, report.infrastructure, report.unassigned),
-                             (190,64,120,6))
+            self.assertEqual(
+                (report.used, report.crew, report.infrastructure, report.unassigned),
+                (190, 64, 120, 6),
+            )
             totals = traffic.status(db, cfg, totals=True)
-            self.assertEqual((totals["observed"],totals["classified"]), (190,166))
+            self.assertEqual((totals["observed"], totals["classified"]), (190, 166))
             self.assertEqual(db.execute("SELECT COUNT(*) FROM usage").fetchone()[0], 1)
             self.assertEqual(state.totals(db, cfg, 1), dict(up=18, down=46))
-            self.assertEqual([(x.key,x.total) for x in attribution.breakdown(db,cfg,1)[None]],
-                             [("youtube",46),("unknown",18)])
+            self.assertEqual(
+                [(x.key, x.total) for x in attribution.breakdown(db, cfg, 1)[None]],
+                [("youtube", 46), ("unknown", 18)],
+            )
             self.assertNotIn(DEVICE[1], traffic.export(db, cfg))
             self.assertNotIn(CLIENT, traffic.export(db, cfg))
 
     def test_no_retrospective_credit_or_bypass_on_revocation(self):
-        readings = {(*DEVICE,"unknown"): (99,1)}
+        readings = {(*DEVICE, "unknown"): (99, 1)}
         with state.database(write=True) as db:
             cfg = state.config(db)
             live_meter.record(db, cfg, readings, *self.policy, {})
-            self.assertEqual(list(traffic.allowed(db,cfg,*self.policy)), [DEVICE])
+            self.assertEqual(list(traffic.allowed(db, cfg, *self.policy)), [DEVICE])
             live_meter.record(db, cfg, readings, *self.policy, self.owners)
-            self.assertFalse(list(traffic.allowed(db,cfg,*self.policy)))
+            self.assertFalse(list(traffic.allowed(db, cfg, *self.policy)))
             db.execute("UPDATE devices SET revoked=1")
             live_meter.record(db, cfg, readings, *self.policy, self.owners)
-            self.assertEqual(traffic.status(db,cfg,totals=True)["unassigned"],200)
-            self.assertEqual(state.totals(db,cfg,1), dict(up=99,down=1))
+            self.assertEqual(traffic.status(db, cfg, totals=True)["unassigned"], 200)
+            self.assertEqual(state.totals(db, cfg, 1), dict(up=99, down=1))
 
     def test_partial_evidence_reconciles_with_legacy_owner_and_unknown_bytes(self):
         import csv
@@ -80,9 +95,12 @@ class AccountingTests(unittest.TestCase):
 
         legacy = {"net_aws": (1, 9), "unknown": (6, 54)}
         current = {
-            "net_aws__tls": (2, 18), "net_aws__udp": (3, 27),
-            "unknown_tcp": (4, 36), "unknown_udp": (5, 45),
-            "proto_tls": (7, 63), "youtube": (8, 72),
+            "net_aws__tls": (2, 18),
+            "net_aws__udp": (3, 27),
+            "unknown_tcp": (4, 36),
+            "unknown_udp": (5, 45),
+            "proto_tls": (7, 63),
+            "youtube": (8, 72),
         }
         with state.database(write=True) as db:
             cfg = state.config(db)
@@ -98,14 +116,26 @@ class AccountingTests(unittest.TestCase):
             self.assertEqual(totals["observed"], sum(expected.values()))
             self.assertEqual(state.totals(db, cfg, 1), {"up": 36, "down": 324})
             amounts = legacy | current
-            for rows in (totals["services"], attribution.usage_month(db, cfg, 1),
-                         attribution.breakdown(db, cfg, 1)[None]):
+            for rows in (
+                totals["services"],
+                attribution.usage_month(db, cfg, 1),
+                attribution.breakdown(db, cfg, 1)[None],
+            ):
                 self.assertEqual(attribution.coverage(rows), expected)
-                self.assertCountEqual(((row.key, (row.up, row.down)) for row in rows), amounts.items())
+                self.assertCountEqual(
+                    ((row.key, (row.up, row.down)) for row in rows), amounts.items()
+                )
             exported = csv.DictReader(StringIO(traffic.export(db, cfg)))
             self.assertCountEqual(
-                ((row["category"], row["service_estimate"], int(row["upload_bytes"]),
-                  int(row["download_bytes"])) for row in exported),
+                (
+                    (
+                        row["category"],
+                        row["service_estimate"],
+                        int(row["upload_bytes"]),
+                        int(row["download_bytes"]),
+                    )
+                    for row in exported
+                ),
                 (("assigned", key, up, down) for key, (up, down) in amounts.items()),
             )
 
@@ -113,12 +143,12 @@ class AccountingTests(unittest.TestCase):
         with state.database(write=True) as db:
             db.execute("UPDATE traffic_links SET mac='02:11:22:33:44:55'")
             cfg = state.config(db)
-            self.assertEqual(traffic.device_status(db,3,CLIENT),"private")
-            self.assertFalse(list(traffic.allowed(db,cfg,*self.policy)))
-            self.assertTrue(traffic.bindings(db,cfg,*self.policy))
+            self.assertEqual(traffic.device_status(db, 3, CLIENT), "private")
+            self.assertFalse(list(traffic.allowed(db, cfg, *self.policy)))
+            self.assertTrue(traffic.bindings(db, cfg, *self.policy))
             db.execute("UPDATE traffic_settings SET hardware_only=0")
-            self.assertEqual(len(list(traffic.allowed(db,cfg,*self.policy))),1)
-            self.assertEqual(traffic.device_status(db,3,"10.0.0.43"),"waiting")
+            self.assertEqual(len(list(traffic.allowed(db, cfg, *self.policy))), 1)
+            self.assertEqual(traffic.device_status(db, 3, "10.0.0.43"), "waiting")
 
     def add_manual(self, db, mac):
         account = db.execute("SELECT * FROM accounts WHERE id=4").fetchone()
@@ -131,8 +161,12 @@ class AccountingTests(unittest.TestCase):
             device = self.add_manual(db, console[1])
             watched = manual_devices.match(db, {}, {console}, *self.policy)
             self.assertEqual(list(traffic.allowed(db, cfg, *self.policy)), [DEVICE])
-            for wrong in ((0, *console[1:]), (7, console[1], "198.51.100.1"),
-                          (7, console[1], CLIENT), (7, console[1], "2001:db8::1")):
+            for wrong in (
+                (0, *console[1:]),
+                (7, console[1], "198.51.100.1"),
+                (7, console[1], CLIENT),
+                (7, console[1], "2001:db8::1"),
+            ):
                 manual_devices.match(db, watched, {wrong}, *self.policy)
                 self.assertEqual(list(traffic.allowed(db, cfg, *self.policy)), [DEVICE])
             manual_devices.match(db, watched, {console}, *self.policy)
@@ -146,10 +180,15 @@ class AccountingTests(unittest.TestCase):
             live_meter.record(db, cfg, readings, *self.policy, owners)
             self.assertEqual(state.device_totals(db, cfg, 1), {3: 60, device: 40})
             self.assertFalse(list(traffic.allowed(db, cfg, *self.policy)))
-            live_meter.sites(db, cfg, {(console, "example.org"): (5, 35),
-                                       (DEVICE, "example.com"): (10, 50)}, owners)
-            self.assertEqual([row[0] for row in db.execute("SELECT domain FROM personal_sites")],
-                             ["example.com"])
+            live_meter.sites(
+                db,
+                cfg,
+                {(console, "example.org"): (5, 35), (DEVICE, "example.com"): (10, 50)},
+                owners,
+            )
+            self.assertEqual(
+                [row[0] for row in db.execute("SELECT domain FROM personal_sites")], ["example.com"]
+            )
 
     def test_unlisted_private_subnet_supports_login_and_manual_grants_on_new_vlan(self):
         browser = (4094, DEVICE[1], "172.20.45.14")
@@ -175,9 +214,16 @@ class AccountingTests(unittest.TestCase):
             watched = manual_devices.watch(db)
             manual_devices.match(db, watched, {console}, *self.policy)
             self.assertIn(console, traffic.allowed(db, cfg, *self.policy))
-            applicant = accounts.insert_pending(db, cfg, {
-                "username": "new", "first_name": "Alex", "last_name": "Example",
-            }, None)
+            applicant = accounts.insert_pending(
+                db,
+                cfg,
+                {
+                    "username": "new",
+                    "first_name": "Alex",
+                    "last_name": "Example",
+                },
+                None,
+            )
             device = accounts.bind_browser(db, applicant["id"], "browser", "Tablet")
             client = (console[2], 12345)
             traffic.queue_peer(db, device, client)
@@ -194,7 +240,12 @@ class AccountingTests(unittest.TestCase):
             cfg = state.config(db)
             device = self.add_manual(db, mac)
             watched = manual_devices.watch(db)
-            for seen, expected in [({old}, [old]), ({new}, [new]), (set(), [new]), ({new, old}, [])]:
+            for seen, expected in [
+                ({old}, [old]),
+                ({new}, [new]),
+                (set(), [new]),
+                ({new, old}, []),
+            ]:
                 manual_devices.match(db, watched, seen, *self.policy)
                 self.assertCountEqual(traffic.allowed(db, cfg, *self.policy), [DEVICE, *expected])
             manual_devices.match(db, watched, {new}, *self.policy)
@@ -203,7 +254,9 @@ class AccountingTests(unittest.TestCase):
             traffic.match_peers(db, {endpoint: new[:2]}, *self.policy)
             manual_devices.match(db, watched, {old}, *self.policy)
             self.assertFalse(manual_devices.watch(db))
-            self.assertTrue(db.execute("SELECT revoked FROM devices WHERE id=?", (device,)).fetchone()[0])
+            self.assertTrue(
+                db.execute("SELECT revoked FROM devices WHERE id=?", (device,)).fetchone()[0]
+            )
             self.assertEqual(traffic.bindings(db, cfg, *self.policy)[new][0], 3)
 
     def test_manual_private_address_pause_and_revocation(self):
@@ -278,7 +331,10 @@ class AccountingTests(unittest.TestCase):
         gate.current.return_value = "quota"
         start = 12
         with state.database(write=True) as db:
-            db.execute("UPDATE traffic_state SET capture=unixepoch(),capture_seq=?,requested='quota'", (start,))
+            db.execute(
+                "UPDATE traffic_state SET capture=unixepoch(),capture_seq=?,requested='quota'",
+                (start,),
+            )
         runtime.reconcile(PORTS, started=start)
         self.assertEqual(gate.apply.call_args.args[4:], ((), ()))
         with state.database() as db:
@@ -296,7 +352,9 @@ class AccountingTests(unittest.TestCase):
         gate = self.enterContext(patch.object(runtime, "traffic_rules"))
         gate.current.return_value = "quota"
         with state.database(write=True) as db:
-            db.execute("UPDATE traffic_state SET capture=unixepoch()+3600,capture_seq=9,requested='quota'")
+            db.execute(
+                "UPDATE traffic_state SET capture=unixepoch()+3600,capture_seq=9,requested='quota'"
+            )
         runtime.reconcile(PORTS, started=9)
         self.assertEqual(gate.apply.call_args.args[4:], ((), ()))
         with state.database(write=True) as db:
@@ -306,10 +364,14 @@ class AccountingTests(unittest.TestCase):
         gate.verify_grants.assert_called_with(PORTS.lan, PORTS.router, (DEVICE,), {SERVER[1]})
         with state.database(write=True) as db:
             info = traffic.status(db, None)
-            self.assertTrue(info["healthy"] and info["meter_healthy"] and info["controller_healthy"])
+            self.assertTrue(
+                info["healthy"] and info["meter_healthy"] and info["controller_healthy"]
+            )
             self.assertEqual((info["granted_devices"], info["granted_infrastructure"]), (1, 1))
-            self.assertEqual(db.execute("SELECT management_address FROM traffic_state").fetchone()[0],
-                             PORTS.address)
+            self.assertEqual(
+                db.execute("SELECT management_address FROM traffic_state").fetchone()[0],
+                PORTS.address,
+            )
             db.execute("UPDATE traffic_state SET controller=unixepoch()-7")
             info = traffic.status(db, None)
             self.assertFalse(info["healthy"] or info["controller_healthy"])
@@ -368,7 +430,13 @@ class AccountingTests(unittest.TestCase):
             clock.time.return_value, source.unsupported = next(samples)
             source.unsupported_reasons = {"short_ipv4": source.unsupported}
             with state.database() as db:
-                reports.append(tuple(db.execute("SELECT unsupported,last_unsupported FROM traffic_state").fetchone()))
+                reports.append(
+                    tuple(
+                        db.execute(
+                            "SELECT unsupported,last_unsupported FROM traffic_state"
+                        ).fetchone()
+                    )
+                )
             if clock.time.return_value == 1004:
                 clock.monotonic.return_value = 301
                 stop.set()
@@ -385,7 +453,9 @@ class AccountingTests(unittest.TestCase):
         self.assertIn("unsupported=3 short_ipv4=3", logs.output[-1])
         self.assertEqual(reports, [(2, 0), (2, 0), (3, 1001), (3, 1001), (5, 1003)])
         with state.database() as db:
-            row = db.execute("SELECT unsupported,last_unsupported,capture FROM traffic_state").fetchone()
+            row = db.execute(
+                "SELECT unsupported,last_unsupported,capture FROM traffic_state"
+            ).fetchone()
             self.assertEqual(tuple(row), (5, 1003, 1004))
 
     def test_port_identity_includes_both_adapter_indices_and_bridge_index(self):
@@ -405,10 +475,21 @@ class AccountingTests(unittest.TestCase):
             (adapter / "ifindex").write_text(str(index))
             (adapter / "address").write_text(mac)
             (bridge / "brif" / role).symlink_to(adapter / "brport")
-        self.enterContext(patch.dict(os.environ, CREDENTIALS_DIRECTORY=str(work),
-                                     LB_INTERFACE=bridge.name, LB_CREW_HOST=PORTS.address))
-        self.enterContext(patch.object(runtime, "Path",
-                                      side_effect=lambda path: interfaces if path == "/sys/class/net" else Path(path)))
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                CREDENTIALS_DIRECTORY=str(work),
+                LB_INTERFACE=bridge.name,
+                LB_CREW_HOST=PORTS.address,
+            )
+        )
+        self.enterContext(
+            patch.object(
+                runtime,
+                "Path",
+                side_effect=lambda path: interfaces if path == "/sys/class/net" else Path(path),
+            )
+        )
         before = runtime.Ports.load()
         self.assertEqual(before.indices, (4, 5, 3))
         (interfaces / "router" / "ifindex").write_text("6")
@@ -432,14 +513,18 @@ class AccountingTests(unittest.TestCase):
         first = Mock(drops=2, unsupported=0, attachments=set())
         second = Mock(drops=1, unsupported=0, attachments=set())
         second.peers.return_value = {}
-        first.poll_billing.return_value = (Interval(datetime.now(UTC), {(*DEVICE, "unknown"): (84, 0)}),)
+        first.poll_billing.return_value = (
+            Interval(datetime.now(UTC), {(*DEVICE, "unknown"): (84, 0)}),
+        )
 
         def recovered(networks, delay):
             first.close.assert_called_once()
             first.peers.assert_not_called()
             with state.database() as db:
-                self.assertEqual(tuple(db.execute("SELECT capture,capture_seq FROM traffic_state").fetchone()),
-                                 (0, 8))
+                self.assertEqual(
+                    tuple(db.execute("SELECT capture,capture_seq FROM traffic_state").fetchone()),
+                    (0, 8),
+                )
             stop.set()
             return (Interval(datetime.now(UTC), {(*DEVICE, "unknown"): (84, 84)}),)
 
@@ -458,7 +543,9 @@ class AccountingTests(unittest.TestCase):
             cfg = state.config(db)
             self.assertEqual(state.totals(db, cfg, 1), dict(up=0, down=0))
             self.assertTrue(traffic.status(db, cfg)["meter_healthy"])
-            row = db.execute("SELECT drops,capture_seq,management_address FROM traffic_state").fetchone()
+            row = db.execute(
+                "SELECT drops,capture_seq,management_address FROM traffic_state"
+            ).fetchone()
             self.assertEqual(tuple(row), (3, 9, PORTS.address))
 
     def test_prompt_requires_live_quota_and_failure_blocks_external_access(self):
@@ -478,7 +565,9 @@ class AccountingTests(unittest.TestCase):
         apply.side_effect = [RuntimeError(), None, None]
         runtime.reconcile(ports)
         attempt, fallback = apply.call_args_list
-        self.assertEqual(attempt.kwargs["prompt"], gate.Prompt(ports.bridge, ports.address, ports.bridge_mac))
+        self.assertEqual(
+            attempt.kwargs["prompt"], gate.Prompt(ports.bridge, ports.address, ports.bridge_mac)
+        )
         self.assertEqual(attempt.args[4], (DEVICE,))
         self.assertEqual(fallback.args[0], "block")
         self.assertEqual(fallback.args[4:], ((), ()))
@@ -500,8 +589,10 @@ class AccountingTests(unittest.TestCase):
         from libertybridge import cli
 
         readings = {
-            (*DEVICE, "netflix"): (4, 80), (*DEVICE, "net_aws"): (3, 40),
-            (*DEVICE, "proto_quic"): (2, 20), (*DEVICE, "site"): (10, 100),
+            (*DEVICE, "netflix"): (4, 80),
+            (*DEVICE, "net_aws"): (3, 40),
+            (*DEVICE, "proto_quic"): (2, 20),
+            (*DEVICE, "site"): (10, 100),
             (*DEVICE, "unknown"): (1, 10),
         }
         for _ in range(2):
@@ -513,10 +604,17 @@ class AccountingTests(unittest.TestCase):
         with state.database(write=True) as db:
             cfg = state.config(db)
             rows = attribution.usage_month(db, cfg, 1)
-            self.assertEqual({row.key: (row.up, row.down) for row in rows}, {
-                "netflix": (8, 160), "net_aws": (6, 80), "proto_quic": (4, 40),
-                "example.org": (16, 180), "site": (4, 20), "unknown": (2, 20),
-            })
+            self.assertEqual(
+                {row.key: (row.up, row.down) for row in rows},
+                {
+                    "netflix": (8, 160),
+                    "net_aws": (6, 80),
+                    "proto_quic": (4, 40),
+                    "example.org": (16, 180),
+                    "site": (4, 20),
+                    "unknown": (2, 20),
+                },
+            )
             info = traffic.status(db, cfg, totals=True)
             expected = {"classified": 388, "network": 86, "protocol": 44, "unidentified": 22}
             self.assertEqual(attribution.coverage(rows), expected)
@@ -537,7 +635,9 @@ class AccountingTests(unittest.TestCase):
             cfg = state.config(db)
             db.execute("ALTER TABLE personal_sites DROP COLUMN site_up")
             db.execute("ALTER TABLE personal_sites DROP COLUMN site_down")
-            db.execute("INSERT INTO personal_sites VALUES(1,?,1,'example.org',2,4)", (cfg["start"],))
+            db.execute(
+                "INSERT INTO personal_sites VALUES(1,?,1,'example.org',2,4)", (cfg["start"],)
+            )
             db.execute("PRAGMA user_version=8")
             live_meter.record(db, cfg, {(*DEVICE, "unknown"): (2, 4)}, *self.policy, self.owners)
         state.init()
@@ -548,11 +648,18 @@ class AccountingTests(unittest.TestCase):
             self.assertEqual(attribution.usage_month(db, cfg, 1)[0].key, "example.org")
             live_meter.record(db, cfg, {(*DEVICE, "site"): (3, 5)}, *self.policy, self.owners)
             live_meter.sites(db, cfg, {(DEVICE, "example.org"): (3, 5)}, self.owners)
-            self.assertEqual(tuple(db.execute(
-                "SELECT uploaded,downloaded,site_up,site_down FROM personal_sites"
-            ).fetchone()), (2, 4, 3, 5))
-            self.assertEqual([(row.key, row.total) for row in attribution.usage_month(db, cfg, 1)],
-                             [("example.org", 8), ("unknown", 6)])
+            self.assertEqual(
+                tuple(
+                    db.execute(
+                        "SELECT uploaded,downloaded,site_up,site_down FROM personal_sites"
+                    ).fetchone()
+                ),
+                (2, 4, 3, 5),
+            )
+            self.assertEqual(
+                [(row.key, row.total) for row in attribution.usage_month(db, cfg, 1)],
+                [("example.org", 8), ("unknown", 6)],
+            )
 
     def test_site_details_never_cross_attachment_or_cycle_changes(self):
         with state.database(write=True) as db:
@@ -602,10 +709,20 @@ class AccountingTests(unittest.TestCase):
             self.assertTrue(kernel_meter.commit(db, cfg, (full, following), *self.policy))
             self.assertTrue(kernel_meter.commit(db, cfg, (following,), *self.policy))
             info = traffic.status(db, cfg, totals=True)
-            self.assertEqual((info["observed"], info["assigned"], info["infrastructure"],
-                              info["unassigned"], info["counter_gaps"]), (71, 47, 10, 14, 1))
+            self.assertEqual(
+                (
+                    info["observed"],
+                    info["assigned"],
+                    info["infrastructure"],
+                    info["unassigned"],
+                    info["counter_gaps"],
+                ),
+                (71, 47, 10, 14, 1),
+            )
             self.assertEqual(state.totals(db, cfg, 1), {"up": 19, "down": 28})
-            self.assertIsNone(db.execute("SELECT 1 FROM kernel_checkpoints WHERE generation='a'").fetchone())
+            self.assertIsNone(
+                db.execute("SELECT 1 FROM kernel_checkpoints WHERE generation='a'").fetchone()
+            )
             replacement = Snapshot("c", start, {DEVICE: (2, 1)})
             self.assertFalse(kernel_meter.commit(db, cfg, (replacement,), *self.policy))
             self.assertEqual(traffic.status(db, cfg, totals=True)["observed"], 74)

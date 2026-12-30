@@ -32,15 +32,25 @@ _MAX_REQUEST = 32 * 1024
 
 def validate_url(url):
     """Canonicalize public HTTPS feed URLs without a DNS lookup."""
-    if (not isinstance(url, str) or not re.fullmatch(r"[!-~]{1,1024}", url)
-            or any(c in url for c in "\\?#@") or re.search(r"%(?![A-Fa-f0-9]{2})", url)):
+    if (
+        not isinstance(url, str)
+        or not re.fullmatch(r"[!-~]{1,1024}", url)
+        or any(c in url for c in "\\?#@")
+        or re.search(r"%(?![A-Fa-f0-9]{2})", url)
+    ):
         raise ValueError("Use a public HTTPS list URL without credentials, query or fragment.")
     parts = urlsplit(url)
     host = parts.hostname or ""
-    if (parts.scheme != "https" or parts.netloc.lower() not in (host, host + ":443")
-            or policy_domains._name(host.encode()) != host.encode() or not host
-            or not host.split(".")[-1][0].isalpha()
-            or host.endswith((".local", ".localhost", ".localdomain", ".lan", ".home.arpa", ".internal", ".onion"))):
+    if (
+        parts.scheme != "https"
+        or parts.netloc.lower() not in (host, host + ":443")
+        or policy_domains._name(host.encode()) != host.encode()
+        or not host
+        or not host.split(".")[-1][0].isalpha()
+        or host.endswith(
+            (".local", ".localhost", ".localdomain", ".lan", ".home.arpa", ".internal", ".onion")
+        )
+    ):
         raise ValueError("Use a public HTTPS list URL with a DNS name on port 443.")
     return "https://" + host + (parts.path or "/")
 
@@ -96,8 +106,12 @@ def request(urls, preview=()):
         prior = None
     except (ValueError, RecursionError):
         prior = None
-    if (isinstance(prior, dict) and prior.get("saved") == saved and prior.get("preview") == extra
-            and (not extra or type(prior.get("expires")) is int and prior["expires"] > now)):
+    if (
+        isinstance(prior, dict)
+        and prior.get("saved") == saved
+        and prior.get("preview") == extra
+        and (not extra or type(prior.get("expires")) is int and prior["expires"] > now)
+    ):
         return
     data = {"saved": saved, "preview": extra, "expires": now + 86400 if extra else 0}
     _write(REQUEST, json.dumps(data, sort_keys=True).encode("ascii"))
@@ -108,8 +122,11 @@ def requested(now):
         data = _manifest()
     except FileNotFoundError:
         return []
-    if (not isinstance(data, dict) or type(data.get("expires")) is not int
-            or not all(isinstance(data.get(k), list) for k in ("saved", "preview"))):
+    if (
+        not isinstance(data, dict)
+        or type(data.get("expires")) is not int
+        or not all(isinstance(data.get(k), list) for k in ("saved", "preview"))
+    ):
         raise ValueError("Invalid feed request.")
     saved = _urls(data["saved"], MAX_URLS)
     if now.timestamp() < data["expires"] <= (now + timedelta(days=1, minutes=5)).timestamp():
@@ -181,13 +198,18 @@ def _load(path, inode, mtime):
         if not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= MAX_DOMAINS * WIDTH + 256:
             raise ValueError("Invalid feed cache file.")
         header = stream.readline(256)
-        data = memoryview(mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ))[len(header):]
+        data = memoryview(mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ))[len(header) :]
     info = json.loads(header)
     revision = hashlib.sha256(data).hexdigest()
-    if (not data or len(data) % WIDTH or len(data) > MAX_DOMAINS * WIDTH
-            or not isinstance(info, dict) or info.get("sha256") != revision
-            or not isinstance(info.get("updated"), str)
-            or datetime.fromisoformat(info["updated"]).tzinfo != UTC):
+    if (
+        not data
+        or len(data) % WIDTH
+        or len(data) > MAX_DOMAINS * WIDTH
+        or not isinstance(info, dict)
+        or info.get("sha256") != revision
+        or not isinstance(info.get("updated"), str)
+        or datetime.fromisoformat(info["updated"]).tzinfo != UTC
+    ):
         raise ValueError("Invalid feed cache.")
     return data, revision, info["updated"]
 

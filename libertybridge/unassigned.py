@@ -74,7 +74,8 @@ def linked(db, device, vlan, mac):
     """Pin a link immediately, including two logins during one meter interval."""
     row = db.execute(
         """SELECT secret,account FROM unassigned_scope CROSS JOIN devices
-           WHERE devices.id=?""", (device,)
+           WHERE devices.id=?""",
+        (device,),
     ).fetchone()
     if row and not traffic.local_address(mac):
         _pin(db, _tag(row["secret"], vlan, mac), row["account"])
@@ -95,8 +96,10 @@ def record(db, cfg, window, stamp, chunks):
     if scope is None:
         clear(db)
         secret, entries = secrets.token_bytes(32), 0
-        db.execute("INSERT INTO unassigned_scope VALUES(1,?,?,?,?,0)",
-                   (cfg["patrol"], cfg["start"], cfg["end"], secret))
+        db.execute(
+            "INSERT INTO unassigned_scope VALUES(1,?,?,?,?,0)",
+            (cfg["patrol"], cfg["start"], cfg["end"], secret),
+        )
     else:
         secret, entries = scope
 
@@ -121,7 +124,9 @@ def record(db, cfg, window, stamp, chunks):
     new = 0
     count = db.execute("SELECT count(*) FROM unassigned_devices").fetchone()[0]
     for (tag, service), (up, down) in amounts.items():
-        device = db.execute("SELECT id,account FROM unassigned_devices WHERE tag=?", (tag,)).fetchone()
+        device = db.execute(
+            "SELECT id,account FROM unassigned_devices WHERE tag=?", (tag,)
+        ).fetchone()
         if device is None:
             if count >= _MAX_DEVICES or entries + new >= _MAX_ROWS:
                 continue
@@ -137,8 +142,10 @@ def record(db, cfg, window, stamp, chunks):
             (stamp, up, down, source, window, service),
         )
         if not updated.rowcount and entries + new < _MAX_ROWS:
-            db.execute("INSERT INTO unassigned_hours VALUES(?,?,?,?,?,?,?)",
-                       (source, window, service, stamp, stamp, up, down))
+            db.execute(
+                "INSERT INTO unassigned_hours VALUES(?,?,?,?,?,?,?)",
+                (source, window, service, stamp, stamp, up, down),
+            )
             new += 1
     if new:
         db.execute("UPDATE unassigned_scope SET entries=entries+?", (new,))
@@ -149,7 +156,8 @@ def record(db, cfg, window, stamp, chunks):
             """SELECT l.vlan,l.mac,CASE WHEN c.id IS NULL THEN d.account ELSE -1 END
                FROM traffic_links l JOIN devices d ON d.id=l.device
                LEFT JOIN device_conflicts c ON c.kind='owner' AND c.vlan=l.vlan
-                    AND c.mac=l.mac AND c.last_seen>=?""", (cfg["start"],)
+                    AND c.mac=l.mac AND c.last_seen>=?""",
+            (cfg["start"],),
         ):
             if not traffic.local_address(mac):
                 _pin(db, _tag(secret, vlan, mac), account)
@@ -173,7 +181,8 @@ def _transfer(db, cfg, source, device, owner):
             raise ValueError("Stale earlier usage")
         db.execute(
             """DELETE FROM traffic_hours WHERE patrol=? AND window=? AND category='unassigned'
-               AND service=? AND uploaded=0 AND downloaded=0""", (cfg["patrol"], window, service)
+               AND service=? AND uploaded=0 AND downloaded=0""",
+            (cfg["patrol"], window, service),
         )
         db.execute(
             """INSERT INTO traffic_hours VALUES(?,?,?,'assigned',?,?,?)
@@ -188,7 +197,8 @@ def _transfer(db, cfg, source, device, owner):
         db.execute(
             """INSERT INTO usage VALUES(?,?,?,?,?) ON CONFLICT(person,device,stamp)
                DO UPDATE SET uploaded=uploaded+excluded.uploaded,
-                             downloaded=downloaded+excluded.downloaded""", (*key, up, down)
+                             downloaded=downloaded+excluded.downloaded""",
+            (*key, up, down),
         )
         if service != "unknown":
             db.execute(
@@ -202,8 +212,12 @@ def _transfer(db, cfg, source, device, owner):
     db.execute("UPDATE unassigned_scope SET entries=entries-?", (len(rows),))
     uploaded = sum(row["uploaded"] for row in rows)
     downloaded = sum(row["downloaded"] for row in rows)
-    state.audit(db, "bridge", f"Automatically assigned earlier usage to account #{owner['account']}, "
-                f"device #{device} · {uploaded} bytes up, {downloaded} bytes down")
+    state.audit(
+        db,
+        "bridge",
+        f"Automatically assigned earlier usage to account #{owner['account']}, "
+        f"device #{device} · {uploaded} bytes up, {downloaded} bytes down",
+    )
 
 
 def assign_hardware(db, cfg, stable):

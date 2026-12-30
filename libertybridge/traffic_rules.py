@@ -58,7 +58,11 @@ def _inspect():
         if not isinstance(row, dict) or not row.get("name") or not row.get("family"):
             raise RuntimeError("Invalid table entry")
         family = row["family"]
-        if (family, row["name"]) not in (("bridge", TABLE), ("ip", PORTAL), ("netdev", portal_vlan.TABLE)):
+        if (family, row["name"]) not in (
+            ("bridge", TABLE),
+            ("ip", PORTAL),
+            ("netdev", portal_vlan.TABLE),
+        ):
             continue
         if family in handles or type(row.get("handle")) is not int:
             raise RuntimeError("Invalid table handle")
@@ -66,7 +70,7 @@ def _inspect():
         if family == "bridge":
             if row.get("comment") not in (_OWNER + "quota", _OWNER + "block"):
                 raise RuntimeError("Bridge table ownership is unknown")
-            mode = row["comment"][len(_OWNER):]
+            mode = row["comment"][len(_OWNER) :]
         elif family == "netdev":
             path = portal_vlan.ReturnPath.inspect(row.get("comment"))
         elif row.get("comment") != _PROMPT_OWNER:
@@ -93,8 +97,12 @@ def verify_grants(lan, router, allowed, bypass):
     try:
         rows = json.loads(_nft("-j", "list", "table", "bridge", TABLE))["nftables"]
         tables = [r["table"] for r in rows if "table" in r]
-        if (len(tables) != 1 or tables[0]["name"] != TABLE or tables[0]["family"] != "bridge"
-                or tables[0]["comment"] != _OWNER + "quota"):
+        if (
+            len(tables) != 1
+            or tables[0]["name"] != TABLE
+            or tables[0]["family"] != "bridge"
+            or tables[0]["comment"] != _OWNER + "quota"
+        ):
             raise ValueError
         sets = {r["set"]["name"]: r["set"].get("elem", []) for r in rows if "set" in r}
         leases = {item["elem"]["val"] for item in sets["lease"] if item["elem"]["expires"] > 0}
@@ -216,18 +224,23 @@ def _prompts(lan, networks, prompt):
     ]
     for tag, mark in [("", _PROMPT_MARK), *((t, m) for t, _, m, _ in portal_vlan.TAGS)]:
         frame = f"ether type {tag} vlan type ip" if tag else "ether type ip"
-        grant = ("vlan id . ether saddr . ip saddr @tagged4" if tag
-                 else "ether saddr . ip saddr @native4")
+        grant = (
+            "vlan id . ether saddr . ip saddr @tagged4"
+            if tag
+            else "ether saddr . ip saddr @native4"
+        )
         # Save the original TCI on LAN ingress. Only the copy sent to the
         # local IP stack is converted to a priority frame (VID zero).
         strip = "vlan id set 0 " if tag else ""
-        ingress.extend([
-            f"{frame} ip daddr @local4 return",
-            f"{frame} ip daddr {{ {private}, 0.0.0.0/8, 127.0.0.0/8, 224.0.0.0/3 }} return",
-            f"{frame} {grant} return",
-            f"{frame} ip saddr {{ {private} }} tcp dport 80 "
-            f"meta mark set {mark} ether daddr set {mac} meta pkttype set host {strip}accept",
-        ])
+        ingress.extend(
+            [
+                f"{frame} ip daddr @local4 return",
+                f"{frame} ip daddr {{ {private}, 0.0.0.0/8, 127.0.0.0/8, 224.0.0.0/3 }} return",
+                f"{frame} {grant} return",
+                f"{frame} ip saddr {{ {private} }} tcp dport 80 "
+                f"meta mark set {mark} ether daddr set {mac} meta pkttype set host {strip}accept",
+            ]
+        )
     ingress.append("}")
     translation = [
         f"create table ip {PORTAL} {{",
@@ -242,8 +255,8 @@ def _prompts(lan, networks, prompt):
         "}",
         "chain replies {",
         "type filter hook postrouting priority 120; policy accept;",
-        f'ct direction reply ct status dnat ct reply ip saddr {address} tcp sport 80 '
-        f'ct mark {portal_vlan.MARKS} meta mark set ct mark',
+        f"ct direction reply ct status dnat ct reply ip saddr {address} tcp sport 80 "
+        f"ct mark {portal_vlan.MARKS} meta mark set ct mark",
         "}",
         "}",
     ]
@@ -289,7 +302,7 @@ def _compile(mode, lan, router, networks, allowed, bypass, prompt=None):
     )
     for name, keys in entries:
         for i in range(0, len(keys), 128):
-            elements = ", ".join(keys[i:i + 128])
+            elements = ", ".join(keys[i : i + 128])
             lines.append(f"add element bridge {TABLE} {name} {{ {elements} }}")
     return "\n".join(lines + translation) + "\n"
 
@@ -302,7 +315,9 @@ def apply(mode, lan, router, networks, allowed, bypass, *, prompt=None, install_
     """
     if mode not in _MODES:
         raise ValueError("Unknown traffic mode")
-    rules = "" if mode == "monitor" else _compile(mode, lan, router, networks, allowed, bypass, prompt)
+    rules = (
+        "" if mode == "monitor" else _compile(mode, lan, router, networks, allowed, bypass, prompt)
+    )
     _, handles, path = _inspect()
     if install_only and (mode != "block" or handles):
         raise RuntimeError("Boot protection requires an empty gate")

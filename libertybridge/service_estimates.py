@@ -31,17 +31,28 @@ def _prune(db, cfg, *, sites=False):
     latest = _micros(cfg["as_of"])
     earliest = latest - _MAX_AGE
     if sites:
-        db.execute("""DELETE FROM site_estimates WHERE patrol<>? OR cycle<>?
-                      OR stamp NOT BETWEEN ? AND ?""", (cfg["patrol"], cfg["start"], earliest, latest))
+        db.execute(
+            """DELETE FROM site_estimates WHERE patrol<>? OR cycle<>?
+                      OR stamp NOT BETWEEN ? AND ?""",
+            (cfg["patrol"], cfg["start"], earliest, latest),
+        )
     else:
-        db.execute("""DELETE FROM service_estimates WHERE patrol<>?
-                      OR stamp NOT BETWEEN ? AND ?""", (cfg["patrol"], earliest, latest))
+        db.execute(
+            """DELETE FROM service_estimates WHERE patrol<>?
+                      OR stamp NOT BETWEEN ? AND ?""",
+            (cfg["patrol"], earliest, latest),
+        )
     return earliest, latest
 
 
 def _valid(up, down):
-    return (type(up) is int and type(down) is int and 0 <= up < 2**63
-            and 0 <= down < 2**63 and (up > 0 or down > 0))
+    return (
+        type(up) is int
+        and type(down) is int
+        and 0 <= up < 2**63
+        and 0 <= down < 2**63
+        and (up > 0 or down > 0)
+    )
 
 
 def _rows(cfg, batches):
@@ -49,7 +60,17 @@ def _rows(cfg, batches):
         for (vlan, mac, address, service), (up, down) in interval.readings.items():
             if _valid(up, down):
                 label = service if service in LABELS else "unknown"
-                yield stamp, cfg["patrol"], cycle, vlan, canonical_mac(mac), address, label, up, down
+                yield (
+                    stamp,
+                    cfg["patrol"],
+                    cycle,
+                    vlan,
+                    canonical_mac(mac),
+                    address,
+                    label,
+                    up,
+                    down,
+                )
 
 
 def _sites(db, cfg, batches, owners):
@@ -61,11 +82,25 @@ def _sites(db, cfg, batches, owners):
             link = owners.get(attachment)
             if not link or link[0] in manual or not _valid(up, down):
                 continue
-            if (not isinstance(domain, str) or not domain
-                    or domain_names.registrable(domain.encode("ascii")) != domain):
+            if (
+                not isinstance(domain, str)
+                or not domain
+                or domain_names.registrable(domain.encode("ascii")) != domain
+            ):
                 continue
             vlan, mac, address = attachment
-            yield stamp, cfg["patrol"], cycle, link[0], vlan, canonical_mac(mac), address, domain, up, down
+            yield (
+                stamp,
+                cfg["patrol"],
+                cycle,
+                link[0],
+                vlan,
+                canonical_mac(mac),
+                address,
+                domain,
+                up,
+                down,
+            )
 
 
 def stage(db, cfg, intervals, *, owners=None):
@@ -86,16 +121,22 @@ def stage(db, cfg, intervals, *, owners=None):
                 batches.append((interval, stamp, cycle))
         room = _MAX_ROWS - db.execute("SELECT count(*) FROM service_estimates").fetchone()[0]
         if room > 0:
-            db.executemany("""INSERT OR IGNORE INTO service_estimates
+            db.executemany(
+                """INSERT OR IGNORE INTO service_estimates
                               (stamp,patrol,cycle,vlan,mac,address,service,uploaded,downloaded)
-                              VALUES(?,?,?,?,?,?,?,?,?)""", islice(_rows(cfg, batches), room))
+                              VALUES(?,?,?,?,?,?,?,?,?)""",
+                islice(_rows(cfg, batches), room),
+            )
         _prune(db, cfg, sites=True)
         if owners and any(batch.sites for batch, _, _ in batches):
             room = _MAX_ROWS - db.execute("SELECT count(*) FROM site_estimates").fetchone()[0]
             if room > 0:
-                db.executemany("""INSERT OR IGNORE INTO site_estimates
+                db.executemany(
+                    """INSERT OR IGNORE INTO site_estimates
                                   (stamp,patrol,cycle,device,vlan,mac,address,domain,uploaded,downloaded)
-                                  VALUES(?,?,?,?,?,?,?,?,?,?)""", islice(_sites(db, cfg, batches, owners), room))
+                                  VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                    islice(_sites(db, cfg, batches, owners), room),
+                )
     except _OPTIONAL_ERRORS:
         LOG.warning("Service estimates unavailable for this observation")
 
@@ -103,8 +144,11 @@ def stage(db, cfg, intervals, *, owners=None):
 def _consume(db, cfg, cycle):
     """Drain the whole sample, including estimates for clients with zero bytes."""
     _prune(db, cfg)
-    rows = db.execute("""SELECT vlan,mac,address,service,uploaded,downloaded
-                         FROM service_estimates WHERE cycle=? LIMIT ?""", (cycle, _MAX_ROWS)).fetchall()
+    rows = db.execute(
+        """SELECT vlan,mac,address,service,uploaded,downloaded
+                         FROM service_estimates WHERE cycle=? LIMIT ?""",
+        (cycle, _MAX_ROWS),
+    ).fetchall()
     db.execute("DELETE FROM service_estimates WHERE cycle=?", (cycle,))
     amounts = defaultdict(lambda: (Counter(), Counter()))
     for vlan, mac, address, service, up, down in rows:
@@ -128,7 +172,7 @@ def _allocate(limit, estimates):
     for label, amount in estimates.items():
         result[label], remainder = divmod(amount * limit, total)
         remainders.append((-remainder, label))
-    for _, label in sorted(remainders)[:limit - sum(result.values())]:
+    for _, label in sorted(remainders)[: limit - sum(result.values())]:
         result[label] += 1
     return result
 
@@ -147,25 +191,40 @@ def _apply_sites(db, cfg, cycle, owners, result):
     _prune(db, cfg, sites=True)
     if cycle != cfg["start"]:
         return
-    rows = db.execute("""SELECT device,vlan,mac,address,domain,uploaded,downloaded
-                         FROM site_estimates LIMIT ?""", (_MAX_ROWS,)).fetchall()
+    rows = db.execute(
+        """SELECT device,vlan,mac,address,domain,uploaded,downloaded
+                         FROM site_estimates LIMIT ?""",
+        (_MAX_ROWS,),
+    ).fetchall()
     db.execute("DELETE FROM site_estimates")
     if not owners or not rows:
         live_meter.sites(db, cfg, {}, {})
         return
 
-    limits = {(vlan, mac.lower(), addr): pair for (vlan, mac, addr, label), pair in result.items()
-              if label == "site"}
+    limits = {
+        (vlan, mac.lower(), addr): pair
+        for (vlan, mac, addr, label), pair in result.items()
+        if label == "site"
+    }
     amounts = defaultdict(lambda: (Counter(), Counter()))
     for device, vlan, mac, address, domain, up, down in rows:
         key = vlan, mac.lower(), address
-        if key not in limits or key not in owners or owners[key][0] != device or not _valid(up, down):
+        if (
+            key not in limits
+            or key not in owners
+            or owners[key][0] != device
+            or not _valid(up, down)
+        ):
             continue
         sent, received = amounts[key]
         sent[domain] += up
         received[domain] += down
-    counts = {(key, domain): pair for key, values in amounts.items()
-              for domain, pair in _split(limits[key], values) if domain != "unknown"}
+    counts = {
+        (key, domain): pair
+        for key, values in amounts.items()
+        for domain, pair in _split(limits[key], values)
+        if domain != "unknown"
+    }
     # Keep the drain outside the savepoint. Never replay details on a later
     # sample if writing them fails while this counter sample still commits.
     db.execute("SAVEPOINT site_details")

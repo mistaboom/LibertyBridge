@@ -109,14 +109,21 @@ def _probe(client, host, last):
         networks, bypass = traffic.policy(db)
         if not 0 <= vlan <= 4094 or not traffic.client_address(address, networks):
             return _unavailable()
-        allowed = mac in bypass or peer in traffic.allowed(db, cfg, networks, bypass, attachment=peer)
+        allowed = mac in bypass or peer in traffic.allowed(
+            db, cfg, networks, bypass, attachment=peer
+        )
         return _document(not allowed, f"https://{host}/")
 
 
 async def api(request, host):
     """The crew middleware checks the TLS scheme, LAN peer and configured host."""
-    if not host or len(request.headers.getlist("host")) != 1 or any(
-        name in request.headers for name in ("forwarded", "x-forwarded-for", "x-forwarded-proto", "x-real-ip")
+    if (
+        not host
+        or len(request.headers.getlist("host")) != 1
+        or any(
+            name in request.headers
+            for name in ("forwarded", "x-forwarded-for", "x-forwarded-proto", "x-real-ip")
+        )
     ):
         return Response(status_code=404)
     if request.method != "GET":

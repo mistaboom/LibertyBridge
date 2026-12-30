@@ -27,9 +27,13 @@ def _token(secret, *fields):
 def _deltas(db, secret, snapshot):
     """A live bank never reuses a key or removes an individual counter."""
     gen = snapshot.generation
-    prior = {key: (up, down) for key, up, down in db.execute(
-        "SELECT attachment,uploaded,downloaded FROM kernel_checkpoints WHERE generation=?", (gen,)
-    )}
+    prior = {
+        key: (up, down)
+        for key, up, down in db.execute(
+            "SELECT attachment,uploaded,downloaded FROM kernel_checkpoints WHERE generation=?",
+            (gen,),
+        )
+    }
     changed = []
     values = {}
     # An empty attachment denotes the dedicated overflow counters. They
@@ -78,12 +82,17 @@ def commit(db, cfg, snapshots, networks, bypass):
         clear(db)
     secret = secrets.token_bytes(32) if baseline else previous["secret"]
     prior = {} if baseline else json.loads(previous["generations"])
-    stable = (not baseline and previous["patrol"] == cfg["patrol"]
-              and stamp >= datetime.fromisoformat(previous["stamp"]))
+    stable = (
+        not baseline
+        and previous["patrol"] == cfg["patrol"]
+        and stamp >= datetime.fromisoformat(previous["stamp"])
+    )
     prior_links = set(json.loads(previous["owners"])) if stable else set()
     links = traffic.bindings(db, cfg, networks, bypass)
-    tags = {key: _token(secret, "owner", *key, device, user["account"]).hex()
-            for key, (device, user) in links.items()}
+    tags = {
+        key: _token(secret, "owner", *key, device, user["account"]).hex()
+        for key, (device, user) in links.items()
+    }
     owners = {key: links[key] for key, tag in tags.items() if tag in prior_links}
 
     generations = {}
@@ -119,22 +128,45 @@ def commit(db, cfg, snapshots, networks, bypass):
         window = cfg
         if not active:
             _, end = cycle_bounds(cfg["plan"], start)
-            window = dict(cfg, start=start.isoformat(), end=end.isoformat(),
-                          as_of=end - timedelta(microseconds=1))
+            window = dict(
+                cfg,
+                start=start.isoformat(),
+                end=end.isoformat(),
+                as_of=end - timedelta(microseconds=1),
+            )
         overflow = readings.pop((), (0, 0))
         labels = _attribution(db, cfg, start, readings, owners)
-        live_meter.record(db, window, labels, networks, bypass, owners,
-                          index_unassigned=active, unattributed=overflow)
+        live_meter.record(
+            db,
+            window,
+            labels,
+            networks,
+            bypass,
+            owners,
+            index_unassigned=active,
+            unattributed=overflow,
+        )
     # Sweep earlier matches even on idle polls, including after approval or an
     # upgrade. Defer if policy changed while the kernel snapshot was being read.
     if owners and (networks, bypass) == traffic.policy(db):
         unassigned.assign_hardware(db, cfg, owners)
-    db.execute("INSERT OR REPLACE INTO kernel_meter VALUES(1,?,?,?,?,?)",
-               (cfg["patrol"], stamp.isoformat(), secret, json.dumps(sorted(tags.values())),
-                json.dumps(generations)))
+    db.execute(
+        "INSERT OR REPLACE INTO kernel_meter VALUES(1,?,?,?,?,?)",
+        (
+            cfg["patrol"],
+            stamp.isoformat(),
+            secret,
+            json.dumps(sorted(tags.values())),
+            json.dumps(generations),
+        ),
+    )
     if gap:
         db.execute("UPDATE traffic_state SET counter_gaps=counter_gaps+1 WHERE id=1")
-        state.audit(db, "bridge", "Forwarding counters replaced or full. Check provider usage for a possible gap.")
+        state.audit(
+            db,
+            "bridge",
+            "Forwarding counters replaced or full. Check provider usage for a possible gap.",
+        )
     return not gap
 
 
@@ -146,7 +178,8 @@ def poll(ports):
         cfg = state.config(db)
         networks, bypass = traffic.policy(db)
         ports.validate(networks)
-    snapshots = kernel_counters.sample(ports, networks, datetime.fromisoformat(cfg["start"]),
-                                      datetime.fromisoformat(cfg["end"]))
+    snapshots = kernel_counters.sample(
+        ports, networks, datetime.fromisoformat(cfg["start"]), datetime.fromisoformat(cfg["end"])
+    )
     with state.database(write=True) as db:
         return commit(db, state.config(db), snapshots, networks, bypass)

@@ -19,7 +19,7 @@ class _Side:
 
     def add(self, frame, start, size):
         # Keep only a process-local comparison token, never the connection ID.
-        prefix = frame[start + 1:start + 9]
+        prefix = frame[start + 1 : start + 9]
         token = hash(bytes(prefix)) if len(set(prefix)) >= 4 else None
         self.repeat = self.repeat + 1 if token and token == self.token else 1
         self.token = token
@@ -40,8 +40,12 @@ def detect(flow, frame, start, end, server, down, now):
         sides = flow.state["short_quic"] = (_Side(), _Side())
     sides[down].add(frame, start, end - start)
     a, b = sides
-    if (min(a.seen, b.seen) >= 3 and max(a.repeat, b.repeat) >= 6
-            and a.flags.bit_count() >= 3 and b.flags.bit_count() >= 3
-            and (a.varied or b.varied)):
+    if (
+        min(a.seen, b.seen) >= 3
+        and max(a.repeat, b.repeat) >= 6
+        and a.flags.bit_count() >= 3
+        and b.flags.bit_count() >= 3
+        and (a.varied or b.varied)
+    ):
         return "proto_quic_likely"
     return None

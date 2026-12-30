@@ -61,17 +61,9 @@ def datagram(frame, start, end, server, down):
     if server == 123 and 48 <= size <= 1232 and size % 4 == 0:
         mode = frame[start] & 7
         version = frame[start] >> 3 & 7
-        if (
-            version in (3, 4)
-            and mode == (4 if down else 3)
-            and any(frame[start + 40 : start + 48])
-        ):
+        if version in (3, 4) and mode == (4 if down else 3) and any(frame[start + 40 : start + 48]):
             return "proto_ntp"
-    if (
-        size >= 20
-        and size % 4 == 0
-        and frame[start + 4 : start + 8] == b"\x21\x12\xa4\x42"
-    ):
+    if size >= 20 and size % 4 == 0 and frame[start + 4 : start + 8] == b"\x21\x12\xa4\x42":
         kind, length = struct.unpack_from("!HH", frame, start)
         if kind and not kind & 0xC000 and length + 20 == size:
             return "proto_stun"
@@ -84,9 +76,7 @@ def _varint(frame, offset, end):
     width = 1 << (frame[offset] >> 6)
     if offset + width > end:
         raise ValueError
-    value = int.from_bytes(frame[offset : offset + width], "big") & (
-        (1 << (width * 8 - 2)) - 1
-    )
+    value = int.from_bytes(frame[offset : offset + width], "big") & ((1 << (width * 8 - 2)) - 1)
     return value, offset + width
 
 

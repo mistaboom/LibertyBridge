@@ -54,7 +54,9 @@ def initialize(db):
         for name in ("reviewed_count", "reviews"):
             if name in columns:
                 fields += "," + name
-        db.execute(f"INSERT INTO policy_events({fields}) SELECT {fields} FROM previous_policy_events")
+        db.execute(
+            f"INSERT INTO policy_events({fields}) SELECT {fields} FROM previous_policy_events"
+        )
         db.execute("DROP TABLE previous_policy_events")
     db.execute("CREATE INDEX IF NOT EXISTS policy_first ON policy_events(first)")
     db.execute("CREATE INDEX IF NOT EXISTS policy_latest ON policy_events(last)")
@@ -75,7 +77,12 @@ def matches(category):
     from .policies import MAX_LISTS, MAX_NAME, MAX_POLICIES, MAX_SOURCE_NAME
 
     def label(value, limit):
-        return isinstance(value, str) and 0 < len(value) <= limit and value.isprintable() and bool(value.strip())
+        return (
+            isinstance(value, str)
+            and 0 < len(value) <= limit
+            and value.isprintable()
+            and bool(value.strip())
+        )
 
     if not isinstance(category, str) or not category.startswith("["):
         return []
@@ -89,9 +96,13 @@ def matches(category):
         if not isinstance(item, dict) or item.keys() != {"name", "lists", "total"}:
             return []
         sources, total = item["lists"], item["total"]
-        if (not label(item["name"], MAX_NAME) or not isinstance(sources, list)
-                or type(total) is not int or not 1 <= len(sources) <= total <= MAX_LISTS
-                or not all(label(source, MAX_SOURCE_NAME) for source in sources)):
+        if (
+            not label(item["name"], MAX_NAME)
+            or not isinstance(sources, list)
+            or type(total) is not int
+            or not 1 <= len(sources) <= total <= MAX_LISTS
+            or not all(label(source, MAX_SOURCE_NAME) for source in sources)
+        ):
             return []
     return items
 
@@ -101,15 +112,28 @@ def _validated(event, networks, match):
     if not isinstance(event, (tuple, list)) or len(event) != 5:
         return
     attachment, category, evidence, site, downloaded = event
-    if (not isinstance(attachment, (tuple, list)) or len(attachment) != 3
-            or type(downloaded) is not int or not 0 < downloaded < 2**63
-            or not isinstance(category, str) or evidence not in ("tls", "http", "udp")
-            or not isinstance(site, str) or len(site) > 253 or not _SITE.fullmatch(site)):
+    if (
+        not isinstance(attachment, (tuple, list))
+        or len(attachment) != 3
+        or type(downloaded) is not int
+        or not 0 < downloaded < 2**63
+        or not isinstance(category, str)
+        or evidence not in ("tls", "http", "udp")
+        or not isinstance(site, str)
+        or len(site) > 253
+        or not _SITE.fullmatch(site)
+    ):
         return
     vlan, mac, address = attachment
-    if (type(vlan) is not int or not 0 <= vlan <= 4094 or not isinstance(address, str)
-            or not isinstance(mac, str) or len(mac) > 17
-            or len(address) > 45 or "%" in address):
+    if (
+        type(vlan) is not int
+        or not 0 <= vlan <= 4094
+        or not isinstance(address, str)
+        or not isinstance(mac, str)
+        or len(mac) > 17
+        or len(address) > 45
+        or "%" in address
+    ):
         return
     try:
         mac = canonical_mac(mac).lower()
@@ -131,7 +155,9 @@ def _owner(key, before, after):
         prior_device, prior = before[key]
         device, owner = after[key]
         if (prior_device, prior["account"], prior["person"]) == (
-            device, owner["account"], owner["person"]
+            device,
+            owner["account"],
+            owner["person"],
         ):
             return owner["account"], device
     return None, None
@@ -191,16 +217,31 @@ def record(db, cfg, events, owners, *, policy_match=None):
                last=max(last,excluded.last),count=count+excluded.count,
                downloaded=downloaded+excluded.downloaded
                WHERE downloaded<=9223372036854775807-excluded.downloaded""",
-            (fingerprint, stamp, stamp, count, category, evidence, downloaded, site,
-             vlan, address if device is None else None, account, device),
+            (
+                fingerprint,
+                stamp,
+                stamp,
+                count,
+                category,
+                evidence,
+                downloaded,
+                site,
+                vlan,
+                address if device is None else None,
+                account,
+                device,
+            ),
         )
         if changed.rowcount:
             accepted += count
     # Drop oldest groups at capacity, even under a burst of distinct attachments.
     excess = db.execute("SELECT count(*) FROM policy_events").fetchone()[0] - _MAX_GROUPS
     if excess > 0:
-        db.execute("""DELETE FROM policy_events WHERE id IN (
-                   SELECT id FROM policy_events ORDER BY last,id LIMIT ?)""", (excess,))
+        db.execute(
+            """DELETE FROM policy_events WHERE id IN (
+                   SELECT id FROM policy_events ORDER BY last,id LIMIT ?)""",
+            (excess,),
+        )
     return accepted
 
 
@@ -276,8 +317,12 @@ def review(db, cfg, operator, form):
     # Review details expire with the evidence, including when a backup clears
     # the group. Later activity can reopen it without replacing earlier notes.
     reviews = json.loads(row["reviews"])
-    reviews.append(dict(operator=operator, at=cfg["as_of"].astimezone(UTC).isoformat(), note=note, count=count))
-    db.execute("UPDATE policy_events SET reviewed_count=?,reviews=? WHERE id=?",
-               (count, json.dumps(reviews, ensure_ascii=False), row["id"]))
+    reviews.append(
+        dict(operator=operator, at=cfg["as_of"].astimezone(UTC).isoformat(), note=note, count=count)
+    )
+    db.execute(
+        "UPDATE policy_events SET reviewed_count=?,reviews=? WHERE id=?",
+        (count, json.dumps(reviews, ensure_ascii=False), row["id"]),
+    )
     # The audit trail outlives the evidence. Do not copy identifying details.
     state.audit(db, operator, "Reviewed a policy alert")

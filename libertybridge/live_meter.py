@@ -27,9 +27,17 @@ def _window(cfg, stamp):
     plan = cfg["plan"]
     local = stamp.astimezone(ZoneInfo(plan.zone))
     cutoff = local.replace(hour=plan.hour, minute=plan.minute, second=0, microsecond=0, fold=0)
-    return "|".join((stamp.strftime("%Y-%m-%dT%H"), local.date().isoformat(),
-                     str(int(stamp <= cutoff.astimezone(UTC))), cfg["start"], plan.zone,
-                     str(plan.hour), str(plan.minute)))
+    return "|".join(
+        (
+            stamp.strftime("%Y-%m-%dT%H"),
+            local.date().isoformat(),
+            str(int(stamp <= cutoff.astimezone(UTC))),
+            cfg["start"],
+            plan.zone,
+            str(plan.hour),
+            str(plan.minute),
+        )
+    )
 
 
 def _credit(db, window, stamp, devices):
@@ -51,8 +59,11 @@ def _credit(db, window, stamp, devices):
 
         # Only merge our own deltas, never samples from another importer.
         key = (person, device, row[0])
-        db.execute("""UPDATE usage SET uploaded=uploaded+?,downloaded=downloaded+?
-                      WHERE person=? AND device=? AND stamp=?""", (up, down, *key))
+        db.execute(
+            """UPDATE usage SET uploaded=uploaded+?,downloaded=downloaded+?
+                      WHERE person=? AND device=? AND stamp=?""",
+            (up, down, *key),
+        )
         db.executemany(
             """INSERT INTO service_usage VALUES(?,?,?,?,?,?)
                ON CONFLICT(person,device,stamp,service) DO UPDATE
@@ -65,8 +76,10 @@ def _credit(db, window, stamp, devices):
     for sample, known in zip(samples, estimates):
         if known:
             attribution.attach(db, sample.person, sample.device, stamp, known)
-        db.execute("INSERT OR REPLACE INTO traffic_anchors VALUES(?,?,?,?)",
-                   (sample.device, sample.person, window, stamp.isoformat()))
+        db.execute(
+            "INSERT OR REPLACE INTO traffic_anchors VALUES(?,?,?,?)",
+            (sample.device, sample.person, window, stamp.isoformat()),
+        )
     return charged
 
 
@@ -76,8 +89,12 @@ def record_evidence(db, cfg, intervals, networks, bypass, owners, *, policy_matc
     stable = {}
     if owners and same_patrol and any(batch.sites for batch in intervals):
         bindings = traffic.bindings(db, cfg, networks, bypass)
-        stable = {key: link for key, link in bindings.items() if key in owners
-                  and (link[0], link[1]["account"]) == (owners[key][0], owners[key][1]["account"])}
+        stable = {
+            key: link
+            for key, link in bindings.items()
+            if key in owners
+            and (link[0], link[1]["account"]) == (owners[key][0], owners[key][1]["account"])
+        }
     service_estimates.stage(db, cfg, intervals if same_patrol else (), owners=stable)
     current_start = datetime.fromisoformat(cfg["start"])
     if not intervals or intervals[-1].stamp < current_start:
@@ -106,7 +123,9 @@ def record_evidence(db, cfg, intervals, networks, bypass, owners, *, policy_matc
         diagnostics(db, captured, counts)
 
 
-def record(db, cfg, readings, networks, bypass, owners, *, index_unassigned=True, unattributed=(0, 0)):
+def record(
+    db, cfg, readings, networks, bypass, owners, *, index_unassigned=True, unattributed=(0, 0)
+):
     """Append a single interval once under the worker's exclusive writer lock.
 
     A new login cannot inherit bytes from earlier in the interval. Revocations
@@ -152,18 +171,28 @@ def record(db, cfg, readings, networks, bypass, owners, *, index_unassigned=True
     if infrastructure:
         # Read the anchor before inserting labels. Multiple blocks can share
         # a timestamp, especially after a backward clock adjustment.
-        anchor = db.execute("""SELECT stamp FROM traffic_hours AS h
+        anchor = db.execute(
+            """SELECT stamp FROM traffic_hours AS h
                                WHERE patrol=? AND window=? AND category='infrastructure'
                                  AND EXISTS (SELECT 1 FROM infrastructure_patrols AS p
                                              WHERE p.stamp=h.stamp AND p.patrol=h.patrol)
-                               LIMIT 1""", (patrol, window)).fetchone()
+                               LIMIT 1""",
+            (patrol, window),
+        ).fetchone()
         up, down = map(sum, zip(*infrastructure))
         if anchor is None:
-            db.execute("INSERT INTO infrastructure_usage VALUES(?,?,?)", (stamp.isoformat(), up, down))
-            db.execute("INSERT INTO infrastructure_patrols VALUES(?,?)", (stamp.isoformat(), patrol))
+            db.execute(
+                "INSERT INTO infrastructure_usage VALUES(?,?,?)", (stamp.isoformat(), up, down)
+            )
+            db.execute(
+                "INSERT INTO infrastructure_patrols VALUES(?,?)", (stamp.isoformat(), patrol)
+            )
         else:
-            db.execute("""UPDATE infrastructure_usage SET uploaded=uploaded+?,downloaded=downloaded+?
-                          WHERE stamp=?""", (up, down, anchor[0]))
+            db.execute(
+                """UPDATE infrastructure_usage SET uploaded=uploaded+?,downloaded=downloaded+?
+                          WHERE stamp=?""",
+                (up, down, anchor[0]),
+            )
     for (category, service), pair in groups.items():
         db.execute(
             """INSERT INTO traffic_hours VALUES(?,?,?,?,?,?,?)
@@ -188,14 +217,24 @@ def diagnostics(db, cfg, counts):
                replies=replies+excluded.replies, matches=matches+excluded.matches,
                dns_bytes=dns_bytes+excluded.dns_bytes,
                missed_events=missed_events+excluded.missed_events""",
-        (cfg["patrol"], window, stamp.isoformat(), counts["queries"], counts["replies"],
-         counts["matches"], counts["dns_bytes"], counts["missed_events"]),
+        (
+            cfg["patrol"],
+            window,
+            stamp.isoformat(),
+            counts["queries"],
+            counts["replies"],
+            counts["matches"],
+            counts["dns_bytes"],
+            counts["missed_events"],
+        ),
     )
 
 
 def sites(db, cfg, counts, owners):
     """Store compact per-person totals only after an eligible match at both ends."""
-    db.execute("DELETE FROM personal_sites WHERE patrol<>? OR cycle<>?", (cfg["patrol"], cfg["start"]))
+    db.execute(
+        "DELETE FROM personal_sites WHERE patrol<>? OR cycle<>?", (cfg["patrol"], cfg["start"])
+    )
     if not counts or not owners:
         return
     current = traffic.bindings(db, cfg, *traffic.policy(db))
@@ -216,21 +255,27 @@ def sites(db, cfg, counts, owners):
     for (person, domain), pair in values.items():
         key = cfg["patrol"], cfg["start"], person
         # Bound domain churn without ever truncating the main meter.
-        db.execute("""INSERT INTO personal_sites
+        db.execute(
+            """INSERT INTO personal_sites
                       (patrol,cycle,person,domain,uploaded,downloaded,site_up,site_down)
                       SELECT ?1,?2,?3,?4,0,0,?5,?6 WHERE
                       EXISTS(SELECT 1 FROM personal_sites WHERE patrol=?1 AND cycle=?2 AND person=?3 AND domain=?4)
                       OR NOT EXISTS(SELECT 1 FROM personal_sites WHERE patrol=?1 AND cycle=?2 AND person=?3 LIMIT 1 OFFSET 2047)
                       ON CONFLICT(patrol,cycle,person,domain) DO UPDATE SET
                       site_up=site_up+excluded.site_up,site_down=site_down+excluded.site_down""",
-                   (*key, domain, *pair))
+            (*key, domain, *pair),
+        )
 
 
 def site_report(db, cfg, person, *, legacy=False):
     """Only the largest domains need to be named. Keep the rest in their bucket."""
     up, down = ("uploaded", "downloaded") if legacy else ("site_up", "site_down")
-    return [attribution.Entry("site", name, sent, received) for name, sent, received in db.execute(
-        f"""SELECT domain,{up},{down} FROM personal_sites
+    return [
+        attribution.Entry("site", name, sent, received)
+        for name, sent, received in db.execute(
+            f"""SELECT domain,{up},{down} FROM personal_sites
             WHERE patrol=? AND cycle=? AND person=? AND ({up}>0 OR {down}>0)
             ORDER BY {up}+{down} DESC,domain LIMIT 50""",
-        (cfg["patrol"], cfg["start"], person))]
+            (cfg["patrol"], cfg["start"], person),
+        )
+    ]

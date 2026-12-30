@@ -22,7 +22,9 @@ def _ike(frame, start, end):
     """Check the fixed IKE header (RFC 2408 §3.1, RFC 7296 §3.1)."""
     if end - start < _IKE.size + 4:
         return False
-    initiator, responder, payload, version, exchange, flags, mid, length = _IKE.unpack_from(frame, start)
+    initiator, responder, payload, version, exchange, flags, mid, length = _IKE.unpack_from(
+        frame, start
+    )
     if not initiator or length != end - start:
         return False
     if version == 0x10:
@@ -33,7 +35,10 @@ def _ike(frame, start, end):
         return (
             mid == 0
             and payload in (33, 41)
-            and ((flags == 0x08 and not responder) or (flags == 0x20 and (responder != 0 or payload == 41)))
+            and (
+                (flags == 0x08 and not responder)
+                or (flags == 0x20 and (responder != 0 or payload == 41))
+            )
         )
     return responder != 0 and exchange in (35, 36, 37) and payload in (46, 53)
 
@@ -45,8 +50,13 @@ def detect(flow, frame, start, end, server, down, now):
         return None
     if size < 8:
         # RFC 3948 §2.3. A keepalive cannot create or renew the evidence.
-        if (size == 1 and server == 4500 and frame[start] == 255
-                and "natt" in flow.state and now - flow.state["natt"] <= 60):
+        if (
+            size == 1
+            and server == 4500
+            and frame[start] == 255
+            and "natt" in flow.state
+            and now - flow.state["natt"] <= 60
+        ):
             return "proto_ipsec"
         return None
     first = frame[start]
@@ -94,6 +104,10 @@ def detect(flow, frame, start, end, server, down, now):
     # https://build.openvpn.net/doxygen/group__data__crypto.html
     if first >> 3 == 9 and size > 24 and not turn_channel(frame, start, end):
         header, sequence = struct.unpack_from("!II", frame, start)
-        if header & 0xFFFFFF != 0xFFFFFF and sequence and flow.advance("proto_openvpn", header, sequence):
+        if (
+            header & 0xFFFFFF != 0xFFFFFF
+            and sequence
+            and flow.advance("proto_openvpn", header, sequence)
+        ):
             return "proto_openvpn"
     return None

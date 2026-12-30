@@ -155,9 +155,11 @@ def _split_sites(db, cfg, person, services, balance):
         pair[0] += site.up
         pair[1] += site.down
     sites = [Entry(key, LABELS.get(key, key), up, down) for key, (up, down) in groups.items()]
-    if (sum(row.total for row in sites) > coverage(services)["classified"]
-            and sum(row.up for row in sites) <= balance["up"]
-            and sum(row.down for row in sites) <= balance["down"]):
+    if (
+        sum(row.total for row in sites) > coverage(services)["classified"]
+        and sum(row.up for row in sites) <= balance["up"]
+        and sum(row.down for row in sites) <= balance["down"]
+    ):
         return sites
     return services
 

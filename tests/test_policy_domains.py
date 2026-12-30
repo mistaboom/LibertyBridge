@@ -13,10 +13,12 @@ class CatalogTests(unittest.TestCase):
         self.adult = b"alpha.test"
         self.gambling = b"bravo.co.uk"
         self.conflict = b"ambiguous.test"
-        data, self.counts = build._pack((
-            {self.adult, self.conflict, b"example.reddit.com", b"reddit.com"},
-            {self.gambling, self.conflict},
-        ))
+        data, self.counts = build._pack(
+            (
+                {self.adult, self.conflict, b"example.reddit.com", b"reddit.com"},
+                {self.gambling, self.conflict},
+            )
+        )
         self.enterContext(patch.object(policy, "_snapshot", return_value=data))
 
     def test_only_complete_names_and_only_the_listed_suffix_returned(self):
@@ -27,12 +29,29 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(policy.lookup(b"sex-gambling.test"), "unknown")
 
     def test_conflicts_shared_platforms_and_bad_inputs_have_no_result(self):
-        for host in (b"example.reddit.com", b"reddit.com", b"child.example.reddit.com",
-                     b"sub.ambiguous.test", self.conflict, b"alpha.test.other",
-                     b"fake-alpha.test", b"alpha.test:443", b"alpha.test..", b"alpha..test",
-                     b"bad@alpha.test", b"x\0.alpha.test", b"a."*126 + self.adult,
-                     b"a"*64 + b".alpha.test", b"-invalid.alpha.test", b"\xff.alpha.test",
-                     b"192.0.2.1", b"2001:db8::1", None, "", bytearray(self.adult)):
+        for host in (
+            b"example.reddit.com",
+            b"reddit.com",
+            b"child.example.reddit.com",
+            b"sub.ambiguous.test",
+            self.conflict,
+            b"alpha.test.other",
+            b"fake-alpha.test",
+            b"alpha.test:443",
+            b"alpha.test..",
+            b"alpha..test",
+            b"bad@alpha.test",
+            b"x\0.alpha.test",
+            b"a." * 126 + self.adult,
+            b"a" * 64 + b".alpha.test",
+            b"-invalid.alpha.test",
+            b"\xff.alpha.test",
+            b"192.0.2.1",
+            b"2001:db8::1",
+            None,
+            "",
+            bytearray(self.adult),
+        ):
             self.assertEqual(policy.match(host), ("unknown", ""))
         self.assertEqual(self.counts, {"adult": 3, "gambling": 1})
 
@@ -50,11 +69,22 @@ URL://some.test/path
 sub.another.test
 """
         secondary = primary.replace(b"one-source.test", b"other.test")
-        self.assertEqual(build._agreement(primary, secondary, self.suffixes),
-                         {self.adult, self.gambling})
-        for item in (b"cloudfront.net", b"sub.google.com", b"reddit.com", b"workers.dev",
-                     b"blogspot.com", b"cloudflare.com", b"discord.com", b"telegram.org"):
-            self.assertFalse(build._eligible(item, ({b"com", b"net", b"dev", b"org"}, set(), set())))
+        self.assertEqual(
+            build._agreement(primary, secondary, self.suffixes), {self.adult, self.gambling}
+        )
+        for item in (
+            b"cloudfront.net",
+            b"sub.google.com",
+            b"reddit.com",
+            b"workers.dev",
+            b"blogspot.com",
+            b"cloudflare.com",
+            b"discord.com",
+            b"telegram.org",
+        ):
+            self.assertFalse(
+                build._eligible(item, ({b"com", b"net", b"dev", b"org"}, set(), set()))
+            )
 
     def test_digest_collision_refused(self):
         with patch.object(policy, "_digest", return_value=b"x" * (policy._WIDTH - 1)):
@@ -69,7 +99,7 @@ class OfflineSnapshotTests(unittest.TestCase):
         last = b""
         self.assertEqual(len(data), sum(policy_data.COUNTS.values()) * policy._WIDTH)
         for offset in range(0, len(data), policy._WIDTH):
-            row = data[offset:offset+policy._WIDTH]
+            row = data[offset : offset + policy._WIDTH]
             self.assertGreater(row[:-1], last)
             last = row[:-1]
             counts[policy._CATEGORIES[row[-1]]] += 1

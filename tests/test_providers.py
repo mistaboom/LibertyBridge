@@ -32,8 +32,17 @@ class ProviderTests(unittest.TestCase):
             self.assertIn("network", providers.LABELS[key])
 
     def test_no_guessing_for_missing_or_invalid_addresses(self):
-        for address in ("10.1.1.1", "192.0.2.1", "203.0.113.90", "::", "::ffff:8.8.8.8",
-                        "2001:db8::1", "fe80::1", "fd00::1", "ff02::1"):
+        for address in (
+            "10.1.1.1",
+            "192.0.2.1",
+            "203.0.113.90",
+            "::",
+            "::ffff:8.8.8.8",
+            "2001:db8::1",
+            "fe80::1",
+            "fd00::1",
+            "ff02::1",
+        ):
             self.assertEqual(providers.lookup(ip_address(address)), "unknown")
         self.assertEqual(providers.lookup("not an IP object"), "unknown")
 
@@ -64,12 +73,17 @@ class ProviderTests(unittest.TestCase):
 
 
 class SourceTests(unittest.TestCase):
-    sample = (b"8.8.8.0\t8.8.8.255\t12345\tUS\tFixture Network\n"
-              b"2001:4860::\t2001:4860::ffff\t12345\tUS\tFixture Network\n")
+    sample = (
+        b"8.8.8.0\t8.8.8.255\t12345\tUS\tFixture Network\n"
+        b"2001:4860::\t2001:4860::ffff\t12345\tUS\tFixture Network\n"
+    )
 
     def setUp(self):
-        self.enterContext(patch.object(update_providers, "_ORIGINS",
-                                      {"fixture": ("Fixture", "fixture network", (12345,))}))
+        self.enterContext(
+            patch.object(
+                update_providers, "_ORIGINS", {"fixture": ("Fixture", "fixture network", (12345,))}
+            )
+        )
 
     def test_deterministic_snapshot(self):
         raw = gzip.compress(self.sample, mtime=1_700_000_000)
@@ -79,12 +93,14 @@ class SourceTests(unittest.TestCase):
         self.assertIn('"net_fixture"', text)
 
     def test_invalid_snapshot_refused(self):
-        for raw in (self.sample + self.sample,
-                    self.sample.replace(b"Fixture Network", b"New Owner"),
-                    self.sample.replace(b"Fixture Network", b"Fixture Network - New Owner"),
-                    self.sample.replace(b"8.8.8.", b"10.0.0."),
-                    self.sample.partition(b"\n")[0],
-                    b"bad row"):
+        for raw in (
+            self.sample + self.sample,
+            self.sample.replace(b"Fixture Network", b"New Owner"),
+            self.sample.replace(b"Fixture Network", b"Fixture Network - New Owner"),
+            self.sample.replace(b"8.8.8.", b"10.0.0."),
+            self.sample.partition(b"\n")[0],
+            b"bad row",
+        ):
             with self.assertRaises(ValueError):
                 update_providers.render(gzip.compress(raw, mtime=1_700_000_000))
 

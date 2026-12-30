@@ -61,13 +61,25 @@ class Rule:
         for name, url in policies.sources(item):
             feed = policy_feeds.read(url, directory)
             data = feed["data"]
-            self.sources.append(dict(name=name, updated=feed["updated"], failed=feed["failed"],
-                                     count=len(data) // _ENTRY.size if data else None))
+            self.sources.append(
+                dict(
+                    name=name,
+                    updated=feed["updated"],
+                    failed=feed["failed"],
+                    count=len(data) // _ENTRY.size if data else None,
+                )
+            )
             self.indexes.append(data)
         if item["manual"]:
             data = b"".join(sorted(_digests(item["manual"])))
-            self.sources.append(dict(name="Manual domains", updated=None, failed=False,
-                                     count=len(data) // _ENTRY.size))
+            self.sources.append(
+                dict(
+                    name="Manual domains",
+                    updated=None,
+                    failed=False,
+                    count=len(data) // _ENTRY.size,
+                )
+            )
             self.indexes.append(data)
         self.total = len(self.sources)
         self.required = {"any": 1, "all": self.total, "minimum": item["minimum"]}[item["rule"]]
@@ -84,12 +96,17 @@ class Rule:
             self.labels = [s["name"] for s in self.sources]
             if info["source"] != "online":
                 self.labels[1] = "The Block List Project · " + pair.title()
-            self.message = ("Using the saved two-list intersection (" + ", ".join(self.labels) +
-                            "). Individual lists need a successful refresh.")
+            self.message = (
+                "Using the saved two-list intersection ("
+                + ", ".join(self.labels)
+                + "). Individual lists need a successful refresh."
+            )
         elif self.ready < self.required:
             self.message = "Waiting for enough usable lists. This rule cannot trigger yet."
         elif self.ready < self.total:
-            self.message = "Coverage uses available lists. The required number of matches stays the same."
+            self.message = (
+                "Coverage uses available lists. The required number of matches stays the same."
+            )
         elif any(s["failed"] for s in self.sources):
             self.message = "A refresh failed. Using the last working copy."
 
@@ -97,8 +114,10 @@ class Rule:
         result = dict(count=None, any=None, all=None, message=self.message, sources=self.sources)
         if self.fallback:
             pair, data, count = self.fallback
-            count -= sum(domains._find(data, name.encode()) == pair
-                         for name in self.item["exceptions"].splitlines())
+            count -= sum(
+                domains._find(data, name.encode()) == pair
+                for name in self.item["exceptions"].splitlines()
+            )
             result.update(count=count, all=count)
         elif self.ready:
             sizes = list(_votes(tuple(self.indexes)))
@@ -106,8 +125,11 @@ class Rule:
                 n = sum(_contains(data, key) for data in self.indexes)
                 if n:
                     sizes[n] -= 1
-            result.update(any=sum(sizes), all=sizes[-1] if self.ready == self.total else None,
-                          count=sum(sizes[self.required:]) if self.ready >= self.required else None)
+            result.update(
+                any=sum(sizes),
+                all=sizes[-1] if self.ready == self.total else None,
+                count=sum(sizes[self.required :]) if self.ready >= self.required else None,
+            )
         return result
 
     def hits(self, name, key, cache):
@@ -155,7 +177,9 @@ class Index:
                 if len(labels) >= rule.required:
                     matches.append(dict(name=rule.item["name"], lists=labels, total=rule.total))
             if matches:
-                return json.dumps(matches, ensure_ascii=False, separators=(",", ":")), name.decode("ascii")
+                return json.dumps(matches, ensure_ascii=False, separators=(",", ":")), name.decode(
+                    "ascii"
+                )
         return "unknown", ""
 
 
@@ -172,7 +196,15 @@ def test(items, domain, directory=catalog.DIRECTORY):
             excluded = key in rule.exceptions
             if labels or excluded:
                 break
-        results.append(dict(name=item["name"], enabled=item["enabled"], lists=labels, total=rule.total,
-                            matched=len(labels) >= rule.required and not excluded, excluded=excluded,
-                            message=rule.message))
+        results.append(
+            dict(
+                name=item["name"],
+                enabled=item["enabled"],
+                lists=labels,
+                total=rule.total,
+                matched=len(labels) >= rule.required and not excluded,
+                excluded=excluded,
+                message=rule.message,
+            )
+        )
     return results

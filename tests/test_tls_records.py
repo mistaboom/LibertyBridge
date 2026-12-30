@@ -56,9 +56,13 @@ class RecordTrackerTests(unittest.TestCase):
         self.assertTrue(self.send(b"", down=False))
 
     def test_resync_ignores_nonspanning_records_over_budget_and_wrong_boundaries(self):
-        for data in (bytes(12) + record(1100) + record() * 2,
-                     bytes(2048) + record(1024)[:5], bytes(1300) + record()[:5],
-                     bytes(1300) + record(18433)[:5], bytes(1300) + record()[:4]):
+        for data in (
+            bytes(12) + record(1100) + record() * 2,
+            bytes(2048) + record(1024)[:5],
+            bytes(1300) + record()[:5],
+            bytes(1300) + record(18433)[:5],
+            bytes(1300) + record()[:4],
+        ):
             self.assertFalse(self.send(data))
             self.assertFalse(self.tracker._streams)
         self.assertFalse(self.send(bytes(100) + record(1500)[:1200]))

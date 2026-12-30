@@ -18,8 +18,13 @@ from .state import audit, now
 def _management(db):
     """The loopback listener has no LAN environment. Keep the workers' last known IP."""
     row = db.execute("SELECT * FROM traffic_state WHERE id=1").fetchone()
-    commissioned = bool(row["capture"] or row["controller"] or row["management_address"]
-                        or row["requested"] != "monitor" or row["mode"] != "monitor")
+    commissioned = bool(
+        row["capture"]
+        or row["controller"]
+        or row["management_address"]
+        or row["requested"] != "monitor"
+        or row["mode"] != "monitor"
+    )
     addresses = {row["management_address"], os.environ.get("LB_CREW_HOST")}
     return commissioned, {ip_address(value) for value in addresses if portal.is_lan(value)}
 

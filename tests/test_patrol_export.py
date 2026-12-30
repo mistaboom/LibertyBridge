@@ -184,7 +184,7 @@ class PatrolExportTests(unittest.TestCase):
         self.populate()
         self.db.executemany(
             "INSERT INTO traffic_hours VALUES(?,?,?,?,?,?,?)",
-            [(p, "window", STAMP, "unassigned", "unknown", p, 2) for p in (18,31)]
+            [(p, "window", STAMP, "unassigned", "unknown", p, 2) for p in (18, 31)],
         )
         manifest, files, db = self.read()
         for data in (*files.values(), json.dumps(manifest).encode()):

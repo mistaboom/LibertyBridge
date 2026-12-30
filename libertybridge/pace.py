@@ -157,7 +157,9 @@ def _report(db, cfg, now, capacity, *, account=None, sample=False):
         elapsed = (stamp - start) // tick
         fraction = elapsed / duration
         target = pace_bytes * elapsed // duration
-        crew, infrastructure, unassigned = (*_sample(capacity, fraction), 0) if readings is None else next(readings)
+        crew, infrastructure, unassigned = (
+            (*_sample(capacity, fraction), 0) if readings is None else next(readings)
+        )
         used = crew + infrastructure + unassigned
         if stamp > start or used:
             points.append(Point(stamp, used, target, fraction))

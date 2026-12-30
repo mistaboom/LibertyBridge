@@ -80,7 +80,8 @@ def missing_members(db, patrol):
            FROM administrators o LEFT JOIN admin_people link ON link.username=o.username
            WHERE NOT EXISTS (
               SELECT 1 FROM accounts a WHERE a.patrol=?1 AND a.administrator=o.username)
-           ORDER BY o.username""", (patrol,)
+           ORDER BY o.username""",
+        (patrol,),
     ).fetchall()
 
 
@@ -122,18 +123,25 @@ def _patrol_account(db, cfg, admin, *, enabled=True):
     db.execute(
         """UPDATE accounts SET status=?,person=?,approved_by=?,approved_at=?,
            quota_mode='unlimited' WHERE id=?""",
-        ("active" if enabled else "suspended", person, f"Administrator access ({username})",
-         now(), account["id"]),
+        (
+            "active" if enabled else "suspended",
+            person,
+            f"Administrator access ({username})",
+            now(),
+            account["id"],
+        ),
     )
     audit(db, "bridge", f"Opened administrator crew account #{account['id']}")
     return db.execute("SELECT * FROM accounts WHERE id=?", (account["id"],)).fetchone()
 
 
 def _insert(db, profile, credential, *, enabled=True):
-    db.execute("""INSERT INTO administrators
+    db.execute(
+        """INSERT INTO administrators
                   (username,first_name,middle_name,last_name,full_name,password_hash,created,enabled)
                   VALUES(:username,:first_name,:middle_name,:last_name,:full_name,:hash,:created,:enabled)""",
-               dict(profile, hash=credential, created=now(), enabled=enabled))
+        dict(profile, hash=credential, created=now(), enabled=enabled),
+    )
 
 
 def _create(db, actor, form):
@@ -178,12 +186,18 @@ def _sign_out(db, username):
 def set_access(db, operator, target, enabled):
     """Change both kinds of access after the acting administrator authenticates."""
     check(target != operator or enabled, "You cannot suspend your own administrator account.", 409)
-    row = db.execute("""SELECT a.id,a.status,o.enabled FROM administrators o LEFT JOIN accounts a
+    row = db.execute(
+        """SELECT a.id,a.status,o.enabled FROM administrators o LEFT JOIN accounts a
                         ON a.administrator=o.username AND a.patrol=(SELECT patrol FROM settings)
-                        WHERE o.username=?""", (target,)).fetchone()
+                        WHERE o.username=?""",
+        (target,),
+    ).fetchone()
     status = "active" if enabled else "suspended"
-    check(row and (row["enabled"] != enabled or row["id"] and row["status"] != status),
-          "The account changed. Refresh Accounts and try again.", 409)
+    check(
+        row and (row["enabled"] != enabled or row["id"] and row["status"] != status),
+        "The account changed. Refresh Accounts and try again.",
+        409,
+    )
     db.execute("UPDATE administrators SET enabled=? WHERE username=?", (enabled, target))
     if row["id"]:
         db.execute("UPDATE accounts SET status=? WHERE id=?", (status, row["id"]))
@@ -216,20 +230,33 @@ def change_role(db, account, profile, promote):
     username, uid = account["username"], account["id"]
     check(not account["is_sample"], "Simulated accounts cannot be administrators.", 409)
     if promote:
-        check(account["password_hash"], "Finish password setup before granting administrator access.", 409)
-        check(not db.execute(
-            "SELECT 1 FROM administrators WHERE username=? UNION ALL SELECT 1 FROM admin_people WHERE person=?",
-            (username, account["person"]),
-        ).fetchone(), "This login or identity is already linked to an administrator.", 409)
+        check(
+            account["password_hash"],
+            "Finish password setup before granting administrator access.",
+            409,
+        )
+        check(
+            not db.execute(
+                "SELECT 1 FROM administrators WHERE username=? UNION ALL SELECT 1 FROM admin_people WHERE person=?",
+                (username, account["person"]),
+            ).fetchone(),
+            "This login or identity is already linked to an administrator.",
+            409,
+        )
         _insert(db, profile, account["password_hash"], enabled=account["status"] == "active")
         db.execute("INSERT INTO admin_people VALUES(?,?)", (username, account["person"]))
         db.execute("DELETE FROM password_setup WHERE account=?", (uid,))
         db.execute("DELETE FROM sessions WHERE account=?", (uid,))
-        db.execute("UPDATE accounts SET administrator=username,password_hash=NULL WHERE id=?", (uid,))
+        db.execute(
+            "UPDATE accounts SET administrator=username,password_hash=NULL WHERE id=?", (uid,)
+        )
     else:
         _sign_out(db, username)
-        db.execute("""UPDATE accounts SET password_hash=(
-                      SELECT password_hash FROM administrators WHERE username=?) WHERE id=?""", (username, uid))
+        db.execute(
+            """UPDATE accounts SET password_hash=(
+                      SELECT password_hash FROM administrators WHERE username=?) WHERE id=?""",
+            (username, uid),
+        )
         # Sealed ZIPs and old usage survive. No former link may refer to a
         # future administrator who happens to register under the same name.
         db.execute("UPDATE accounts SET administrator=NULL WHERE administrator=?", (username,))

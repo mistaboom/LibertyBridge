@@ -38,10 +38,20 @@ def configure(lab):
             if tag:
                 port = f"tag{tag}"
                 lab.ip(
-                    name, "link", "add", "link", "edge", "name", port, "type", "vlan", "id", str(tag)
+                    name,
+                    "link",
+                    "add",
+                    "link",
+                    "edge",
+                    "name",
+                    port,
+                    "type",
+                    "vlan",
+                    "id",
+                    str(tag),
                 )
                 lab.ip(name, "link", "set", port, "up")
-            for ident in ([1] if name == "lan" else [2, 3]):
+            for ident in [1] if name == "lan" else [2, 3]:
                 lab.ip(name, "addr", "add", addr(tag, 4, ident) + "/24", "dev", port)
                 lab.ip(name, "addr", "add", addr(tag, 6, ident) + "/64", "dev", port, "nodad")
 
@@ -50,7 +60,9 @@ def probe(lab, tag, version, ident, expected):
     remote = addr(tag, version, ident)
     result = run(*lab.nodes["lan"], "ping", "-q", "-n", "-c1", "-W0.15", remote, check=False)
     if result.returncode != int(not expected):
-        raise RuntimeError(f"tag {tag}, {remote}, expected {expected}, ping returned {result.returncode}")
+        raise RuntimeError(
+            f"tag {tag}, {remote}, expected {expected}, ping returned {result.returncode}"
+        )
 
 
 def check(lab, permitted):
@@ -82,7 +94,12 @@ def captive(lab, networks):
     def attempt(expected, host=remote, port=80, source=client):
         # No listener on the virtual router. A refused connection proves that
         # the packet got through. A dropped one times out with no response.
-        process = lab.spawn(*lab.nodes["lan"], sys.executable, "-IB", "-c", """
+        process = lab.spawn(
+            *lab.nodes["lan"],
+            sys.executable,
+            "-IB",
+            "-c",
+            """
 import socket, sys
 with socket.socket() as s:
     s.bind((sys.argv[1], 0))
@@ -95,7 +112,12 @@ with socket.socket() as s:
         print('blocked')
     else:
         print('listener')
-""", source, host, str(port), stdout=subprocess.PIPE)
+""",
+            source,
+            host,
+            str(port),
+            stdout=subprocess.PIPE,
+        )
         outcome = process.communicate(timeout=3)[0].strip()
         if outcome == "listener":
             with listener.accept()[0] as conn:
@@ -136,12 +158,35 @@ with socket.socket() as s:
             for node, ident in (("router", "1"), ("lan", "2")):
                 if tag not in TAGS:
                     proto = "802.1ad" if tag == 301 else "802.1Q"
-                    lab.ip(node, "link", "add", "link", "edge", "name", port,
-                           "type", "vlan", "protocol", proto, "id", str(tag))
+                    lab.ip(
+                        node,
+                        "link",
+                        "add",
+                        "link",
+                        "edge",
+                        "name",
+                        port,
+                        "type",
+                        "vlan",
+                        "protocol",
+                        proto,
+                        "id",
+                        str(tag),
+                    )
                     lab.ip(node, "link", "set", port, "up")
                 lab.ip(node, "addr", "add", subnet + "." + ident + "/24", "dev", port)
-            lab.ip("lan", "route", "add", destination + "/32", "via", subnet + ".1",
-                   "dev", port, "src", source)
+            lab.ip(
+                "lan",
+                "route",
+                "add",
+                destination + "/32",
+                "via",
+                subnet + ".1",
+                "dev",
+                port,
+                "src",
+                source,
+            )
             lab.ip("router", "addr", "add", destination + "/32", "dev", port)
             attempt("prompt", destination, source=source)
             install(grants=[(0, MAC, source)])
@@ -150,8 +195,10 @@ with socket.socket() as s:
             attempt("forwarded", destination, source=source)
             install()
         attempt("blocked", destination, port=443, source=source)
-        print("PASS  Redirects on new private VLANs 2, 77, 4094 and 802.1ad 301 with scoped grants",
-              flush=True)
+        print(
+            "PASS  Redirects on new private VLANs 2, 77, 4094 and 802.1ad 301 with scoped grants",
+            flush=True,
+        )
         time.sleep(gate.LEASE_SECONDS + 0.2)
         attempt("blocked", destination, source=source)
         attempt("blocked")
@@ -164,8 +211,10 @@ with socket.socket() as s:
             raise RuntimeError("VLAN reply filters remain in Monitor only")
         attempt("forwarded")
         attempt("direct", portal)
-    print("PASS  Local HTTP discovery, grants, expiry, TLS isolation and zero billed bytes",
-          flush=True)
+    print(
+        "PASS  Local HTTP discovery, grants, expiry, TLS isolation and zero billed bytes",
+        flush=True,
+    )
 
 
 def test(lab):
@@ -195,28 +244,47 @@ def test(lab):
                 protocol = "proto_icmp" if version == 4 else "proto_icmpv6"
                 expected[tag, MAC, str(ip_address(addr(tag, version, 1))), protocol] = (size, size)
             if totals != expected or observer.drops:
-                raise RuntimeError(f"Incorrect forwarded bytes: expected {expected}, received {totals}")
+                raise RuntimeError(
+                    f"Incorrect forwarded bytes: expected {expected}, received {totals}"
+                )
         finally:
             observer.close()
 
     install("monitor")
     measured(all_pairs)
-    print("PASS  Native and tagged IPv4/IPv6 IP lengths match exactly in both directions", flush=True)
+    print(
+        "PASS  Native and tagged IPv4/IPv6 IP lengths match exactly in both directions", flush=True
+    )
     print("PASS  Initial passthrough and isolation", flush=True)
     # Stop reading during a burst larger than the default socket receive queue.
     # Both ports have to preserve the complete backlog while the ledger commits.
     observer = Observer("lan", router="router", buffered=True)
     try:
-        run(*lab.nodes["lan"], "ping", "-q", "-n", "-i0.001", "-s1400", "-c600", "-W1", addr(2,4,3))
+        run(
+            *lab.nodes["lan"],
+            "ping",
+            "-q",
+            "-n",
+            "-i0.001",
+            "-s1400",
+            "-c600",
+            "-W1",
+            addr(2, 4, 3),
+        )
         amounts = observer.poll(tuple(networks), 0.25)
-        if amounts != {(2, MAC, addr(2,4,1), "proto_icmp"): (1428*600, 1428*600)} or observer.drops:
+        if (
+            amounts != {(2, MAC, addr(2, 4, 1), "proto_icmp"): (1428 * 600, 1428 * 600)}
+            or observer.drops
+        ):
             raise RuntimeError(f"Buffered burst mismatch {amounts} lost={observer.drops}")
         print("PASS  1,200 tagged packets buffered without a reader, no missing bytes", flush=True)
     finally:
         observer.close()
     install("block", all_pairs, [MAC])
     measured(set())
-    print("PASS  Block internet keeps local IPv4 and IPv6 on native and tagged networks", flush=True)
+    print(
+        "PASS  Block internet keeps local IPv4 and IPv6 on native and tagged networks", flush=True
+    )
     # A device without a browser can be seen before its first grant. Send only
     # blocked probes so local traffic cannot supply the attachment evidence.
     install("quota")
@@ -228,25 +296,28 @@ def test(lab):
         totals = observer.poll(tuple(networks), 0.1)
         expected = {(tag, MAC, addr(tag, 4, 1)) for tag in (0, 2)}
         if totals or observer.drops or observer.attachments != expected:
-            raise RuntimeError(f"Blocked probes: attachments={observer.attachments}, bytes={totals}")
+            raise RuntimeError(
+                f"Blocked probes: attachments={observer.attachments}, bytes={totals}"
+            )
         gate.apply("quota", "lan", "router", networks, observer.attachments, ())
     finally:
         observer.close()
     measured({(0, 4), (2, 4)})
-    print("PASS  Blocked native and tagged IPv4 probes enable scoped grants without billing", flush=True)
+    print(
+        "PASS  Blocked native and tagged IPv4 probes enable scoped grants without billing",
+        flush=True,
+    )
     subset = {(2, 4), (77, 6), (0, 4)}
     install("quota", subset)
     measured(subset)
     print("PASS  Quota checks IPv4 and IPv6 attachment grants", flush=True)
     # Every observed address appears in the grant set, but never together
     # with its corresponding VLAN and MAC. No partial matches may get through.
-    wrong = [
-        (77 if t == 2 else 2, MAC, addr(t, v, 1)) for t, v in all_pairs
-    ] + [
-        (t, "02:00:00:00:10:09", addr(t, v, 1)) for t, v in all_pairs
-    ] + [
-        (t, MAC, addr(t, v, 7)) for t, v in all_pairs
-    ]
+    wrong = (
+        [(77 if t == 2 else 2, MAC, addr(t, v, 1)) for t, v in all_pairs]
+        + [(t, "02:00:00:00:10:09", addr(t, v, 1)) for t, v in all_pairs]
+        + [(t, MAC, addr(t, v, 7)) for t, v in all_pairs]
+    )
     gate.apply("quota", "lan", "router", networks, wrong, ())
     check(lab, set())
     print("PASS  A wrong VLAN, MAC or IP cannot borrow a grant", flush=True)

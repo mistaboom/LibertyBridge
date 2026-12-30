@@ -50,7 +50,9 @@ def read_version(path):
 
 
 def canonical(fields):
-    return json.dumps(fields, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("ascii")
+    return json.dumps(fields, sort_keys=True, separators=(",", ":"), allow_nan=False).encode(
+        "ascii"
+    )
 
 
 def verify(raw, public_key):
@@ -67,15 +69,35 @@ def verify(raw, public_key):
             (directory / "data").write_bytes(canonical(fields))
             (directory / "sig").write_bytes(signature)
             subprocess.run(
-                ["/usr/bin/openssl", "pkeyutl", "-verify", "-pubin", "-inkey", "key",
-                 "-rawin", "-in", "data", "-sigfile", "sig"],
-                cwd=tmp, check=True, timeout=10, env=SAFE_ENV, stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                [
+                    "/usr/bin/openssl",
+                    "pkeyutl",
+                    "-verify",
+                    "-pubin",
+                    "-inkey",
+                    "key",
+                    "-rawin",
+                    "-in",
+                    "data",
+                    "-sigfile",
+                    "sig",
+                ],
+                cwd=tmp,
+                check=True,
+                timeout=10,
+                env=SAFE_ENV,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             )
-        if (fields["format"] != 1 or fields["repository"] != REPOSITORY
-                or not re.fullmatch("[a-f0-9]{64}", fields["sha256"])
-                or not re.fullmatch("[a-f0-9]{40}", fields["commit"])
-                or type(fields["size"]) is not int or not 0 < fields["size"] <= MAX_BYTES):
+        if (
+            fields["format"] != 1
+            or fields["repository"] != REPOSITORY
+            or not re.fullmatch("[a-f0-9]{64}", fields["sha256"])
+            or not re.fullmatch("[a-f0-9]{40}", fields["commit"])
+            or type(fields["size"]) is not int
+            or not 0 < fields["size"] <= MAX_BYTES
+        ):
             raise ValueError
         version_tuple(fields["version"])
         return fields
@@ -87,7 +109,9 @@ class _GitHubOnly(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         parts = urlsplit(newurl)
         if parts.scheme != "https" or parts.netloc not in (
-            "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com",
+            "github.com",
+            "release-assets.githubusercontent.com",
+            "objects.githubusercontent.com",
         ):
             raise ReleaseError("Refused an unexpected download destination.")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
@@ -107,7 +131,9 @@ def download(url, limit):
                     raise ReleaseError("Release download exceeded the safety limits.")
             return bytes(data)
     except (OSError, HTTPException, ValueError) as exc:
-        raise ReleaseError("Unable to download the release. Check connectivity, clock and TLS.") from exc
+        raise ReleaseError(
+            "Unable to download the release. Check connectivity, clock and TLS."
+        ) from exc
 
 
 def asset(filename, limit, version="", offline=None):
@@ -135,17 +161,24 @@ def stage(directory, info, key, offline=None):
         for index, item in enumerate(archive):
             parts = item.name.split("/")
             total += item.size
-            if (not item.isreg() or index >= 2048 or total > 128 * 1024**2 or len(parts) < 2
-                    or parts[0] not in ("libertybridge", "deploy")
-                    or not all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*", p) for p in parts)):
+            if (
+                not item.isreg()
+                or index >= 2048
+                or total > 128 * 1024**2
+                or len(parts) < 2
+                or parts[0] not in ("libertybridge", "deploy")
+                or not all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.@-]*", p) for p in parts)
+            ):
                 raise ReleaseError("Unsafe file in the release package.")
             destination = directory / item.name
             destination.parent.mkdir(exist_ok=True, parents=True)
             with archive.extractfile(item) as source, destination.open("xb") as target:
                 shutil.copyfileobj(source, target)
             destination.chmod(0o755 if item.mode & 0o111 else 0o644)
-    if (read_version(directory / "libertybridge/__init__.py") != info["version"]
-            or (directory / "deploy/release-signing.pub").read_bytes() != key):
+    if (
+        read_version(directory / "libertybridge/__init__.py") != info["version"]
+        or (directory / "deploy/release-signing.pub").read_bytes() != key
+    ):
         raise ReleaseError("The package version or verification key does not match.")
 
 
@@ -155,18 +188,28 @@ def require_newer(info):
 
 
 def preflight():
-    if os.uname().sysname != "Linux" or Path("/etc/debian_version").read_text().split(".")[0] != "13":
+    if (
+        os.uname().sysname != "Linux"
+        or Path("/etc/debian_version").read_text().split(".")[0] != "13"
+    ):
         raise ReleaseError("This release requires Debian 13.")
     db = Path("/var/lib/libertybridge/libertybridge.sqlite3")
-    if any(shutil.disk_usage(path).free < 128 * 1024**2 for path in ("/var/tmp", "/opt" if Path("/opt").exists() else "/")):
+    if any(
+        shutil.disk_usage(path).free < 128 * 1024**2
+        for path in ("/var/tmp", "/opt" if Path("/opt").exists() else "/")
+    ):
         raise ReleaseError("Free disk space before installing the release.")
     if db.exists() and shutil.disk_usage(db.parent).free < 2 * db.stat().st_size + 64 * 1024**2:
         raise ReleaseError("Free disk space for a database backup before installing.")
 
 
 def bootstrap():
-    parser = argparse.ArgumentParser(description="Install the latest verified LibertyBridge release.")
-    parser.add_argument("--offline", type=Path, help="directory holding the signed manifest and archive")
+    parser = argparse.ArgumentParser(
+        description="Install the latest verified LibertyBridge release."
+    )
+    parser.add_argument(
+        "--offline", type=Path, help="directory holding the signed manifest and archive"
+    )
     args = parser.parse_args()
     if os.geteuid() != 0 or not BOOTSTRAP_KEY:
         raise ReleaseError("Run the published installer with sudo on the appliance.")
@@ -188,4 +231,6 @@ if __name__ == "__main__":
     except ReleaseError as error:
         raise SystemExit(str(error)) from None
     except (OSError, EOFError, tarfile.TarError, subprocess.SubprocessError):
-        raise SystemExit("Installation failed. Check prerequisites, backup and service status.") from None
+        raise SystemExit(
+            "Installation failed. Check prerequisites, backup and service status."
+        ) from None

@@ -47,9 +47,15 @@ def status(db, cfg, *, totals=False):
     available = age is not None and age < STALE
     expiry = traffic_rules.LEASE_SECONDS if row["mode"] == "quota" else STALE
     controlled = controller_age is not None and controller_age < expiry
-    enabled = bool(row["capture"] or row["controller"] or row.get("capture_seq")
-                   or row.get("management_address") or row["mode"] != "monitor"
-                   or row["requested"] != "monitor" or row["fault"])
+    enabled = bool(
+        row["capture"]
+        or row["controller"]
+        or row.get("capture_seq")
+        or row.get("management_address")
+        or row["mode"] != "monitor"
+        or row["requested"] != "monitor"
+        or row["fault"]
+    )
     grant_state = row.get("grant_state", "unknown")
     message = ""
     if row["fault"] or row["mode"] == "unknown":
@@ -57,11 +63,16 @@ def status(db, cfg, *, totals=False):
         message = "Unable to verify the internet controls. Check the controller service."
     elif enabled and not controlled:
         grant_state = "controller_stale"
-        message = ("Controller offline. Check the controller service and verify forwarding at the console."
-                   if available else "No current worker heartbeats. Check both bridge services at the console.")
+        message = (
+            "Controller offline. Check the controller service and verify forwarding at the console."
+            if available
+            else "No current worker heartbeats. Check both bridge services at the console."
+        )
     elif row.get("counter_fault"):
         grant_state = "counter_fault"
-        message = "Cannot confirm forwarded byte counts. Check the controller and compare provider usage."
+        message = (
+            "Cannot confirm forwarded byte counts. Check the controller and compare provider usage."
+        )
     elif not enabled:
         grant_state = "unknown"
     elif row["mode"] in ("monitor", "block"):
@@ -74,7 +85,9 @@ def status(db, cfg, *, totals=False):
         if not available:
             message = "No recent meter sample. Check the monitor service, bridge ports and appliance clock."
         elif row["requested"] != row["mode"]:
-            message = f"Waiting for {MODES[row['requested']]}. Check the controller if the change stalls."
+            message = (
+                f"Waiting for {MODES[row['requested']]}. Check the controller if the change stalls."
+            )
     # Old meters kept only a cumulative count. Neither a fresh heartbeat
     # nor an upgrade proves that any of those frames were just observed.
     last_unsupported = row.get("last_unsupported", 0)
@@ -82,13 +95,22 @@ def status(db, cfg, *, totals=False):
     summary = f"Unsupported frames · {row['unsupported']:,} total"
     warning = ""
     if row["unsupported"]:
-        reported = (datetime.fromtimestamp(last_unsupported, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
-                    if unsupported_age is not None else "unknown")
+        reported = (
+            datetime.fromtimestamp(last_unsupported, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+            if unsupported_age is not None
+            else "unknown"
+        )
         summary += f" · Last reported {reported}"
         if unsupported_age is not None and unsupported_age < CLASSIFICATION_WARNING_SECONDS:
-            warning = ("The monitor could not read some recent packet copies. Service estimates or device "
-                       "matches may be incomplete. Linux counts forwarded bytes separately.")
-    ready = available and controlled and grant_state not in ("fault", "meter_stale", "meter_wait", "counter_fault")
+            warning = (
+                "The monitor could not read some recent packet copies. Service estimates or device "
+                "matches may be incomplete. Linux counts forwarded bytes separately."
+            )
+    ready = (
+        available
+        and controlled
+        and grant_state not in ("fault", "meter_stale", "meter_wait", "counter_fault")
+    )
     # Withhold unverified or expired grant counts, even if the last mode is known.
     verified = grant_state in ("active", "empty", "meter_wait", "block") or (
         grant_state == "meter_stale" and row.get("grant_state") == "meter_stale"
@@ -97,20 +119,39 @@ def status(db, cfg, *, totals=False):
     if grant_state == "active" and not row["granted_devices"]:
         grant_message = f"Only infrastructure permissions are active. {_CHECK_DEVICES}"
     info = dict(
-        enabled=enabled, available=available,
-        mode=row["mode"], requested=row["requested"],
-        ready=ready, healthy=ready and grant_state != "unknown" and row["mode"] == row["requested"]
-                             and not message,
-        meter_age=age, controller_age=controller_age, meter_healthy=available,
+        enabled=enabled,
+        available=available,
+        mode=row["mode"],
+        requested=row["requested"],
+        ready=ready,
+        healthy=ready
+        and grant_state != "unknown"
+        and row["mode"] == row["requested"]
+        and not message,
+        meter_age=age,
+        controller_age=controller_age,
+        meter_healthy=available,
         controller_healthy=controlled and grant_state not in ("fault", "counter_fault"),
         counter_gaps=row.get("counter_gaps", 0),
-        grant_state=grant_state, grant_message=grant_message,
+        grant_state=grant_state,
+        grant_message=grant_message,
         granted_devices=row.get("granted_devices", 0) if verified else None,
         granted_infrastructure=row.get("granted_infrastructure", 0) if verified else None,
         updated=f"{age}s ago" if age is not None else "Waiting",
-        drops=row["drops"], unsupported=row["unsupported"], last_unsupported=last_unsupported,
-        unsupported_summary=summary, classification_warning=warning, error=message,
-        observed=0, unassigned=0, assigned=0, infrastructure=0, classified=0, network=0, protocol=0, unidentified=0,
+        drops=row["drops"],
+        unsupported=row["unsupported"],
+        last_unsupported=last_unsupported,
+        unsupported_summary=summary,
+        classification_warning=warning,
+        error=message,
+        observed=0,
+        unassigned=0,
+        assigned=0,
+        infrastructure=0,
+        classified=0,
+        network=0,
+        protocol=0,
+        unidentified=0,
         hardware_only=hardware_required(db),
     )
     if totals:
@@ -118,7 +159,8 @@ def status(db, cfg, *, totals=False):
         services = {}
         for group, service, up, down in db.execute(
             """SELECT category,service,sum(uploaded),sum(downloaded) FROM traffic_hours
-               WHERE stamp>=? AND stamp<? GROUP BY category,service""", (cfg["start"], cfg["end"])
+               WHERE stamp>=? AND stamp<? GROUP BY category,service""",
+            (cfg["start"], cfg["end"]),
         ):
             if service not in LABELS:
                 service = "unknown"
@@ -129,11 +171,15 @@ def status(db, cfg, *, totals=False):
             info["observed"] += up + down
         info["services"] = attribution.entries(services)
         info.update(attribution.coverage(info["services"]))
-        info["detection"] = dict(db.execute(
-            """SELECT coalesce(sum(queries),0) queries,coalesce(sum(replies),0) replies,
+        info["detection"] = dict(
+            db.execute(
+                """SELECT coalesce(sum(queries),0) queries,coalesce(sum(replies),0) replies,
                      coalesce(sum(matches),0) matches,coalesce(sum(dns_bytes),0) dns_bytes,
                      coalesce(sum(missed_events),0) missed_events FROM detection_hours
-               WHERE stamp>=? AND stamp<?""", (cfg["start"], cfg["end"])).fetchone())
+               WHERE stamp>=? AND stamp<?""",
+                (cfg["start"], cfg["end"]),
+            ).fetchone()
+        )
     return info
 
 
@@ -153,7 +199,9 @@ def capture_snapshot():
 def capture_delta(before, after):
     """Compare services across all categories so a reassignment adds no bytes."""
     if before["counter_gaps"] != after["counter_gaps"]:
-        raise ValueError("Forwarding counters changed or filled. Review usage and start a new sample.")
+        raise ValueError(
+            "Forwarding counters changed or filled. Review usage and start a new sample."
+        )
     if before["period"] != after["period"]:
         raise ValueError("Patrol or billing cycle changed. Start a new sample.")
     seconds = after["capture"] - before["capture"]
@@ -170,8 +218,14 @@ def capture_delta(before, after):
         raise ValueError("Traffic counters reset. Start a new sample.")
     rows = attribution.entries(amounts)
     groups = attribution.coverage(rows)
-    return dict(seconds=seconds, drops=drops, unsupported=unsupported, services=rows,
-                observed=sum(groups.values()), coverage=groups)
+    return dict(
+        seconds=seconds,
+        drops=drops,
+        unsupported=unsupported,
+        services=rows,
+        observed=sum(groups.values()),
+        coverage=groups,
+    )
 
 
 def worker_update_active():
@@ -192,12 +246,21 @@ def request_mode(db, actor, current, mode, previous):
     from .identity import check
 
     check(mode in MODES, "Choose an internet mode.")
-    check(not worker_update_active(), "A traffic worker update is in progress. Try again after it finishes.", 409)
-    check(previous == current["requested"], "Another operator changed the mode. Refresh first.", 409)
+    check(
+        not worker_update_active(),
+        "A traffic worker update is in progress. Try again after it finishes.",
+        409,
+    )
+    check(
+        previous == current["requested"], "Another operator changed the mode. Refresh first.", 409
+    )
     if mode != "monitor":
         check(current["ready"], "The bridge is not ready for internet controls.", 409)
-        check(db.execute("SELECT 1 FROM policy WHERE category='network'").fetchone(),
-              "Configure onboard networks before enabling restrictions.", 409)
+        check(
+            db.execute("SELECT 1 FROM policy WHERE category='network'").fetchone(),
+            "Configure onboard networks before enabling restrictions.",
+            409,
+        )
     if mode != previous:
         db.execute("UPDATE traffic_state SET requested=? WHERE id=1", (mode,))
         state.audit(db, actor, f"Requested internet mode · {MODES[mode]}")
@@ -240,7 +303,9 @@ def match_peers(db, peers, networks, bypass):
     """Match direct HTTPS flows and return links waiting on account approval."""
     now = int(time.time())
     for table in ("traffic_requests", "device_signouts"):
-        db.execute(f"DELETE FROM {table} WHERE created NOT BETWEEN ? AND ?", (now-PEER_SECONDS, now))
+        db.execute(
+            f"DELETE FROM {table} WHERE created NOT BETWEEN ? AND ?", (now - PEER_SECONDS, now)
+        )
     db.execute("""DELETE FROM traffic_links WHERE device IN
                   (SELECT id FROM devices WHERE revoked=1)""")
     rows = db.execute(
@@ -277,8 +342,9 @@ def match_peers(db, peers, networks, bypass):
         device = device_ownership.match(db, row, vlan, mac, bypass)
         if device is None:
             continue
-        db.execute("INSERT OR REPLACE INTO traffic_links VALUES(?,?,?,?)",
-                   (device, vlan, mac, address))
+        db.execute(
+            "INSERT OR REPLACE INTO traffic_links VALUES(?,?,?,?)", (device, vlan, mac, address)
+        )
         from . import unassigned
 
         unassigned.linked(db, device, vlan, mac)
@@ -294,7 +360,9 @@ def bindings(db, cfg, networks, bypass, *, attachment=None):
     for device, vlan, mac, address in db.execute(query, attachment or ()):
         if mac in bypass or not client_address(address, networks):
             continue
-        record = grants.eligible_device(db, device, cfg["patrol"], cfg["terms"]["version"], cfg["as_of"])
+        record = grants.eligible_device(
+            db, device, cfg["patrol"], cfg["terms"]["version"], cfg["as_of"]
+        )
         if record is not None and not record["is_sample"]:
             result[vlan, mac, address] = device, record
     return result
@@ -310,8 +378,9 @@ def local_address(mac):
 
 
 def device_status(db, device, address):
-    row = db.execute("SELECT mac FROM traffic_links WHERE device=? AND address=?",
-                     (device, address)).fetchone()
+    row = db.execute(
+        "SELECT mac FROM traffic_links WHERE device=? AND address=?", (device, address)
+    ).fetchone()
     if not row:
         return "waiting"
     return "private" if local_address(row["mac"]) else "linked"
@@ -337,7 +406,9 @@ def export(db, cfg):
 
     report = io.StringIO()
     writer = csv.writer(report)
-    writer.writerow(("first_sample_utc", "category", "service_estimate", "upload_bytes", "download_bytes"))
+    writer.writerow(
+        ("first_sample_utc", "category", "service_estimate", "upload_bytes", "download_bytes")
+    )
     for row in db.execute(
         """SELECT stamp,category,service,uploaded,downloaded FROM traffic_hours
            WHERE stamp>=? AND stamp<? ORDER BY stamp,category,service""",

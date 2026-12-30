@@ -29,8 +29,10 @@ def setup(lab):
     credentials = Path("/var/lib/credentials")
     credentials.mkdir()
     os.environ.update(
-        LIBERTYBRIDGE_DATA="/var/lib/lab", CREDENTIALS_DIRECTORY=str(credentials),
-        LB_INTERFACE=BRIDGE, LB_CREW_HOST=PORTAL,
+        LIBERTYBRIDGE_DATA="/var/lib/lab",
+        CREDENTIALS_DIRECTORY=str(credentials),
+        LB_INTERFACE=BRIDGE,
+        LB_CREW_HOST=PORTAL,
     )
     configure(lab)
     lab.ip("lan", "link", "set", "edge", "address", CLIENT_MAC)
@@ -51,18 +53,27 @@ def setup(lab):
         # The virtual router owns .2 (local) and .3 (external) in each subnet.
         db.executemany(
             "INSERT INTO policy(category,address,label) VALUES('network',?,?)",
-            [(str(MANAGEMENT), "Management"), (addr(0, 4, 1) + "/32", "Client"),
-             (addr(0, 4, 2) + "/32", "Local"), (addr(2, 4, 2) + "/32", "Tagged local")],
+            [
+                (str(MANAGEMENT), "Management"),
+                (addr(0, 4, 1) + "/32", "Client"),
+                (addr(0, 4, 2) + "/32", "Local"),
+                (addr(2, 4, 2) + "/32", "Tagged local"),
+            ],
         )
         now = state.now()
         db.execute("INSERT INTO people(id,full_name,name_key) VALUES(1,'Test Crew','test crew')")
-        db.execute("""INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,
+        db.execute(
+            """INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,
                       status,approved_at,approved_by,quota_mode,custom_bytes)
                       VALUES(1,1,1,'crew','Test Crew','test crew',?,'active',?,'lab','custom',?)""",
-                   (now, now, 6 * IP_BYTES))
+            (now, now, 6 * IP_BYTES),
+        )
         db.execute("INSERT INTO acceptance VALUES(1,1,?,'typed','Test Crew',NULL)", (now,))
-        db.execute("""INSERT INTO devices(id,account,browser_key,name,last_login)
-                      VALUES(1,1,'browser','Phone',?)""", (now,))
+        db.execute(
+            """INSERT INTO devices(id,account,browser_key,name,last_login)
+                      VALUES(1,1,'browser','Phone',?)""",
+            (now,),
+        )
         db.execute("INSERT INTO traffic_links VALUES(1,0,?,?)", (CLIENT_MAC, addr(0, 4, 1)))
 
 
@@ -71,9 +82,11 @@ def snapshot():
         info = dict(db.execute("SELECT * FROM traffic_state").fetchone())
         usage = state.totals(db, state.config(db), 1)
         info["personal"] = usage["up"], usage["down"]
-        info["vessel"] = tuple(db.execute(
-            "SELECT coalesce(sum(uploaded),0),coalesce(sum(downloaded),0) FROM traffic_hours"
-        ).fetchone())
+        info["vessel"] = tuple(
+            db.execute(
+                "SELECT coalesce(sum(uploaded),0),coalesce(sum(downloaded),0) FROM traffic_hours"
+            ).fetchone()
+        )
     return info
 
 
@@ -92,14 +105,29 @@ def _classifier(lab, wait):
         info = traffic.status(db, state.config(db), totals=True)
     amounts = {entry.key: entry.down for entry in info["services"]}
     rtp = amounts.get("proto_rtp", 0)
-    if (sender.returncode or sink.returncode or row["vessel"] != (0, count * size)
-            or row["personal"] != (0, 0) or sum(amounts.values()) != count * size
-            or set(amounts) - {"proto_rtp", "unknown_udp", "unknown"}
-            or not 0 < rtp <= count * size // 2):
+    if (
+        sender.returncode
+        or sink.returncode
+        or row["vessel"] != (0, count * size)
+        or row["personal"] != (0, 0)
+        or sum(amounts.values()) != count * size
+        or set(amounts) - {"proto_rtp", "unknown_udp", "unknown"}
+        or not 0 < rtp <= count * size // 2
+    ):
         raise RuntimeError("Unexpected worker accounting or service estimates")
-    print(json.dumps({"sent": count, "received": received, "actual_pps": round(count / elapsed),
-                      "observed_bytes": info["observed"], "capture_drops": row["drops"],
-                      "labels": amounts, "rtp_coverage_pct": round(200 * rtp / (count * size), 2)}))
+    print(
+        json.dumps(
+            {
+                "sent": count,
+                "received": received,
+                "actual_pps": round(count / elapsed),
+                "observed_bytes": info["observed"],
+                "capture_drops": row["drops"],
+                "labels": amounts,
+                "rtp_coverage_pct": round(200 * rtp / (count * size), 2),
+            }
+        )
+    )
 
 
 def test(lab, *, classifier=False):
@@ -108,8 +136,13 @@ def test(lab, *, classifier=False):
 
     def start(name, capability):
         workers[name] = lab.spawn(
-            "setpriv", f"--bounding-set=-all,+{capability}", "--no-new-privs", "--",
-            *PYTHON, "libertybridge.traffic_runtime", name,
+            "setpriv",
+            f"--bounding-set=-all,+{capability}",
+            "--no-new-privs",
+            "--",
+            *PYTHON,
+            "libertybridge.traffic_runtime",
+            name,
         )
 
     def stop(name):
@@ -158,7 +191,10 @@ def test(lab, *, classifier=False):
         probe(lab, tag, 4, 2, True)
         probe(lab, tag, 4, 3, True)
     verify(1, 2)
-    print("PASS  Observer offline, native and tagged internet counted, local traffic excluded", flush=True)
+    print(
+        "PASS  Observer offline, native and tagged internet counted, local traffic excluded",
+        flush=True,
+    )
 
     stop("controller")
     probe(lab, 2, 4, 3, True)
@@ -167,16 +203,24 @@ def test(lab, *, classifier=False):
     print("PASS  Controller restart recovers unpolled bytes without replay", flush=True)
 
     start("monitor", "net_raw")
-    wait("restarted observer", lambda r: r["capture"] > before["capture"]
-         and r["controller"] > counted["controller"])
+    wait(
+        "restarted observer",
+        lambda r: r["capture"] > before["capture"] and r["controller"] > counted["controller"],
+    )
     probe(lab, 0, 4, 3, True)
     verify(2, 4)
-    print("PASS  Observer restart and concurrent capture keep each direction counted once", flush=True)
+    print(
+        "PASS  Observer restart and concurrent capture keep each direction counted once", flush=True
+    )
 
     with state.database(write=True) as db:
         db.execute("UPDATE traffic_state SET requested='quota'")
-    wait("personal grant", lambda r: r["mode"] == "quota" and r["grant_state"] == "active"
-         and r["granted_devices"] == 1)
+    wait(
+        "personal grant",
+        lambda r: (
+            r["mode"] == "quota" and r["grant_state"] == "active" and r["granted_devices"] == 1
+        ),
+    )
     probe(lab, 2, 4, 3, False)
     probe(lab, 0, 4, 3, True)
     verify(3, 5)
@@ -187,7 +231,10 @@ def test(lab, *, classifier=False):
     after = snapshot()
     wait("another poll", lambda r: r["controller"] > after["controller"])
     verify(3, 5)
-    print("PASS  One grant, tagged denial, shared cap cutoff, local access and no denied bytes", flush=True)
+    print(
+        "PASS  One grant, tagged denial, shared cap cutoff, local access and no denied bytes",
+        flush=True,
+    )
     stop("controller")
     stop("monitor")
 

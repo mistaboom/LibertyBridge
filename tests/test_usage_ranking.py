@@ -17,8 +17,13 @@ from libertybridge.billing import GB, Plan
 
 def member(uid, username, used, *, limit=GB, status="active", sample=False, administrator=None):
     return {
-        "id": uid, "username": username, "full_name": f"Test {username}", "status": status,
-        "is_sample": sample, "administrator": administrator, "balance": {"used": used, "limit": limit},
+        "id": uid,
+        "username": username,
+        "full_name": f"Test {username}",
+        "status": status,
+        "is_sample": sample,
+        "administrator": administrator,
+        "balance": {"used": used, "limit": limit},
     }
 
 
@@ -49,7 +54,8 @@ class RankingTests(unittest.TestCase):
 
         def render(members, view):
             return template.render(
-                usage_ranking=usage_ranking.report(members, view), plan=Plan(),
+                usage_ranking=usage_ranking.report(members, view),
+                plan=Plan(),
                 cfg={"as_of": datetime(2026, 1, 6, tzinfo=UTC)},
             )
 
@@ -77,23 +83,44 @@ class RankingTests(unittest.TestCase):
             csrf = web.session(db, client.cookies[web.session_cookie])["csrf"]
             cfg = state.config(db)
             stamp = cfg["start"]
-            db.execute("INSERT INTO people(id,name_key,full_name) VALUES(1,'alex example','Alex Example')")
-            for uid, patrol, username, status in ((1, 1, "alex", "suspended"), (2, 2, "previous", "archived")):
-                db.execute("""INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,status)
+            db.execute(
+                "INSERT INTO people(id,name_key,full_name) VALUES(1,'alex example','Alex Example')"
+            )
+            for uid, patrol, username, status in (
+                (1, 1, "alex", "suspended"),
+                (2, 2, "previous", "archived"),
+            ):
+                db.execute(
+                    """INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,status)
                               VALUES(?,?,1,?,'Alex Example','alex example',?,?)""",
-                           (uid, patrol, username, stamp, status))
+                    (uid, patrol, username, stamp, status),
+                )
                 device = accounts.bind_browser(db, uid, "test", "Tablet")
                 db.execute("INSERT INTO usage VALUES(1,?,?,?,?)", (device, stamp, uid * GB, GB))
-            db.execute("INSERT INTO usage VALUES(1,?,'2020-01-01T00:00:00+00:00',?,0)", (device, 9 * GB))
-            admins.bootstrap(db, {"first_name": "Casey", "last_name": "Example", "username": "operator",
-                                  "password": secret, "confirm": secret})
+            db.execute(
+                "INSERT INTO usage VALUES(1,?,'2020-01-01T00:00:00+00:00',?,0)", (device, 9 * GB)
+            )
+            admins.bootstrap(
+                db,
+                {
+                    "first_name": "Casey",
+                    "last_name": "Example",
+                    "username": "operator",
+                    "password": secret,
+                    "confirm": secret,
+                },
+            )
             admin = admins.crew_account(db, cfg, "operator")
             device = accounts.bind_browser(db, admin["id"], "test", "Phone")
-            db.execute("INSERT INTO usage VALUES(?,?,?,?,?)", (admin["person"], device, stamp, GB, GB))
+            db.execute(
+                "INSERT INTO usage VALUES(?,?,?,?,?)", (admin["person"], device, stamp, GB, GB)
+            )
             db.execute("INSERT INTO infrastructure_usage VALUES(?,?,?)", (stamp, 3 * GB, GB))
 
         self.assertEqual(client.get("/admin?ranking=all").status_code, 303)
-        response = client.post("/login", data={"username": "operator", "password": secret, "csrf": csrf})
+        response = client.post(
+            "/login", data={"username": "operator", "password": secret, "csrf": csrf}
+        )
         self.assertEqual(response.status_code, 303)
         overview = client.get("/admin").text
         self.assertIn('id="usage-ranking">', overview)

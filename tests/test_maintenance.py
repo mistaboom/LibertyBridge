@@ -56,16 +56,34 @@ class MaintenanceTests(unittest.TestCase):
 
     def crew_devices(self, db, *names):
         cfg = state.config(db)
-        user = accounts.insert_pending(db, cfg, {
-            "username": "alex", "first_name": "Alex", "last_name": "Example",
-        }, None)
-        accounts.accept(db, user, cfg["terms"], {
-            "version": str(cfg["terms"]["version"]), "agree": "yes",
-            "method": "typed", "typed": user["full_name"],
-        })
-        accounts.review(db, cfg, "operator", {"id": user["id"], "action": "approve", "verified": "yes"})
-        return user["id"], [accounts.bind_browser(db, user["id"], state.digest(web.ticket()), name)
-                            for name in names]
+        user = accounts.insert_pending(
+            db,
+            cfg,
+            {
+                "username": "alex",
+                "first_name": "Alex",
+                "last_name": "Example",
+            },
+            None,
+        )
+        accounts.accept(
+            db,
+            user,
+            cfg["terms"],
+            {
+                "version": str(cfg["terms"]["version"]),
+                "agree": "yes",
+                "method": "typed",
+                "typed": user["full_name"],
+            },
+        )
+        accounts.review(
+            db, cfg, "operator", {"id": user["id"], "action": "approve", "verified": "yes"}
+        )
+        return user["id"], [
+            accounts.bind_browser(db, user["id"], state.digest(web.ticket()), name)
+            for name in names
+        ]
 
     def test_v15_upgrade_preserves_sessions_and_seeds_only_verified_owners(self):
         link = (4, "00:00:5e:00:53:01", "10.0.0.10")
@@ -79,26 +97,37 @@ class MaintenanceTests(unittest.TestCase):
             db.execute("PRAGMA user_version=15")
             uid, (verified, waiting) = self.crew_devices(db, "Laptop", "Phone")
             req = web.Request({"type": "http", "headers": []})
-            tokens = [web.rotate(db, req, web.Response(), uid=uid, device=device)
-                      for device in (verified, waiting)]
+            tokens = [
+                web.rotate(db, req, web.Response(), uid=uid, device=device)
+                for device in (verified, waiting)
+            ]
             sessions = [web.session(db, token) for token in tokens]
             self.assertEqual([session["device"] for session in sessions], [verified, waiting])
             db.execute("INSERT INTO traffic_links VALUES(?,?,?,?)", (verified, *link))
-            db.execute("""INSERT INTO device_conflicts(kind,vlan,mac,first_seen,last_seen,occurrences,reviewed)
-                          VALUES('owner',?,?,?,?,3,1)""", (*link[:2], state.now(), state.now()))
+            db.execute(
+                """INSERT INTO device_conflicts(kind,vlan,mac,first_seen,last_seen,occurrences,reviewed)
+                          VALUES('owner',?,?,?,?,3,1)""",
+                (*link[:2], state.now(), state.now()),
+            )
         cli.backup()  # Installation snapshots the old schema before migrating.
         state.init()
         state.init()
         with state.database(write=True) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 19)
             self.assertEqual([web.session(db, token) for token in tokens], sessions)
-            self.assertEqual(list(traffic.allowed(db, state.config(db), *traffic.policy(db))), [link])
-            owner, = db.execute("SELECT * FROM device_owners")
+            self.assertEqual(
+                list(traffic.allowed(db, state.config(db), *traffic.policy(db))), [link]
+            )
+            (owner,) = db.execute("SELECT * FROM device_owners")
             self.assertEqual((owner["device"], owner["vlan"], owner["mac"]), (verified, *link[:2]))
             self.assertLess(owner["released"], owner["seq"])
-            signin = db.execute("SELECT seq FROM device_signins WHERE device=?", (verified,)).fetchone()
+            signin = db.execute(
+                "SELECT seq FROM device_signins WHERE device=?", (verified,)
+            ).fetchone()
             self.assertEqual(signin["seq"], owner["seq"])
-            conflict, = db.execute("SELECT occurrences,reviewed,previous_account,new_account FROM device_conflicts")
+            (conflict,) = db.execute(
+                "SELECT occurrences,reviewed,previous_account,new_account FROM device_conflicts"
+            )
             self.assertEqual(tuple(conflict), (3, 1, None, None))
 
             traffic.queue_peer(db, verified, (link[2], 41000), authenticated=False)
@@ -108,7 +137,9 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(web.session(db, tokens[1]), sessions[1])
             for table in ("traffic_links", "traffic_requests"):
                 self.assertIsNone(db.execute(f"SELECT 1 FROM {table}").fetchone())
-            self.assertIsNotNone(db.execute("SELECT 1 FROM device_owners WHERE released>=seq").fetchone())
+            self.assertIsNotNone(
+                db.execute("SELECT 1 FROM device_owners WHERE released>=seq").fetchone()
+            )
 
     def test_snapshot_keeps_active_ownership_without_released_or_pending_signouts(self):
         with state.database(write=True) as db:
@@ -123,14 +154,22 @@ class MaintenanceTests(unittest.TestCase):
             traffic.queue_peer(db, pending, ("10.0.0.3", 41000))
             device_ownership.remove(db, pending)
         with closing(sqlite3.connect(cli.backup())) as copy, state.database() as live:
-            self.assertEqual(live.execute("SELECT device FROM device_owners WHERE released>=seq").fetchone()[0],
-                             former)
-            self.assertEqual(live.execute("SELECT device FROM device_signouts").fetchone()[0], pending)
+            self.assertEqual(
+                live.execute("SELECT device FROM device_owners WHERE released>=seq").fetchone()[0],
+                former,
+            )
+            self.assertEqual(
+                live.execute("SELECT device FROM device_signouts").fetchone()[0], pending
+            )
             self.assertIsNone(copy.execute("SELECT 1 FROM device_signouts").fetchone())
-            owner, = copy.execute("SELECT * FROM device_owners")
-            current = live.execute("SELECT * FROM device_owners WHERE device=?", (active,)).fetchone()
+            (owner,) = copy.execute("SELECT * FROM device_owners")
+            current = live.execute(
+                "SELECT * FROM device_owners WHERE device=?", (active,)
+            ).fetchone()
             self.assertEqual(owner, tuple(current))
-            self.assertEqual(copy.execute("SELECT device FROM traffic_links").fetchall(), [(active,)])
+            self.assertEqual(
+                copy.execute("SELECT device FROM traffic_links").fetchall(), [(active,)]
+            )
 
     def test_rotation_and_daily_replacement(self):
         first = cli.backup()
@@ -156,19 +195,25 @@ class MaintenanceTests(unittest.TestCase):
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 19)
             self.assertEqual(portal_settings.read(db), portal_settings.Settings())
             self.assertEqual(db.execute("SELECT mode FROM traffic_state").fetchone()[0], "quota")
-            self.assertEqual(db.execute("SELECT hardware_only FROM traffic_settings").fetchone()[0], 0)
+            self.assertEqual(
+                db.execute("SELECT hardware_only FROM traffic_settings").fetchone()[0], 0
+            )
             mac = "00:00:5e:00:53:aa"
             db.execute("UPDATE portal_settings SET mode='on'")
             db.execute("INSERT INTO portal_peers VALUES('10.0.0.2',4321,0,?,123)", (mac,))
         state.init()
         with closing(sqlite3.connect(cli.backup())) as copy:
             self.assertEqual(portal_settings.read(copy), portal_settings.Settings())
-            self.assertEqual(copy.execute("SELECT requested,mode FROM traffic_state").fetchone(),
-                             ("block", "block"))
+            self.assertEqual(
+                copy.execute("SELECT requested,mode FROM traffic_state").fetchone(),
+                ("block", "block"),
+            )
             self.assertIsNone(copy.execute("SELECT * FROM portal_peers").fetchone())
         with state.database() as db:
-            self.assertEqual(tuple(db.execute("SELECT requested,mode FROM traffic_state").fetchone()),
-                             ("quota", "quota"))
+            self.assertEqual(
+                tuple(db.execute("SELECT requested,mode FROM traffic_state").fetchone()),
+                ("quota", "quota"),
+            )
             self.assertEqual(portal_settings.read(db), portal_settings.Settings("on"))
             self.assertIsNotNone(db.execute("SELECT * FROM portal_peers").fetchone())
 
@@ -185,23 +230,37 @@ class MaintenanceTests(unittest.TestCase):
                             mac TEXT NOT NULL DEFAULT '',
                             CHECK((mode='test' AND length(mac)=17) OR (mode<>'test' AND mac=''))
                         )""")
-                        db.execute("INSERT INTO portal_settings VALUES(1,?,?)",
-                                   (mode, mac if mode == "test" else ""))
-                        db.execute("INSERT INTO portal_peers VALUES('10.0.0.2',4321,0,?,123)", (mac,))
+                        db.execute(
+                            "INSERT INTO portal_settings VALUES(1,?,?)",
+                            (mode, mac if mode == "test" else ""),
+                        )
+                        db.execute(
+                            "INSERT INTO portal_peers VALUES('10.0.0.2',4321,0,?,123)", (mac,)
+                        )
                         db.execute("UPDATE traffic_state SET mode='quota',requested='quota'")
                         db.execute(f"PRAGMA user_version={version}")
                     with closing(sqlite3.connect(cli.backup())) as copy:
-                        self.assertEqual(copy.execute("SELECT mode,mac FROM portal_settings").fetchone(),
-                                         ("off", ""))
+                        self.assertEqual(
+                            copy.execute("SELECT mode,mac FROM portal_settings").fetchone(),
+                            ("off", ""),
+                        )
                     state.init()
                     state.init()
                     with state.database(write=True) as db:
-                        self.assertEqual(portal_settings.read(db), portal_settings.Settings(expected))
-                        self.assertEqual([r[1] for r in db.execute("PRAGMA table_info(portal_settings)")],
-                                         ["id", "mode"])
+                        self.assertEqual(
+                            portal_settings.read(db), portal_settings.Settings(expected)
+                        )
+                        self.assertEqual(
+                            [r[1] for r in db.execute("PRAGMA table_info(portal_settings)")],
+                            ["id", "mode"],
+                        )
                         self.assertIsNone(db.execute("SELECT * FROM portal_peers").fetchone())
-                        self.assertEqual(tuple(db.execute("SELECT requested,mode FROM traffic_state").fetchone()),
-                                         ("quota", "quota"))
+                        self.assertEqual(
+                            tuple(
+                                db.execute("SELECT requested,mode FROM traffic_state").fetchone()
+                            ),
+                            ("quota", "quota"),
+                        )
                         with self.assertRaises(sqlite3.IntegrityError):
                             db.execute("UPDATE portal_settings SET mode='test'")
 
@@ -231,4 +290,6 @@ class MaintenanceTests(unittest.TestCase):
             for table in ("kernel_meter", "kernel_checkpoints", "service_estimates"):
                 self.assertIsNotNone(live.execute(f"SELECT 1 FROM {table}").fetchone())
                 self.assertIsNone(copy.execute(f"SELECT 1 FROM {table}").fetchone())
-            self.assertEqual(copy.execute("SELECT sum(uploaded) FROM traffic_hours").fetchone()[0], 5)
+            self.assertEqual(
+                copy.execute("SELECT sum(uploaded) FROM traffic_hours").fetchone()[0], 5
+            )

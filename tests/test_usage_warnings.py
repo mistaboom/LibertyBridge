@@ -16,20 +16,34 @@ class WarningTests(unittest.TestCase):
     def setUp(self):
         self.db = writable_database(self)
         self.cfg = state.config(self.db)
-        self.cfg.update(start="2026-01-01T00:00:00+00:00", end="2026-02-01T00:00:00+00:00",
-                        as_of=datetime(2026, 1, 15, tzinfo=UTC))
-        self.db.execute("INSERT INTO people(id,name_key,full_name) VALUES(1,'alex example','Alex Example')")
-        self.db.execute("""INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,status,
+        self.cfg.update(
+            start="2026-01-01T00:00:00+00:00",
+            end="2026-02-01T00:00:00+00:00",
+            as_of=datetime(2026, 1, 15, tzinfo=UTC),
+        )
+        self.db.execute(
+            "INSERT INTO people(id,name_key,full_name) VALUES(1,'alex example','Alex Example')"
+        )
+        self.db.execute(
+            """INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,status,
                                                 quota_mode,custom_bytes)
                            VALUES(1,1,1,'example','Alex Example','alex example',?,'active','custom',?)""",
-                        (self.cfg['start'], 10 * GB))
-        self.db.execute("""INSERT INTO devices(id,account,browser_key,name,last_login)
-                           VALUES(1,1,'synthetic','Tablet',?)""", (self.cfg["start"],))
+            (self.cfg["start"], 10 * GB),
+        )
+        self.db.execute(
+            """INSERT INTO devices(id,account,browser_key,name,last_login)
+                           VALUES(1,1,'synthetic','Tablet',?)""",
+            (self.cfg["start"],),
+        )
 
     def pending(self):
         members = [dict(row) for row in self.db.execute("SELECT * FROM accounts")]
-        return {w.kind: w for w in usage_warnings.pending(
-            self.db, self.cfg, members, usage_warnings.read(self.db))}
+        return {
+            w.kind: w
+            for w in usage_warnings.pending(
+                self.db, self.cfg, members, usage_warnings.read(self.db)
+            )
+        }
 
     def review(self, warning):
         form = {"id": str(warning.account), "kind": warning.kind, "token": warning.token}
@@ -41,9 +55,14 @@ class WarningTests(unittest.TestCase):
 
     def test_thresholds_validate_and_preserve_last_good_values(self):
         original = usage_warnings.read(self.db)
-        self.assertEqual(original.form(), {"previous": "1", "percent": "80", "rapid_gb": "2", "minutes": "60"})
-        for key, values in (("percent", ("0", "-1", "1.5", "100")), ("minutes", ("", "0", "1441", "-1")),
-                            ("rapid_gb", ("0", "-1", "1.0012", "1e2", "NaN", "10000.001", "9" * 8000))):
+        self.assertEqual(
+            original.form(), {"previous": "1", "percent": "80", "rapid_gb": "2", "minutes": "60"}
+        )
+        for key, values in (
+            ("percent", ("0", "-1", "1.5", "100")),
+            ("minutes", ("", "0", "1441", "-1")),
+            ("rapid_gb", ("0", "-1", "1.0012", "1e2", "NaN", "10000.001", "9" * 8000)),
+        ):
             for value in values:
                 with self.subTest(key=key, value=value[:10]), self.assertRaises(Problem):
                     self.save(**{key: value})
@@ -57,7 +76,9 @@ class WarningTests(unittest.TestCase):
         self.assertEqual(usage_warnings.read(self.db).revision, 3)
 
     def test_exact_threshold_review_escalation_and_cycle_rollover(self):
-        self.db.execute("INSERT INTO usage VALUES(1,1,?,?,?)", (self.cfg["start"], 3 * GB, 5 * GB - 1))
+        self.db.execute(
+            "INSERT INTO usage VALUES(1,1,?,?,?)", (self.cfg["start"], 3 * GB, 5 * GB - 1)
+        )
         self.assertFalse(self.pending())
         self.db.execute("UPDATE usage SET uploaded=uploaded+1")
         first = self.pending()["near"]
@@ -72,8 +93,11 @@ class WarningTests(unittest.TestCase):
         self.assertEqual(set(self.pending()), {"over"})
         self.review(self.pending()["over"])
         self.assertFalse(self.pending())
-        self.cfg.update(start=self.cfg["end"], end="2026-03-01T00:00:00+00:00",
-                        as_of=datetime(2026, 2, 2, tzinfo=UTC))
+        self.cfg.update(
+            start=self.cfg["end"],
+            end="2026-03-01T00:00:00+00:00",
+            as_of=datetime(2026, 2, 2, tzinfo=UTC),
+        )
         self.db.execute("INSERT INTO usage VALUES(1,1,?,?,?)", (self.cfg["start"], 2 * GB, 6 * GB))
         self.assertIn("near", self.pending())
         with self.assertRaises(Problem):
@@ -128,12 +152,21 @@ class WarningUpgradeTests(unittest.TestCase):
         state.init()
         with state.database(write=True) as db:
             self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 19)
-            self.assertEqual(tuple(db.execute("SELECT unsupported,last_unsupported FROM traffic_state").fetchone()),
-                             (2, 0))
+            self.assertEqual(
+                tuple(
+                    db.execute("SELECT unsupported,last_unsupported FROM traffic_state").fetchone()
+                ),
+                (2, 0),
+            )
             usage_warnings.save(db, "editor", usage_warnings.read(db).form() | {"percent": "67"})
-            db.execute("INSERT INTO people(id,name_key,full_name) VALUES(1,'alex example','Alex Example')")
-            db.execute("""INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,status)
-                          VALUES(1,1,1,'alex','Alex Example','alex example',?,'active')""", (state.now(),))
+            db.execute(
+                "INSERT INTO people(id,name_key,full_name) VALUES(1,'alex example','Alex Example')"
+            )
+            db.execute(
+                """INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,status)
+                          VALUES(1,1,1,'alex','Alex Example','alex example',?,'active')""",
+                (state.now(),),
+            )
             recent_usage.record(db, state.config(db), {1: (GB, GB)})
             db.execute("INSERT INTO usage_reviews VALUES(1,'rapid','example',123)")
         state.init()

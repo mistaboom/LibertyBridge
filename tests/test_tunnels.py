@@ -11,7 +11,9 @@ def wireguard(sequence, index=23, size=96):
     return struct.pack("<IIQ", 4, index, sequence) + bytes(size - 16)
 
 
-def ike(*, initiator=19, responder=0, payload=33, version=0x20, exchange=34, flags=8, mid=0, length=80):
+def ike(
+    *, initiator=19, responder=0, payload=33, version=0x20, exchange=34, flags=8, mid=0, length=80
+):
     return struct.pack(
         "!QQBBBBII", initiator, responder, payload, version, exchange, flags, mid, length
     ) + bytes(52)

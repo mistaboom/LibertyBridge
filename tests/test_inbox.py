@@ -25,7 +25,9 @@ OTHER = "00:00:5e:00:53:02"
 class InboxTests(unittest.TestCase):
     def setUp(self):
         self.db = writable_database(self)
-        self.db.execute("INSERT INTO policy VALUES (1,'infrastructure',?,'Test server')", (SERVER.upper(),))
+        self.db.execute(
+            "INSERT INTO policy VALUES (1,'infrastructure',?,'Test server')", (SERVER.upper(),)
+        )
         self.db.execute("INSERT INTO policy VALUES (2,'network','10.0.0.0/16','Onboard')")
         self.networks, self.bypass = traffic.policy(self.db)
         self.watched = inbox.watch_macs(self.db, {OTHER: (1, 1)}, self.bypass)
@@ -42,13 +44,23 @@ class InboxTests(unittest.TestCase):
     def test_simultaneous_address_network_and_shared_ip_warnings(self):
         self.assertEqual(self.watched, {SERVER, OTHER})
         self.observe((1, SERVER, "10.0.1.2"))
-        self.observe((1, SERVER, "10.0.1.3"), (1, OTHER, "10.0.1.2"),
-                     (1, SERVER, "203.0.113.1"), (1, "00:00:5e:00:53:03", "10.0.1.3"))
+        self.observe(
+            (1, SERVER, "10.0.1.3"),
+            (1, OTHER, "10.0.1.2"),
+            (1, SERVER, "203.0.113.1"),
+            (1, "00:00:5e:00:53:03", "10.0.1.3"),
+        )
         self.assertFalse(self.events())
-        self.observe((1, SERVER, "10.0.1.2"), (1, SERVER, "10.0.1.3"),
-                     (1, OTHER, "10.0.1.2"), (2, SERVER, "10.0.2.2"))
-        self.assertCountEqual([r["kind"] for r in self.events()],
-                              ["addresses", "networks", "networks", "shared", "shared"])
+        self.observe(
+            (1, SERVER, "10.0.1.2"),
+            (1, SERVER, "10.0.1.3"),
+            (1, OTHER, "10.0.1.2"),
+            (2, SERVER, "10.0.2.2"),
+        )
+        self.assertCountEqual(
+            [r["kind"] for r in self.events()],
+            ["addresses", "networks", "networks", "shared", "shared"],
+        )
         self.assertEqual(traffic.policy(self.db)[1], {SERVER})
         self.assertFalse(self.db.execute("SELECT * FROM traffic_links").fetchone())
 
@@ -58,7 +70,7 @@ class InboxTests(unittest.TestCase):
 
         conflict()
         conflict()
-        row, = self.events()
+        (row,) = self.events()
         self.assertEqual(row["occurrences"], 2)
         form = {"id": row["id"], "first_seen": row["first_seen"]}
         inbox.review(self.db, "operator", form)
@@ -66,7 +78,7 @@ class InboxTests(unittest.TestCase):
         self.assertTrue(self.events()[0]["reviewed"])
         self.clock.return_value = (self.first + timedelta(minutes=20)).isoformat()
         conflict()
-        row, = self.events()
+        (row,) = self.events()
         self.assertFalse(row["reviewed"])
         self.assertEqual(row["occurrences"], 1)
         with self.assertRaises(Problem):
@@ -77,11 +89,15 @@ class InboxTests(unittest.TestCase):
 
     def create_accounts(self):
         for uid in (1, 2):
-            self.db.execute("""INSERT INTO accounts(id,patrol,username,full_name,name_key,created,status)
+            self.db.execute(
+                """INSERT INTO accounts(id,patrol,username,full_name,name_key,created,status)
                                VALUES(?,1,?,'Test User','test user',?,'active')""",
-                            (uid, f"test{uid}", state.now()))
-            self.db.execute("UPDATE accounts SET person=?,approved_at=? WHERE id=?",
-                            (accounts.create_person(self.db, uid), state.now(), uid))
+                (uid, f"test{uid}", state.now()),
+            )
+            self.db.execute(
+                "UPDATE accounts SET person=?,approved_at=? WHERE id=?",
+                (accounts.create_person(self.db, uid), state.now(), uid),
+            )
 
     def connect(self, account, mac, address="10.0.1.2", browser="test", vlan=1):
         device = accounts.bind_browser(self.db, account, browser, "Test device")
@@ -92,14 +108,20 @@ class InboxTests(unittest.TestCase):
 
     def conflict(self):
         members = [dict(row) for row in self.db.execute("SELECT * FROM crew_accounts")]
-        notice, = inbox.notices(self.db, state.config(self.db), {"enabled": False}, 0, members)
-        issue, = notice.conflicts
+        (notice,) = inbox.notices(self.db, state.config(self.db), {"enabled": False}, 0, members)
+        (issue,) = notice.conflicts
         return issue
 
     def removal_form(self):
         issue = self.conflict()
-        return {"id": issue["id"], "first_seen": issue["first_seen"], "snapshot": issue["snapshot"],
-                "action": "remove", "target": "all", "confirm": "yes"}
+        return {
+            "id": issue["id"],
+            "first_seen": issue["first_seen"],
+            "snapshot": issue["snapshot"],
+            "action": "remove",
+            "target": "all",
+            "confirm": "yes",
+        }
 
     def test_authenticated_owner_change_and_server_sign_in_do_not_grant_bypass(self):
         self.create_accounts()
@@ -119,23 +141,30 @@ class InboxTests(unittest.TestCase):
         self.assertFalse(self.db.execute("SELECT * FROM traffic_links").fetchone())
         self.connect(2, OTHER, "10.0.1.3")
         self.connect(2, OTHER, "10.0.1.3")
-        warning, = self.events()
+        (warning,) = self.events()
         self.assertEqual((warning["kind"], warning["occurrences"]), ("owner", 1))
         issue = self.conflict()
         self.assertEqual(issue["previous"]["username"], "test1")
         self.assertEqual(issue["current"]["username"], "test2")
-        form = {"action": "keep", "id": warning["id"], "first_seen": warning["first_seen"],
-                "snapshot": issue["snapshot"]}
+        form = {
+            "action": "keep",
+            "id": warning["id"],
+            "first_seen": warning["first_seen"],
+            "snapshot": issue["snapshot"],
+        }
         inbox.review(self.db, "operator", form)
         self.connect(1, OTHER, browser="second")
-        latest, = self.events()
-        self.assertEqual((latest["previous_account"], latest["new_account"], latest["occurrences"]),
-                         (2, 1, 2))
+        (latest,) = self.events()
+        self.assertEqual(
+            (latest["previous_account"], latest["new_account"], latest["occurrences"]), (2, 1, 2)
+        )
         self.assertFalse(latest["reviewed"])
         with self.assertRaises(Problem):
             inbox.review(self.db, "operator", form)
-        events = [row[0] for row in self.db.execute(
-            "SELECT event FROM audit WHERE actor='bridge' ORDER BY id")]
+        events = [
+            row[0]
+            for row in self.db.execute("SELECT event FROM audit WHERE actor='bridge' ORDER BY id")
+        ]
         self.assertEqual(len(events), 2)
         self.assertIn("account #1 to account #2", events[0])
         self.assertIn("account #2 to account #1", events[1])
@@ -154,14 +183,19 @@ class InboxTests(unittest.TestCase):
         device_ownership.remove(self.db, first)
         account = self.db.execute("SELECT * FROM accounts WHERE id=2").fetchone()
         phone = self.connect(2, "00:00:5e:00:53:03")
-        manual_devices.register(self.db, account, phone, "10.0.1.2", {"name": "Console", "mac": OTHER})
+        manual_devices.register(
+            self.db, account, phone, "10.0.1.2", {"name": "Console", "mac": OTHER}
+        )
         watched = manual_devices.watch(self.db)
         self.assertFalse(self.events())
         for _ in range(2):
-            manual_devices.match(self.db, watched, [(1, OTHER, "10.0.1.4")], self.networks, self.bypass)
-        warning, = self.events()
-        self.assertEqual((warning["previous_account"], warning["new_account"], warning["occurrences"]),
-                         (1, 2, 1))
+            manual_devices.match(
+                self.db, watched, [(1, OTHER, "10.0.1.4")], self.networks, self.bypass
+            )
+        (warning,) = self.events()
+        self.assertEqual(
+            (warning["previous_account"], warning["new_account"], warning["occurrences"]), (1, 2, 1)
+        )
         inbox.review(self.db, "operator", self.removal_form())
         self.assertFalse(manual_devices.watch(self.db))
         self.assertEqual(self.db.execute("SELECT device FROM traffic_links").fetchone()[0], phone)
@@ -178,16 +212,25 @@ class InboxTests(unittest.TestCase):
         self.assertEqual(error.exception.status, 409)
         form = self.removal_form()
         unrelated = self.connect(1, "00:00:5e:00:53:07", address="10.0.1.7", browser="other")
-        for invalid in ({"confirm": ""}, {"target": str(past)}, {"target": str(unrelated)}, {"snapshot": ""}):
+        for invalid in (
+            {"confirm": ""},
+            {"target": str(past)},
+            {"target": str(unrelated)},
+            {"snapshot": ""},
+        ):
             with self.assertRaises(Problem):
                 inbox.review(self.db, "operator", form | invalid)
         self.assertFalse(self.events()[0]["reviewed"])
-        self.assertCountEqual((r[0] for r in self.db.execute("SELECT device FROM traffic_links")),
-                              (current, second, unrelated))
+        self.assertCountEqual(
+            (r[0] for r in self.db.execute("SELECT device FROM traffic_links")),
+            (current, second, unrelated),
+        )
         inbox.review(self.db, "operator", form | {"target": str(second)})
         self.assertTrue(self.events()[0]["reviewed"])
-        self.assertCountEqual((r[0] for r in self.db.execute("SELECT device FROM traffic_links")),
-                              (current, unrelated))
+        self.assertCountEqual(
+            (r[0] for r in self.db.execute("SELECT device FROM traffic_links")),
+            (current, unrelated),
+        )
         with self.assertRaises(Problem):
             inbox.review(self.db, "operator", form)
 
@@ -242,12 +285,19 @@ class ConflictPortalTests(PortalCase):
         self.previous = self.join(self.member)
         self.approve(self.previous)
         self.other = self.browser()
-        self.current = self.join(self.other, first_name="Robin", last_name="Sample",
-                                 typed="Robin Sample", username="robin")
+        self.current = self.join(
+            self.other,
+            first_name="Robin",
+            last_name="Sample",
+            typed="Robin Sample",
+            username="robin",
+        )
         person = self.approve(self.current)
         self.device = self.session(self.other)["device"]
         with state.database(write=True) as db:
-            db.execute("INSERT INTO usage VALUES(?,?,?,?,?)", (person, self.device, state.now(), 47, 53))
+            db.execute(
+                "INSERT INTO usage VALUES(?,?,?,?,?)", (person, self.device, state.now(), 47, 53)
+            )
             db.execute("UPDATE devices SET name='Shared tablet' WHERE id=?", (self.device,))
             self.attach(db, self.device, 0)
             inbox.owner_change(db, 0, OTHER, self.previous, self.current)
@@ -287,8 +337,11 @@ class ConflictPortalTests(PortalCase):
         self.assertIn('<select name="target"', page)
         self.assertIn("VLAN 3", page)
         form = dict(self.row("SELECT id,first_seen FROM device_conflicts"))
-        form.update(snapshot=re.search(r'name="snapshot" value="([^"]+)"', page)[1],
-                    action="remove", target="all")
+        form.update(
+            snapshot=re.search(r'name="snapshot" value="([^"]+)"', page)[1],
+            action="remove",
+            target="all",
+        )
         review = self.path + "/review"
         self.post(self.member, review, 403, confirm="yes", **form)
         self.post(self.admin, review, 403, csrf="stale", confirm="yes", **form)
@@ -300,9 +353,15 @@ class ConflictPortalTests(PortalCase):
         self.assertFalse(self.session(self.other))
         self.assertFalse(self.session(self.member))
         self.assertTrue(self.session(self.admin))
-        self.assertEqual(self.row("SELECT uploaded+downloaded FROM usage WHERE device=?", self.device)[0], 100)
+        self.assertEqual(
+            self.row("SELECT uploaded+downloaded FROM usage WHERE device=?", self.device)[0], 100
+        )
         self.assertEqual(self.row("SELECT mode FROM traffic_state")[0], "monitor")
         self.assertFalse(self.row("SELECT device FROM traffic_links WHERE mac=?", OTHER))
-        self.assertFalse(self.row("SELECT device FROM device_owners WHERE mac=? AND released<seq", OTHER))
-        self.assertEqual(self.row("SELECT count(*) FROM audit WHERE event LIKE 'Removed device %'")[0], 2)
+        self.assertFalse(
+            self.row("SELECT device FROM device_owners WHERE mac=? AND released<seq", OTHER)
+        )
+        self.assertEqual(
+            self.row("SELECT count(*) FROM audit WHERE event LIKE 'Removed device %'")[0], 2
+        )
         self.assertNotIn(OTHER.upper(), self.get(self.admin, self.path).text)

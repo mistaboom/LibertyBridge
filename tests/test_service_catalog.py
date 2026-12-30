@@ -53,11 +53,20 @@ class CatalogTests(unittest.TestCase):
 
     def test_no_app_guess_for_related_infrastructure_or_lookalikes(self):
         for host in (
-            b"other.akamaized.net", b"other.cdn-apple.com", b"lh3.googleusercontent.com",
-            b"shared.googleapis.com", b"cache.googlevideo.com", b"static.fbcdn.net",
-            b"tenant.cloudfront.net", b"media.amazonaws.com", b"content.live.com",
-            b"mp.microsoft.com", b"play-lh.googleusercontent.com.example",
-            b"notsteamstatic.com", b"youtubei-googleapis.com", b"fakeupdates.cdn-apple.com",
+            b"other.akamaized.net",
+            b"other.cdn-apple.com",
+            b"lh3.googleusercontent.com",
+            b"shared.googleapis.com",
+            b"cache.googlevideo.com",
+            b"static.fbcdn.net",
+            b"tenant.cloudfront.net",
+            b"media.amazonaws.com",
+            b"content.live.com",
+            b"mp.microsoft.com",
+            b"play-lh.googleusercontent.com.example",
+            b"notsteamstatic.com",
+            b"youtubei-googleapis.com",
+            b"fakeupdates.cdn-apple.com",
         ):
             with self.subTest(host=host):
                 self.assertEqual(classify.domain_service(host), "unknown")

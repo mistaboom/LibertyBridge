@@ -25,7 +25,7 @@ TABLE = "libertybridge_accounting"
 _OWNER = "LibertyBridge accounting v1"
 _FAMILY = f"bridge {TABLE}"
 _LIMIT = 4096  # per direction, address family and native/tagged group
-_GRACE = 300   # seconds for the ledger to collect the final, inactive snapshot
+_GRACE = 300  # seconds for the ledger to collect the final, inactive snapshot
 _MAX_GROUPS = 8
 _TAGS = ("", "vlan", "8021ad")
 _PROTOCOLS = {4: "ip", 6: "ip6"}
@@ -77,9 +77,11 @@ def _new(generation, start):
         protocol = _PROTOCOLS[v]
         field = "saddr" if direction == "u" else "daddr"
         key = ("vlan id . " if tagged else "") + f"ether {field} . {protocol} {field}"
-        yield (f"create set {_FAMILY} {name} {{ typeof {key}; flags dynamic; "
-               f"counter; size {_LIMIT}; }}")
-        for tag in (_TAGS[1:] if tagged else _TAGS[:1]):
+        yield (
+            f"create set {_FAMILY} {name} {{ typeof {key}; flags dynamic; "
+            f"counter; size {_LIMIT}; }}"
+        )
+        for tag in _TAGS[1:] if tagged else _TAGS[:1]:
             match = f"add rule {_FAMILY} {chain} {_frame(tag, protocol)}"
             yield f"{match} update @{name} {{ {key} }} return"
             yield f"{match} counter return"
@@ -117,8 +119,10 @@ def _filters(ports, networks):
             if tag:
                 yield f"{frame} vlan id 4095 return"
             if v == 6:
-                yield (f"{frame} ip6 hoplimit 255 meta l4proto ipv6-icmp "
-                       "icmpv6 type { 133, 134, 135, 136, 137 } return")
+                yield (
+                    f"{frame} ip6 hoplimit 255 meta l4proto ipv6-icmp "
+                    "icmpv6 type { 133, 134, 135, 136, 137 } return"
+                )
             for port, near, far in ((lan, "saddr", "daddr"), (router, "daddr", "saddr")):
                 match = f'iifname "{port}" {frame} {protocol}'
                 yield f"{match} {near} {_cidrs(client)} return"
@@ -129,13 +133,19 @@ def _dispatch(ports, networks, current, following, cutoff):
     filters = list(_filters(ports, networks))
     for direction, src, dst in (("u", ports.lan, ports.router), ("d", ports.router, ports.lan)):
         pair = f'iifname "{src}" oifname "{dst}"'
-        filters.extend([f"{pair} meta time >= {cutoff} goto {direction}_{following}",
-                        f"{pair} goto {direction}_{current}"])
+        filters.extend(
+            [
+                f"{pair} meta time >= {cutoff} goto {direction}_{following}",
+                f"{pair} goto {direction}_{current}",
+            ]
+        )
     digest = hashlib.sha256("\n".join(filters).encode()).hexdigest()[:32]
     fingerprint = f"{len(filters)} {digest}"
     return fingerprint, [
-        (f'create chain {_FAMILY} forward {{ type filter hook forward priority 100; '
-         f'policy accept; comment "{fingerprint}"; }}'),
+        (
+            f"create chain {_FAMILY} forward {{ type filter hook forward priority 100; "
+            f'policy accept; comment "{fingerprint}"; }}'
+        ),
         *(f"add rule {_FAMILY} forward {rule}" for rule in filters),
     ]
 
@@ -181,8 +191,13 @@ def _snapshot(generation, chains, sets, rules):
                 raise ValueError
             overflow |= _number(check[-2]["counter"]["packets"]) > 0
             unattributed[direction == "d"] += _number(check[-2]["counter"]["bytes"])
-    return Snapshot(generation, datetime.fromtimestamp(stamp, UTC),
-                    {key: tuple(pair) for key, pair in totals.items()}, overflow, tuple(unattributed))
+    return Snapshot(
+        generation,
+        datetime.fromtimestamp(stamp, UTC),
+        {key: tuple(pair) for key, pair in totals.items()},
+        overflow,
+        tuple(unattributed),
+    )
 
 
 def _read():
@@ -190,8 +205,11 @@ def _read():
     inventory = json.loads(traffic_rules._nft("-j", "list", "tables"))["nftables"]
     if not isinstance(inventory, list) or not inventory:
         raise ValueError
-    ours = [row["table"] for row in inventory if "table" in row
-            and row["table"]["family"] == "bridge" and row["table"]["name"] == TABLE]
+    ours = [
+        row["table"]
+        for row in inventory
+        if "table" in row and row["table"]["family"] == "bridge" and row["table"]["name"] == TABLE
+    ]
     if not ours:
         return None, {}, {}
     if len(ours) != 1 or ours[0].get("comment") != _OWNER:
@@ -207,15 +225,21 @@ def _read():
             rule = row["rule"]
             rules[rule["chain"]].append(rule["expr"])
     forward = chains.pop("forward")
-    if (forward["hook"] != "forward" or forward["prio"] != 100 or forward["policy"] != "accept"
-            or len(rules["forward"]) != int(forward["comment"].split()[0])):
+    if (
+        forward["hook"] != "forward"
+        or forward["prio"] != 100
+        or forward["policy"] != "accept"
+        or len(rules["forward"]) != int(forward["comment"].split()[0])
+    ):
         raise ValueError
     if not all(re.fullmatch("[udr]_[a-f0-9]{32}", name) for name in chains):
         raise ValueError
     generations = {name[2:] for name in chains}
     if not 2 <= len(generations) <= _MAX_GROUPS or len(sets) != len(generations) * 8:
         raise ValueError
-    retired = {name[2:]: int(row["comment"]) for name, row in chains.items() if name.startswith("r_")}
+    retired = {
+        name[2:]: int(row["comment"]) for name, row in chains.items() if name.startswith("r_")
+    }
     groups = {key: _snapshot(key, chains, sets, rules) for key in generations}
     return forward["comment"], groups, retired
 
@@ -239,8 +263,11 @@ def sample(ports, networks, start, end):
         # Kernel tables and the monotonic clock share the host's boot
         # lifetime. NTP adjustments cannot retire a final sample early.
         now = int(time.monotonic())
-        active = {_timestamp(group.start): key for key, group in groups.items()
-                  if key not in retired and not group.overflow}
+        active = {
+            _timestamp(group.start): key
+            for key, group in groups.items()
+            if key not in retired and not group.overflow
+        }
         selected = []
         for cutoff in (left, right):
             key = active.get(cutoff)
@@ -268,7 +295,9 @@ def sample(ports, networks, start, end):
         if commands:
             traffic_rules._nft("-f", "-", data="\n".join(commands) + "\n")
             installed, groups, retired = _read()
-            if installed != fingerprint or any(key not in groups or key in retired for key in selected):
+            if installed != fingerprint or any(
+                key not in groups or key in retired for key in selected
+            ):
                 raise RuntimeError("Could not verify installed accounting counters")
         visible = (g for key, g in groups.items() if key != selected[1] or g.readings or g.overflow)
         return tuple(sorted(visible, key=lambda g: (g.start, g.generation)))

@@ -138,7 +138,9 @@ def throttle(*, enrollment=False, recovery=False):
         t = time.monotonic()
         if recovery:
             # Public requests must not consume the budget for sign-in or code redemption.
-            _check_rate_limit(recovery_requests, t, 35, "Too many reset requests. Try again in a minute.")
+            _check_rate_limit(
+                recovery_requests, t, 35, "Too many reset requests. Try again in a minute."
+            )
             recovery_requests.append(t)
             return
         _check_rate_limit(attempts, t, 35, "Too many attempts. Try again in a minute.")
@@ -298,7 +300,9 @@ def remember_browser(resp, key):
 
 def sign_in(db, req, a, *, operator=None):
     key, name = browser_identity(req)
-    device = accounts.bind_browser(db, a["id"], digest(key), name, verify_attachment=bool(CREW_HOST))
+    device = accounts.bind_browser(
+        db, a["id"], digest(key), name, verify_attachment=bool(CREW_HOST)
+    )
     resp = redirect("/dashboard")
     rotate(db, req, resp, uid=None if operator else a["id"], device=device, operator=operator)
     if CREW_HOST:
@@ -425,8 +429,13 @@ def policy_action(db, req, operator, form, ctx):
         ctx["status_code"] = exc.status
         error = exc.message
     if preview and req.headers.get("x-policy-preview") == "1":
-        return page("policy_preview", coverage=draft["coverage"], policy_error=error,
-                    plan=ctx["plan"], status_code=ctx.get("status_code", 200))
+        return page(
+            "policy_preview",
+            coverage=draft["coverage"],
+            policy_error=error,
+            plan=ctx["plan"],
+            status_code=ctx.get("status_code", 200),
+        )
     if action == "delete":
         draft = next((p for p in policies.read(db) if p["id"] == draft["id"]), draft)
         ctx.update(policy_delete=True, delete_stale=ctx.get("status_code") == 409)
@@ -441,11 +450,22 @@ def retry_authentication(req, path, form, error):
         if guest["account"] or guest["operator"]:
             raise error
         cfg = state.config(db)
-        ctx = dict(cfg=cfg, plan=cfg["plan"], terms=cfg["terms"], user=None, session=guest,
-                   traffic=traffic.status(db, cfg), status_code=error.status)
+        ctx = dict(
+            cfg=cfg,
+            plan=cfg["plan"],
+            terms=cfg["terms"],
+            user=None,
+            session=guest,
+            traffic=traffic.status(db, cfg),
+            status_code=error.status,
+        )
         if path == "login":
-            return page("home", **ctx, username=form.get("username", "")[:32], login_error=error.message)
-        return page("join", **ctx, **form_retries.registration(form, error, cfg["terms"]["version"]))
+            return page(
+                "home", **ctx, username=form.get("username", "")[:32], login_error=error.message
+            )
+        return page(
+            "join", **ctx, **form_retries.registration(form, error, cfg["terms"]["version"])
+        )
 
 
 class NeedsWrite(Exception):
@@ -501,7 +521,9 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             return page("usage_unavailable", **ctx, message=exc.message)
         if s["device"] is None:
             key, name = browser_identity(req)
-            device = accounts.bind_browser(db, a["id"], digest(key), name, verify_attachment=bool(CREW_HOST))
+            device = accounts.bind_browser(
+                db, a["id"], digest(key), name, verify_attachment=bool(CREW_HOST)
+            )
             db.execute(
                 "UPDATE sessions SET device=? WHERE session_hash=?", (device, s["session_hash"])
             )
@@ -510,19 +532,36 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             if CREW_HOST:
                 traffic.queue_peer(db, device, req.client)
         ctx.update(session=s, user=a)
-    if path == "dashboard" and not post and CREW_HOST and a and s["device"] and ctx["traffic"]["available"]:
+    if (
+        path == "dashboard"
+        and not post
+        and CREW_HOST
+        and a
+        and s["device"]
+        and ctx["traffic"]["available"]
+    ):
         # A newly approved browser may check status from a different connection.
         # Never let a queued request for an older endpoint block a fresh match.
-        if not db.execute("""SELECT 1 FROM traffic_links WHERE device=? AND address=?
+        if not db.execute(
+            """SELECT 1 FROM traffic_links WHERE device=? AND address=?
                              UNION ALL SELECT 1 FROM traffic_requests
                              WHERE device=? AND address=? AND port=? AND created>?""",
-                          (s["device"], req.client.host, s["device"], req.client.host,
-                           req.client.port, time.time()-traffic.PEER_SECONDS)).fetchone():
+            (
+                s["device"],
+                req.client.host,
+                s["device"],
+                req.client.host,
+                req.client.port,
+                time.time() - traffic.PEER_SECONDS,
+            ),
+        ).fetchone():
             if readonly:
                 raise NeedsWrite
             traffic.queue_peer(db, s["device"], req.client, authenticated=False)
     if path in ("dashboard", "device-address", "accept", "device") and s and s["device"]:
-        ctx["address_state"] = traffic.device_status(db, s["device"], req.client.host if req.client else "")
+        ctx["address_state"] = traffic.device_status(
+            db, s["device"], req.client.host if req.client else ""
+        )
     if path == "device-address" and not post:
         check(a and s["device"], "Sign in to check this device.", 403)
         return page("device_address", **ctx)
@@ -560,8 +599,13 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                     ctx.update(portal=portal_settings.read(db), portal_modes=portal_settings.MODES)
                 return page("traffic_status", scope=section, **ctx)
             if path == "admin/traffic.csv":
-                return Response(traffic.export(db, cfg), media_type="text/csv",
-                                headers={"Content-Disposition": 'attachment; filename="libertybridge-traffic.csv"'})
+                return Response(
+                    traffic.export(db, cfg),
+                    media_type="text/csv",
+                    headers={
+                        "Content-Disposition": 'attachment; filename="libertybridge-traffic.csv"'
+                    },
+                )
             if match := re.fullmatch(r"admin/archives/([a-f0-9]{64})\.zip", path):
                 source, size, name = patrols.download(db, match[1])
                 return StreamingResponse(
@@ -583,8 +627,12 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                 if inline(req):
                     raise
                 draft = {key: form.get(key, "") for key in usage_warnings.read(db).form()}
-                ctx.update(status_code=exc.status, warning_error=exc.message,
-                           warning_stale=exc.status == 409, warning_form=draft)
+                ctx.update(
+                    status_code=exc.status,
+                    warning_error=exc.message,
+                    warning_stale=exc.status == 409,
+                    warning_form=draft,
+                )
                 return admin_page(db, req, ctx, "admin/alerts")
             return redirect("/admin/alerts?saved=1#warning-settings")
         if path == "admin/inbox/review":
@@ -622,7 +670,9 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                 if inline(req):
                     raise
                 ctx.update(
-                    status_code=exc.status, portal_error=exc.message, portal_stale=exc.status == 409,
+                    status_code=exc.status,
+                    portal_error=exc.message,
+                    portal_stale=exc.status == 409,
                     portal_mode=form.get("mode", ""),
                 )
                 return admin_page(db, req, ctx, "admin/network")
@@ -632,17 +682,29 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             try:
                 verify_operator(db, op, form.get("password", ""))
                 check(required in ("0", "1"), "Choose an address policy.")
-                check(form.get("previous") == str(int(ctx["traffic"]["hardware_only"])),
-                      "The address policy changed. Refresh first.", 409)
+                check(
+                    form.get("previous") == str(int(ctx["traffic"]["hardware_only"])),
+                    "The address policy changed. Refresh first.",
+                    409,
+                )
             except Problem as exc:
                 if inline(req) or not ctx["traffic"]["enabled"]:
                     raise
-                ctx.update(status_code=exc.status, address_error=exc.message,
-                           address_stale=exc.status == 409, address_choice=required)
+                ctx.update(
+                    status_code=exc.status,
+                    address_error=exc.message,
+                    address_stale=exc.status == 409,
+                    address_choice=required,
+                )
                 return admin_page(db, req, ctx, "admin/network")
             db.execute("UPDATE traffic_settings SET hardware_only=? WHERE id=1", (int(required),))
-            state.audit(db, op, "Quota mode requires hardware addresses" if required == "1"
-                        else "Quota mode accepts private addresses")
+            state.audit(
+                db,
+                op,
+                "Quota mode requires hardware addresses"
+                if required == "1"
+                else "Quota mode accepts private addresses",
+            )
             return redirect("/admin/network?saved=1")
         if path == "admin/traffic-mode":
             verify_operator(db, op, form.get("password", ""))
@@ -722,7 +784,9 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                     return admin_page(db, req, ctx, "admin/people")
                 if inline(req) or not from_inbox:
                     raise
-                ctx.update(status_code=exc.status, review_error=exc.message, reset_retry=form.get("id"))
+                ctx.update(
+                    status_code=exc.status, review_error=exc.message, reset_retry=form.get("id")
+                )
                 return admin_page(db, req, ctx, "admin/inbox")
             if inline(req):
                 receipt = templates.get_template("setup_receipt.html").render(
@@ -736,9 +800,13 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             try:
                 if form.get("action") in ("deny", "delete"):
                     # Old open forms promised that signed agreements would be retained.
-                    check(form.get("removal") == "erase-agreements",
-                          "Removal now deletes signed agreements. Reload Accounts before continuing.", 409)
+                    check(
+                        form.get("removal") == "erase-agreements",
+                        "Removal now deletes signed agreements. Reload Accounts before continuing.",
+                        409,
+                    )
                 if action in ("edit", "suspend", "restore", "delete"):
+
                     def confirm(password):
                         verify_operator(db, op, password)
 
@@ -750,13 +818,29 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                     raise
                 ctx["status_code"] = exc.status
                 if action == "edit":
-                    ctx.update(edit_error=exc.message, edit_id=form.get("id", ""), edit_form={
-                        k: form.get(k, "")[:80] for k in
-                        ("first_name", "middle_name", "last_name", "mode", "amount", "administrator", "revision")
-                    })
+                    ctx.update(
+                        edit_error=exc.message,
+                        edit_id=form.get("id", ""),
+                        edit_form={
+                            k: form.get(k, "")[:80]
+                            for k in (
+                                "first_name",
+                                "middle_name",
+                                "last_name",
+                                "mode",
+                                "amount",
+                                "administrator",
+                                "revision",
+                            )
+                        },
+                    )
                 else:
-                    ctx.update(delete_error=exc.message, delete_id=form.get("id", ""),
-                               delete_stale=exc.status == 409, delete_confirm=form.get("confirm", "")[:32])
+                    ctx.update(
+                        delete_error=exc.message,
+                        delete_id=form.get("id", ""),
+                        delete_stale=exc.status == 409,
+                        delete_confirm=form.get("confirm", "")[:32],
+                    )
                 return admin_page(db, req, ctx, "admin/people")
             queue = review_filter(form.get("return_status"))
             return redirect("/admin/people?saved=1" + (f"&status={queue}" if queue else ""))
@@ -781,8 +865,14 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             except Problem as exc:
                 if inline(req):
                     raise
-                return page("setup", **ctx, status_code=exc.status, requested=False,
-                            request_error=exc.message, username=form.get("username", "")[:32])
+                return page(
+                    "setup",
+                    **ctx,
+                    status_code=exc.status,
+                    requested=False,
+                    request_error=exc.message,
+                    username=form.get("username", "")[:32],
+                )
             return redirect("/setup?requested=1")
         req.state.setup_reservation = throttle()
         try:
@@ -790,8 +880,14 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
         except Problem as exc:
             if inline(req):
                 raise
-            return page("setup", **ctx, status_code=exc.status, requested=False,
-                        setup_error=exc.message, setup_username=form.get("username", "")[:32])
+            return page(
+                "setup",
+                **ctx,
+                status_code=exc.status,
+                requested=False,
+                setup_error=exc.message,
+                setup_username=form.get("username", "")[:32],
+            )
         return sign_in(db, req, account)
     if path == "login" and post:
         return login(db, req, cfg, form, credential)
@@ -804,7 +900,11 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
         except accounts.TypedSignatureError as exc:
             if inline(req):
                 raise
-            ctx.update(status_code=exc.status, signature_error=exc.message, typed=form.get("typed", "")[:80])
+            ctx.update(
+                status_code=exc.status,
+                signature_error=exc.message,
+                typed=form.get("typed", "")[:80],
+            )
             return dashboard(db, ctx)
         return redirect("/dashboard")
     if path == "tips" and not post:
@@ -827,12 +927,18 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
         action = form.get("action")
         if action == "add":
             try:
-                manual_devices.register(db, a, s["device"], req.client.host if req.client else "", form)
+                manual_devices.register(
+                    db, a, s["device"], req.client.host if req.client else "", form
+                )
             except Problem as exc:
                 if inline(req) or exc.status != 400:
                     raise
-                ctx.update(status_code=exc.status, device_error=exc.message,
-                           device_name=form.get("name", "")[:45], device_mac=form.get("mac", "")[:32])
+                ctx.update(
+                    status_code=exc.status,
+                    device_error=exc.message,
+                    device_name=form.get("name", "")[:45],
+                    device_mac=form.get("mac", "")[:32],
+                )
                 return dashboard(db, ctx)
             return redirect("/dashboard?devices=1#devices")
         device = db.execute(
@@ -863,7 +969,8 @@ def dashboard(db, ctx):
         """SELECT d.id,d.name,d.last_login,d.paused,m.mac,l.device IS NOT NULL AS linked
            FROM devices d LEFT JOIN manual_devices m ON m.device=d.id
            LEFT JOIN traffic_links l ON l.device=d.id
-           WHERE d.account=? AND d.revoked=0 ORDER BY d.last_login DESC,d.id DESC""", (a["id"],)
+           WHERE d.account=? AND d.revoked=0 ORDER BY d.last_login DESC,d.id DESC""",
+        (a["id"],),
     ).fetchall()
     if a["status"] == "active":
         balance = state.balance(db, cfg, a)
@@ -911,9 +1018,13 @@ def health():
     if not info["enabled"]:
         return {"status": "ok", "mode": "preview", "enforcement": False, "version": __version__}
     mode = info["mode"]
-    return {"status": "ok" if info["healthy"] else "degraded",
-            "mode": mode, "enforcement": mode in ("quota", "block"),
-            "monitoring": info["available"], "version": __version__}
+    return {
+        "status": "ok" if info["healthy"] else "degraded",
+        "mode": mode,
+        "enforcement": mode in ("quota", "block"),
+        "monitoring": info["available"],
+        "version": __version__,
+    }
 
 
 @app.api_route("/{path:path}", methods=["GET", "POST"])

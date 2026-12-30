@@ -66,8 +66,11 @@ class PaceTests(unittest.TestCase):
         now = self.start + timedelta(days=3)
         self.db.executemany(
             "INSERT INTO usage VALUES (?,?,?,?,?)",
-            [(1, 1, self.cfg["start"], GB, GB), (1, 2, now.isoformat(), GB, 0),
-             (2, 3, now.isoformat(), GB, GB)],
+            [
+                (1, 1, self.cfg["start"], GB, GB),
+                (1, 2, now.isoformat(), GB, 0),
+                (2, 3, now.isoformat(), GB, GB),
+            ],
         )
         self.db.execute("INSERT INTO infrastructure_usage VALUES (?,0,?)", (now.isoformat(), GB))
         account = {"person": 1, "quota_mode": "custom", "custom_bytes": 20 * GB}
@@ -87,8 +90,11 @@ class PaceTests(unittest.TestCase):
 
     def test_personal_guide_spans_the_cycle_and_actual_stops_at_now(self):
         now = self.start + timedelta(days=3)
-        for mode, reference in (("standard", self.plan.allowance_bytes), ("custom", 8 * GB),
-                                ("unlimited", self.plan.allowance_bytes)):
+        for mode, reference in (
+            ("standard", self.plan.allowance_bytes),
+            ("custom", 8 * GB),
+            ("unlimited", self.plan.allowance_bytes),
+        ):
             with self.subTest(mode=mode):
                 account = {"person": 1, "quota_mode": mode, "custom_bytes": 8 * GB}
                 report = pace.personal_report(self.db, self.cfg, account, now=now)

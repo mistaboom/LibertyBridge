@@ -33,15 +33,28 @@ class RecentUsageTests(unittest.TestCase):
         self.cfg = state.config(db)
         self.start, end = billing.cycle_bounds(self.cfg["plan"], datetime(2025, 1, 10, tzinfo=UTC))
         self.cfg.update(start=self.start.isoformat(), end=end.isoformat(), as_of=self.start)
-        with patch.object(accounts, "now", return_value=datetime(2024, 1, 1, tzinfo=UTC).isoformat()):
+        with patch.object(
+            accounts, "now", return_value=datetime(2024, 1, 1, tzinfo=UTC).isoformat()
+        ):
             for name, links in (("Alex", (DEVICE, SECOND)), ("Casey", (OTHER,))):
                 user = accounts.insert_pending(
-                    db, self.cfg, {"username": name.lower(), "first_name": name, "last_name": "Example"}, None
+                    db,
+                    self.cfg,
+                    {"username": name.lower(), "first_name": name, "last_name": "Example"},
+                    None,
                 )
-                accounts.accept(db, user, self.cfg["terms"], {
-                    "agree": "yes", "version": "1", "method": "typed", "typed": user["full_name"]
-                })
-                accounts.review(db, self.cfg, "operator", {"id": user["id"], "action": "approve", "verified": "yes"})
+                accounts.accept(
+                    db,
+                    user,
+                    self.cfg["terms"],
+                    {"agree": "yes", "version": "1", "method": "typed", "typed": user["full_name"]},
+                )
+                accounts.review(
+                    db,
+                    self.cfg,
+                    "operator",
+                    {"id": user["id"], "action": "approve", "verified": "yes"},
+                )
                 for index, link in enumerate(links):
                     device = accounts.bind_browser(db, user["id"], str(index), "Test")
                     db.execute("INSERT INTO traffic_links VALUES(?,?,?,?)", (device, *link))
@@ -52,12 +65,22 @@ class RecentUsageTests(unittest.TestCase):
 
     def test_only_assigned_bytes_across_devices_labels_and_both_directions(self):
         readings = {
-            (*DEVICE, "unknown"): (4, 6), (*DEVICE, "steam"): (1, 3), (*SECOND, "site"): (5, 7),
-            (*OTHER, "unknown"): (11, 0), (*GUEST, "unknown"): (13, 14), (*SERVER, "steam"): (30, 40),
+            (*DEVICE, "unknown"): (4, 6),
+            (*DEVICE, "steam"): (1, 3),
+            (*SECOND, "site"): (5, 7),
+            (*OTHER, "unknown"): (11, 0),
+            (*GUEST, "unknown"): (13, 14),
+            (*SERVER, "steam"): (30, 40),
         }
         for second in (0, 15):
-            live_meter.record(self.db, self.at(0, seconds=second), readings, *self.policy, self.owners,
-                              unattributed=(50, 60))
+            live_meter.record(
+                self.db,
+                self.at(0, seconds=second),
+                readings,
+                *self.policy,
+                self.owners,
+                unattributed=(50, 60),
+            )
         self.db.execute("UPDATE devices SET revoked=1")
         live_meter.record(self.db, self.at(0, seconds=30), readings, *self.policy, self.owners)
         expected = {1: 52, 2: 22}

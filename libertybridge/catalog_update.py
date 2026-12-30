@@ -64,7 +64,9 @@ def download(key):
 
 def _public(address):
     ip = ipaddress.ip_address(address)
-    if ip.version == 6 and (ip not in ipaddress.ip_network("2000::/3") or ip.sixtofour or ip.teredo):
+    if ip.version == 6 and (
+        ip not in ipaddress.ip_network("2000::/3") or ip.sixtofour or ip.teredo
+    ):
         return False
     return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
@@ -112,8 +114,13 @@ def build(fetch, source, now, previous=None, *, indexes=None):
     groups = [_agreement(feed("sw_" + k), feed("hz_" + k), suffixes) for k in ("a", "g")]
     data, counts = _pack(groups)
     catalog.validate_counts(counts, previous)
-    info = {"format": 1, "source": source, "updated": now.isoformat(), "counts": counts,
-                "sha256": hashlib.sha256(data).hexdigest()}
+    info = {
+        "format": 1,
+        "source": source,
+        "updated": now.isoformat(),
+        "counts": counts,
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
     return json.dumps(info, sort_keys=True).encode("ascii") + b"\n" + data
 
 
@@ -123,7 +130,9 @@ def _builtin(directory, fetch, now):
     except (OSError, ValueError, RecursionError):
         info = None
     if not catalog.due(info, now) and all(
-            policy_feeds.read(url, directory)["updated"] == info["updated"] for url in policy_feeds.KNOWN):
+        policy_feeds.read(url, directory)["updated"] == info["updated"]
+        for url in policy_feeds.KNOWN
+    ):
         return True
     try:
         indexes = {}
@@ -136,7 +145,9 @@ def _builtin(directory, fetch, now):
     except _ERRORS as exc:
         _write(directory / catalog.FAILURE, now.isoformat().encode("ascii"))
         # Never log arbitrary remote content, URLs or domain entries.
-        print(f"Policy refresh failed ({type(exc).__name__}). Keeping prior catalog for daily retry.")
+        print(
+            f"Policy refresh failed ({type(exc).__name__}). Keeping prior catalog for daily retry."
+        )
         return False
     print("Policy catalog updated", updated["counts"])
     return True
@@ -149,7 +160,9 @@ def _custom(directory, urls, fetch, now):
     total = sum(len(item["data"]) // policy_feeds.WIDTH for item in current.values())
     ok = True
     for url, item in current.items():
-        if item["updated"] and not catalog.due({"source": "online", "updated": item["updated"]}, now):
+        if item["updated"] and not catalog.due(
+            {"source": "online", "updated": item["updated"]}, now
+        ):
             continue
         try:
             data = policy_feeds.compile_feed(fetch(url), domain_names._public())
@@ -157,13 +170,15 @@ def _custom(directory, urls, fetch, now):
             count = len(data) // policy_feeds.WIDTH
             if total - previous + count > policy_feeds.MAX_CUSTOM:
                 raise ValueError("Custom source limit exceeded")
-            if previous and not previous * .70 <= count <= max(previous * 2, previous + 100):
+            if previous and not previous * 0.70 <= count <= max(previous * 2, previous + 100):
                 raise ValueError("Unexpected feed size change")
             policy_feeds.publish(url, data, directory, now)
             total += count - previous
         except _ERRORS as exc:
             policy_feeds.mark_failed(url, directory, now)
-            print(f"Custom feed refresh failed ({type(exc).__name__}). Keeping prior copy for daily retry.")
+            print(
+                f"Custom feed refresh failed ({type(exc).__name__}). Keeping prior copy for daily retry."
+            )
             ok = False
     return ok
 

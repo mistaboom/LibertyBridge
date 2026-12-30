@@ -74,8 +74,9 @@ def _srtcp(flow, frame, start, end, channel):
     else:
         return False
     index = struct.unpack_from("!I", frame, end - offset)[0]
-    return index >> 31 and flow.advance("proto_srtcp", (channel, source, offset),
-                                        index & 0x7FFFFFFF, bits=31, gap=16)
+    return index >> 31 and flow.advance(
+        "proto_srtcp", (channel, source, offset), index & 0x7FFFFFFF, bits=31, gap=16
+    )
 
 
 def _dtls(frame, start, end):

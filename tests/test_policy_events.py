@@ -35,24 +35,34 @@ class PolicyEventTests(unittest.TestCase):
         state.init()
         self.db = self.enterContext(state.database(write=True))
         self.db.execute("INSERT INTO policy VALUES (1,'network','10.0.0.0/24','Lab')")
-        self.db.execute("INSERT INTO people(id,full_name,name_key) VALUES(1,'Test User','test user')")
-        self.db.execute("""INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,
+        self.db.execute(
+            "INSERT INTO people(id,full_name,name_key) VALUES(1,'Test User','test user')"
+        )
+        self.db.execute(
+            """INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,
                            status,approved_at,approved_by)
                            VALUES(4,1,1,'tester','Test User','test user',?,'active',?,'operator')""",
-                        (state.now(), state.now()))
-        self.db.execute("INSERT INTO acceptance VALUES(4,1,?,'typed','Test User',NULL)", (state.now(),))
-        self.db.execute("INSERT INTO devices(id,account,browser_key,name,last_login) VALUES(3,4,'key','Phone',?)",
-                        (state.now(),))
+            (state.now(), state.now()),
+        )
+        self.db.execute(
+            "INSERT INTO acceptance VALUES(4,1,?,'typed','Test User',NULL)", (state.now(),)
+        )
+        self.db.execute(
+            "INSERT INTO devices(id,account,browser_key,name,last_login) VALUES(3,4,'key','Phone',?)",
+            (state.now(),),
+        )
         self.cfg = state.config(self.db)
         # Start just inside a fixed UTC observation window.
-        self.start = self.cfg["as_of"].replace(minute=0, second=1, microsecond=0) + timedelta(hours=1)
+        self.start = self.cfg["as_of"].replace(minute=0, second=1, microsecond=0) + timedelta(
+            hours=1
+        )
         self.cfg["as_of"] = self.start
 
     def link(self):
         endpoint = CLIENT[2], 11234
         policy = traffic.policy(self.db)
         traffic.queue_peer(self.db, 3, endpoint)
-        traffic.match_peers(self.db, {endpoint:CLIENT[:2]}, *policy)
+        traffic.match_peers(self.db, {endpoint: CLIENT[:2]}, *policy)
         return traffic.bindings(self.db, self.cfg, *policy)
 
     def record(self, events, owners=None):
@@ -69,12 +79,12 @@ class PolicyEventTests(unittest.TestCase):
 
     def test_shared_review_covers_only_observations_shown_even_in_same_second(self):
         self.record([TLS, TLS], self.link())
-        first, = self.pending()
+        (first,) = self.pending()
         self.assertNotIn("fingerprint", first)
         self.assertNotIn("token", self.recent()[0])
         self.record([TLS], self.link())
         self.review(first, note="First observation reviewed")
-        next_event, = self.pending()
+        (next_event,) = self.pending()
         self.assertEqual((next_event["id"], next_event["count"]), (first["id"], 3))
         self.assertNotEqual(first["token"], next_event["token"])
         with self.assertRaises(Problem) as stale:
@@ -84,29 +94,50 @@ class PolicyEventTests(unittest.TestCase):
         self.assertFalse(self.pending())
         self.assertEqual(self.recent()[0]["downloaded"], 120_000)
         self.record([TLS], self.link())
-        reopened, = self.pending()
-        self.assertEqual(reopened["reviews"], [
-            dict(operator="operator", at=self.start.isoformat(), note="First observation reviewed", count=2),
-            dict(operator="other", at=self.start.isoformat(), note="", count=3),
-        ])
-        self.assertFalse(self.db.execute("SELECT 1 FROM audit WHERE event LIKE '%gaming.test%'").fetchone())
-        self.assertFalse(self.db.execute("SELECT 1 FROM audit WHERE event LIKE '%First observation%'").fetchone())
+        (reopened,) = self.pending()
+        self.assertEqual(
+            reopened["reviews"],
+            [
+                dict(
+                    operator="operator",
+                    at=self.start.isoformat(),
+                    note="First observation reviewed",
+                    count=2,
+                ),
+                dict(operator="other", at=self.start.isoformat(), note="", count=3),
+            ],
+        )
+        self.assertFalse(
+            self.db.execute("SELECT 1 FROM audit WHERE event LIKE '%gaming.test%'").fetchone()
+        )
+        self.assertFalse(
+            self.db.execute("SELECT 1 FROM audit WHERE event LIKE '%First observation%'").fetchone()
+        )
 
     def test_review_rejects_missing_expired_mismatched_and_reused_group(self):
         self.record([HTTP])
-        old, = self.pending()
+        (old,) = self.pending()
         alerts.clear(self.db)
         self.record([HTTP, UDP])
         other, current = self.pending()
         self.assertEqual(old["id"], current["id"])
-        for invalid in ({}, old, dict(other, id=current["id"]), dict(current, token=current["token"][:-1])):
+        for invalid in (
+            {},
+            old,
+            dict(other, id=current["id"]),
+            dict(current, token=current["token"][:-1]),
+        ):
             with self.assertRaises(Problem):
                 self.review(invalid)
         self.assertEqual(len(self.pending()), 2)
         for changed in (dict(patrol=2), dict(as_of=self.start + timedelta(days=31))):
             with self.assertRaises(Problem):
-                alerts.review(self.db, dict(self.cfg, **changed), "operator", dict(current, confirm="yes"))
-        self.assertFalse(self.db.execute("SELECT 1 FROM policy_events WHERE reviewed_count>0").fetchone())
+                alerts.review(
+                    self.db, dict(self.cfg, **changed), "operator", dict(current, confirm="yes")
+                )
+        self.assertFalse(
+            self.db.execute("SELECT 1 FROM policy_events WHERE reviewed_count>0").fetchone()
+        )
 
     def test_existing_observations_become_reviewable_on_upgrade(self):
         self.record([HTTP, HTTP])
@@ -116,7 +147,7 @@ class PolicyEventTests(unittest.TestCase):
         self.db.execute("PRAGMA user_version=17")
         self.db.commit()
         state.init()
-        event, = self.pending()
+        (event,) = self.pending()
         self.assertEqual(event["downloaded"], 100_000)
         self.review(event)
         self.db.commit()
@@ -132,50 +163,86 @@ class PolicyEventTests(unittest.TestCase):
         self.db.execute("PRAGMA user_version=18")
         self.db.commit()
         state.init()
-        restored, = self.pending()
+        (restored,) = self.pending()
         self.assertEqual((restored["id"], restored["token"]), (pending["id"], pending["token"]))
         self.assertEqual(self.recent()[0]["reviewed_count"], 1)
         self.assertEqual(self.recent()[0]["reviews"], [])
         self.assertEqual(restored["matches"][0]["name"], "Gambling")
         self.review(restored)
         snapshot = '[{"name":"New","lists":["Source"],"total":1}]'
-        self.assertEqual(alerts.record(self.db, self.cfg, [(CLIENT, snapshot, *TLS[2:])], {},
-                                       policy_match=lambda name: (snapshot, TLS[3])), 1)
+        self.assertEqual(
+            alerts.record(
+                self.db,
+                self.cfg,
+                [(CLIENT, snapshot, *TLS[2:])],
+                {},
+                policy_match=lambda name: (snapshot, TLS[3]),
+            ),
+            1,
+        )
         self.assertEqual(len(self.recent()), 3)
 
     def test_overlapping_policy_matches_are_one_snapshot_and_revalidated(self):
-        items = [dict(policies.blank(), name=name, manual=TLS[3]) for name in ("Étude", "Another policy")]
+        items = [
+            dict(policies.blank(), name=name, manual=TLS[3]) for name in ("Étude", "Another policy")
+        ]
         approved = policy_index.Index(items).match
         snapshot, domain = approved(b"www.gaming.test")
         self.assertEqual(domain, TLS[3])
         event = (CLIENT, snapshot, *TLS[2:])
         self.assertEqual(self.record([event]), 0)
-        self.assertEqual(alerts.record(self.db, self.cfg, [event, event, TLS], {}, policy_match=approved), 2)
-        row, = self.pending()
+        self.assertEqual(
+            alerts.record(self.db, self.cfg, [event, event, TLS], {}, policy_match=approved), 2
+        )
+        (row,) = self.pending()
         self.assertEqual((row["count"], row["downloaded"]), (2, 80_000))
-        self.assertEqual(row["matches"], [dict(name=p["name"], lists=["Manual domains"], total=1) for p in items])
+        self.assertEqual(
+            row["matches"], [dict(name=p["name"], lists=["Manual domains"], total=1) for p in items]
+        )
         items[0]["name"] = "Renamed"
         changed = policy_index.Index(items).match
         updated, _ = changed(b"gaming.test")
-        self.assertEqual(alerts.record(self.db, self.cfg, [event, (CLIENT, updated, *TLS[2:])], {},
-                                       policy_match=changed), 1)
+        self.assertEqual(
+            alerts.record(
+                self.db, self.cfg, [event, (CLIENT, updated, *TLS[2:])], {}, policy_match=changed
+            ),
+            1,
+        )
         self.assertEqual([r["matches"][0]["name"] for r in self.recent()], ["Renamed", "Étude"])
 
     def test_invalid_snapshots_never_enter_evidence(self):
         item = dict(name="Policy", lists=["Source"], total=1)
         invalid = [None, "unknown", "[", "[]", "[null]", json.dumps([item] * 17)]
-        invalid.extend(json.dumps([dict(item, **changes)]) for changes in (
-            dict(name=""), dict(name="a" * 61), dict(lists=[]), dict(lists=["a" * 81]),
-            dict(lists=["Source", "Extra"]), dict(total=True), dict(total=9), dict(url="unexpected"),
-        ))
+        invalid.extend(
+            json.dumps([dict(item, **changes)])
+            for changes in (
+                dict(name=""),
+                dict(name="a" * 61),
+                dict(lists=[]),
+                dict(lists=["a" * 81]),
+                dict(lists=["Source", "Extra"]),
+                dict(total=True),
+                dict(total=9),
+                dict(url="unexpected"),
+            )
+        )
         for snapshot in invalid:
             with self.subTest(snapshot=snapshot):
-                self.assertEqual(alerts.record(self.db, self.cfg, [(CLIENT, snapshot, *TLS[2:])], {},
-                                               policy_match=lambda name: (snapshot, TLS[3])), 0)
+                self.assertEqual(
+                    alerts.record(
+                        self.db,
+                        self.cfg,
+                        [(CLIENT, snapshot, *TLS[2:])],
+                        {},
+                        policy_match=lambda name: (snapshot, TLS[3]),
+                    ),
+                    0,
+                )
         self.assertFalse(self.recent())
 
     def test_event_validation_uses_current_monitor_catalog(self):
         event = (CLIENT, "adult", "tls", "refreshed.test", 70000)
+
         def current(name):
             return ("adult", "refreshed.test") if name == b"refreshed.test" else ("unknown", "")
 
@@ -190,9 +257,11 @@ class PolicyEventTests(unittest.TestCase):
         self.record([UDP])
         rows = self.recent()
         self.assertEqual(len(rows), 3)
-        self.assertEqual({r["evidence"]:r["count"] for r in rows}, {"udp":3, "tls":1, "http":1})
-        self.assertEqual({r["evidence"]:r["downloaded"] for r in rows},
-                         {"udp":90_000, "tls":40_000, "http":50_000})
+        self.assertEqual({r["evidence"]: r["count"] for r in rows}, {"udp": 3, "tls": 1, "http": 1})
+        self.assertEqual(
+            {r["evidence"]: r["downloaded"] for r in rows},
+            {"udp": 90_000, "tls": 40_000, "http": 50_000},
+        )
         self.assertEqual(rows[0]["first"], self.start.isoformat())
         self.assertEqual(rows[0]["last"], self.cfg["as_of"].isoformat())
         self.assertEqual(rows[0]["address"], CLIENT[2])
@@ -214,15 +283,17 @@ class PolicyEventTests(unittest.TestCase):
         self.record([UDP], owners)
         self.db.execute("DELETE FROM traffic_links")
         self.assertEqual(len(self.recent()), 3)
-        anonymous, = (r for r in self.recent() if r["account"] is None)
+        (anonymous,) = (r for r in self.recent() if r["account"] is None)
         self.assertEqual(anonymous["count"], 3)
         self.assertEqual(anonymous["downloaded"], 90_000)
         self.assertIsNone(anonymous["username"])
         self.assertIsNone(anonymous["name"])
         for row in self.recent():
             if row["account"] is not None:
-                self.assertEqual((row["account"],row["device"],row["full_name"],row["name"]),
-                                 (4,3,"Test User","Phone"))
+                self.assertEqual(
+                    (row["account"], row["device"], row["full_name"], row["name"]),
+                    (4, 3, "Test User", "Phone"),
+                )
                 self.assertIsNone(row["address"])
         self.assertNotIn(CLIENT[1], str(self.recent()))
         self.assertFalse(self.db.execute("SELECT * FROM usage").fetchall())
@@ -231,18 +302,35 @@ class PolicyEventTests(unittest.TestCase):
     def test_malformed_or_excessive_data_is_discarded(self):
         self.assertEqual(self.record(None), 0)
         self.assertEqual(self.record(42), 0)
-        invalid = [None, {}, "value", ("incomplete",), (None,*UDP[1:]),
-                   ((True,CLIENT[1],CLIENT[2]),*UDP[1:]),
-                   ((0,"bad",CLIENT[2]),*UDP[1:]),
-                   ((1,CLIENT[1],"192.0.2.13"),*UDP[1:]),
-                   ((1,CLIENT[1],"10.0.0.1%zone"),*UDP[1:]),
-                   (CLIENT,"gambling","payload","gaming.test", 50_000),
-                   (CLIENT,"adult","http","gaming.test", 50_000),
-                   (CLIENT,"unknown","http","invalid.test", 50_000)]
-        invalid.extend((CLIENT,"gambling","tls",site, 50_000) for site in (
-            None, b"gaming.test", "unmatched.test", "private.gaming.test",
-            "https://gaming.test/user", "gaming.test?x", "gaming.test\n", "Z"*260, [], {}
-        ))
+        invalid = [
+            None,
+            {},
+            "value",
+            ("incomplete",),
+            (None, *UDP[1:]),
+            ((True, CLIENT[1], CLIENT[2]), *UDP[1:]),
+            ((0, "bad", CLIENT[2]), *UDP[1:]),
+            ((1, CLIENT[1], "192.0.2.13"), *UDP[1:]),
+            ((1, CLIENT[1], "10.0.0.1%zone"), *UDP[1:]),
+            (CLIENT, "gambling", "payload", "gaming.test", 50_000),
+            (CLIENT, "adult", "http", "gaming.test", 50_000),
+            (CLIENT, "unknown", "http", "invalid.test", 50_000),
+        ]
+        invalid.extend(
+            (CLIENT, "gambling", "tls", site, 50_000)
+            for site in (
+                None,
+                b"gaming.test",
+                "unmatched.test",
+                "private.gaming.test",
+                "https://gaming.test/user",
+                "gaming.test?x",
+                "gaming.test\n",
+                "Z" * 260,
+                [],
+                {},
+            )
+        )
         self.assertEqual(self.record(invalid + [UDP]), 1)
         self.assertEqual(len(self.recent()), 1)
         self.assertEqual(self.recent()[0]["site"], "gaming.test")
@@ -251,9 +339,11 @@ class PolicyEventTests(unittest.TestCase):
         self.assertEqual(self.recent()[0]["count"], 4)
 
     def test_no_dns_attempts_or_invalid_downloads_ever_persist(self):
-        invalid = [(CLIENT, "gambling", "dns", "gaming.test"),
-                   (CLIENT, "gambling", "dns", "gaming.test", 4096),
-                   (CLIENT, "gambling", "attempt", "gaming.test", 4096)]
+        invalid = [
+            (CLIENT, "gambling", "dns", "gaming.test"),
+            (CLIENT, "gambling", "dns", "gaming.test", 4096),
+            (CLIENT, "gambling", "attempt", "gaming.test", 4096),
+        ]
         for event in (UDP, TLS, HTTP):
             invalid.append(event[:-1])
             invalid.extend((*event[:-1], value) for value in (0, -1, 1.0, "123", None, True, 2**63))

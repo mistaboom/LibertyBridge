@@ -13,7 +13,9 @@ from tools.bridge_lab import Lab, run
 from tools.traffic_rules_lab import MAC, TAGS, addr, configure, probe
 
 PRIVATE = ip_network("10.8.0.0/24")
-PORTS = SimpleNamespace(lan="lan", router="router", address=str(PRIVATE[10]), macs=(), bridge_mac="")
+PORTS = SimpleNamespace(
+    lan="lan", router="router", address=str(PRIVATE[10]), macs=(), bridge_mac=""
+)
 DAY = timedelta(days=1)
 
 
@@ -47,7 +49,7 @@ def _test(lab):
     run("nft", "list", *table)
     run("nft", "delete", *table)
     run("nft", "create", "table", "bridge", "other")
-    initial, = read()
+    (initial,) = read()
     expected = {}
     for tag in TAGS:
         for version, size in ((4, 84), (6, 104)):
@@ -55,9 +57,11 @@ def _test(lab):
             probe(lab, tag, version, 3, True)
             key = tag, MAC, str(ip_address(addr(tag, version, 1)))
             expected[key] = (size, size)
-    actual, = read()
-    _check(actual.generation == initial.generation and actual.readings == expected,
-           "Native/tagged measurements disagree with IP totals")
+    (actual,) = read()
+    _check(
+        actual.generation == initial.generation and actual.readings == expected,
+        "Native/tagged measurements disagree with IP totals",
+    )
     for node, i in (("lan", 1), ("router", 2)):
         lab.ip(node, "addr", "add", f"{PRIVATE[i]}/24", "dev", "edge")
         lab.ip(node, "addr", "add", f"fd00:1::{i}/64", "dev", "edge", "nodad")
@@ -76,10 +80,12 @@ def _test(lab):
         gate.apply("quota", "lan", "router", local, (key,), ())
         probe(lab, 2, 4, 3, True)
     gate.apply("monitor", "lan", "router", (), (), ())
-    updated, = read((*local, ip_network(addr(2, 4, 3))))
+    (updated,) = read((*local, ip_network(addr(2, 4, 3))))
     expected[key] = (252, 252)
-    _check(updated.generation == initial.generation and updated.readings == expected,
-           "Access gate or prefix update lost or duplicated usage")
+    _check(
+        updated.generation == initial.generation and updated.readings == expected,
+        "Access gate or prefix update lost or duplicated usage",
+    )
     probe(lab, 2, 4, 3, True)
     _check(read() == (updated,), "Updated prefix did not stop local billing")
     print("PASS  Only forwarded packets accrue across gate renewals and prefix edits")
@@ -98,7 +104,10 @@ def _test(lab):
     current = next(row for row in snapshots if row.start == start)
     for tag in (0, 2):
         key = tag, MAC, addr(tag, 4, 1)
-        _check(original.readings[key] == tuple(x + 28 for x in expected[key]), "Cutoff missed old bytes")
+        _check(
+            original.readings[key] == tuple(x + 28 for x in expected[key]),
+            "Cutoff missed old bytes",
+        )
         _check(current.readings[key] == (31, 31), "Cutoff missed new bytes")
     with patch.object(counters, "_GRACE", 0):
         _check(read() == (current,), "Retirement disturbed the current generation")
@@ -107,8 +116,10 @@ def _test(lab):
     # Simulate loss of the table and force a tiny capacity only in this lab.
     run("nft", "delete", *table)
     with patch.object(counters, "_LIMIT", 1):
-        fresh, = read()
-        _check(fresh.generation != current.generation and not fresh.readings, "Generation was reused")
+        (fresh,) = read()
+        _check(
+            fresh.generation != current.generation and not fresh.readings, "Generation was reused"
+        )
         probe(lab, 2, 4, 3, True)
         probe(lab, 77, 4, 3, True)
         batch = read()
@@ -117,9 +128,11 @@ def _test(lab):
         _check(overflow[0].unattributed == (84, 84), "Unassigned overflow traffic lost")
         probe(lab, 77, 4, 3, True)
         with patch.object(counters, "_GRACE", 0):
-            recovered, = read()
-        _check(recovered.readings == {(77, MAC, addr(77, 4, 1)): (84, 84)}
-               and not recovered.overflow, "Fresh accounting could not resume")
+            (recovered,) = read()
+        _check(
+            recovered.readings == {(77, MAC, addr(77, 4, 1)): (84, 84)} and not recovered.overflow,
+            "Fresh accounting could not resume",
+        )
     run("nft", "list", "table", "bridge", "other")
     print("PASS  Overflow attribution, automatic rotation, generation replacement and recovery")
 

@@ -87,9 +87,16 @@ class DnsTests(unittest.TestCase):
         for i in range(len(request)):
             self.send(request[:i])
         for payload in (
-            request + b"x", message(limit + b"c"), message(b"\xff.example"),
-            message(b"bad\n.example"), message(b"host\x00.example"), message(b"-bad.example"),
-            message(kind=0), message(kind=41), message(kind=65535), request[:-2] + b"\0\x03",
+            request + b"x",
+            message(limit + b"c"),
+            message(b"\xff.example"),
+            message(b"bad\n.example"),
+            message(b"host\x00.example"),
+            message(b"-bad.example"),
+            message(kind=0),
+            message(kind=41),
+            message(kind=65535),
+            request[:-2] + b"\0\x03",
             message(extra=(rr(b"", 41, 0, b"\0", 1232),))[:-1],
         ):
             self.send(payload)
@@ -100,14 +107,19 @@ class DnsTests(unittest.TestCase):
 
     def test_multiple_answers_edns_and_client_scope(self):
         other = ip_address("198.51.100.10")
-        self.pair(answers=(rr(PEER.packed, ttl=20), rr(other.packed, ttl=5)),
-                  extra=(rr(b"", 41, 0, b"\0", 1232),))
+        self.pair(
+            answers=(rr(PEER.packed, ttl=20), rr(other.packed, ttl=5)),
+            extra=(rr(b"", 41, 0, b"\0", 1232),),
+        )
         self.assertEqual(self.hints.lookup(CLIENT, other, 5), "instagram")
         self.assertEqual(self.hints.lookup(CLIENT, other, 6), "unknown")
         self.assertEqual(self.hints.lookup(CLIENT, PEER, 6), "instagram")
         self.assertEqual((self.hints.queries, self.hints.responses, self.hints.matches), (1, 1, 1))
-        for device in ((0, *CLIENT[1:]), (7, "02:00:00:00:01:02", CLIENT[2]),
-                       (*CLIENT[:2], "192.0.2.6")):
+        for device in (
+            (0, *CLIENT[1:]),
+            (7, "02:00:00:00:01:02", CLIENT[2]),
+            (*CLIENT[:2], "192.0.2.6"),
+        ):
             self.assertEqual(self.hints.lookup(device, PEER, 6), "unknown")
 
     def test_aaaa_case_insensitive_question_and_compressed_alias_chain(self):
@@ -118,7 +130,7 @@ class DnsTests(unittest.TestCase):
         # CNAME targets can be owners addressed through later pointers.
         target_offset = len(query) + len(Q) + 10
         alias = rr(b"\x04edge\xc0\x12", 5, ttl=3)
-        other = rr(name(b"server.example"), 5, owner=struct.pack("!H", 0xc000 + target_offset))
+        other = rr(name(b"server.example"), 5, owner=struct.pack("!H", 0xC000 + target_offset))
         final = rr(address.packed, 28, owner=name(b"server.example"))
         self.send(message(domain.upper(), kind=28, reply=True, answers=(alias, other, final)), True)
         self.assertEqual(self.hints.lookup(CLIENT, address, 3), "instagram")
@@ -179,10 +191,13 @@ class DnsTests(unittest.TestCase):
         cname = rr(name(b"facebook.com"), 5)
         for records in (
             (rr(PEER.packed, owner=name(b"other.example")),),
-            (rr(PEER.packed, ttl=0),), (rr(PEER.packed, ttl=2**31),),
-            (rr(PEER.packed, kind=28),), (rr(PEER.packed, group=3),),
+            (rr(PEER.packed, ttl=0),),
+            (rr(PEER.packed, ttl=2**31),),
+            (rr(PEER.packed, kind=28),),
+            (rr(PEER.packed, group=3),),
             (cname, rr(PEER.packed, owner=name(b"facebook.com"))),
-            (cname, a), (rr(Q, 5), a),
+            (cname, a),
+            (rr(Q, 5), a),
             (cname, cname, rr(PEER.packed, owner=name(b"facebook.com"))),
         ):
             self.pair(answers=records)
@@ -196,8 +211,11 @@ class DnsTests(unittest.TestCase):
         for i in range(len(response)):
             self.send(response[:i], True)
         for payload in (
-            response + b"\x00", response[:2] + b"\x83" + response[3:],
-            response[:12] + Q + response[14:], bytes(5000), None,
+            response + b"\x00",
+            response[:2] + b"\x83" + response[3:],
+            response[:12] + Q + response[14:],
+            bytes(5000),
+            None,
             message(reply=True, answers=(rr(PEER.packed, owner=b"\xc0\x01"),)),
             message(reply=True, answers=(rr(PEER.packed, owner=b"\xff\xff"),)),
         ):
@@ -206,7 +224,10 @@ class DnsTests(unittest.TestCase):
         self.assertEqual(self.hints.matches, 0)
 
     def test_capacity_age_bounds_and_clear(self):
-        with patch.object(dns_hints, "_MAX_PENDING", 2), patch.object(dns_hints, "_MAX_ADDRESSES", 2):
+        with (
+            patch.object(dns_hints, "_MAX_PENDING", 2),
+            patch.object(dns_hints, "_MAX_ADDRESSES", 2),
+        ):
             for n in range(20):
                 self.send(message(tx=n))
             self.assertEqual(len(self.hints._pending), 2)
@@ -257,10 +278,16 @@ class DnsTests(unittest.TestCase):
         edge = name(b"transient.cloudfront.net")
         final = name(b"server.example")
         address = ip_address("2001:db8::9")
-        self.pair(b"cdn.example", kind=28, answers=(
-            rr(edge, 5), rr(final, 5, ttl=3, owner=edge), rr(address.packed, 28, owner=final),
-            rr(name(b"foreign.akamaized.net"), 5, owner=name(b"unrelated.example")),
-        ))
+        self.pair(
+            b"cdn.example",
+            kind=28,
+            answers=(
+                rr(edge, 5),
+                rr(final, 5, ttl=3, owner=edge),
+                rr(address.packed, 28, owner=final),
+                rr(name(b"foreign.akamaized.net"), 5, owner=name(b"unrelated.example")),
+            ),
+        )
         self.assertEqual(self.hints.lookup(CLIENT, address, 3), "net_cloudfront")
         self.assertNotIn("transient", repr(vars(self.hints)))
         self.assertEqual(self.hints.lookup(CLIENT, address, 4), "unknown")

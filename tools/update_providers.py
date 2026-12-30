@@ -30,18 +30,52 @@ _ORIGINS = {
     "google": ("Google", "google", (15169, 19527, 36040, 36384, 43515, 36383, 36411, 395973)),
     "google_cloud": ("Google Cloud", "google llc", (396982, 394089, 16550, 396178)),
     "apple": ("Apple", "apple inc", (714, 6185)),
-    "microsoft": ("Microsoft", "microsoft corporation", (8075, 8068, 8069, 8070, 3598, 8071, 12076, 63314)),
+    "microsoft": (
+        "Microsoft",
+        "microsoft corporation",
+        (8075, 8068, 8069, 8070, 3598, 8071, 12076, 63314),
+    ),
     "aws": ("Amazon AWS", "amazon.com", (16509, 14618, 7224, 21664)),
     "meta": ("Meta", "meta platforms", (32934, 63293)),
     "yahoo": ("Yahoo", "yahoo holdings", (10310, 36647, 26101, 36646, 14778, 7280, 10880)),
-
     # Delivery, edge and shared hosting
-    "cloudflare": ("Cloudflare", "cloudflare", (
-        13335, 209242, 14789, 395747, 132892, 202623, 203898, 402542, 400095, 22061, 139242, 394536,
-    )),
-    "akamai": ("Akamai", "akamai", (
-        20940, 16625, 63949, 36183, 35994, 24319, 32787, 34164, 12222, 21342, 33905, 213120, 31108,
-    )),
+    "cloudflare": (
+        "Cloudflare",
+        "cloudflare",
+        (
+            13335,
+            209242,
+            14789,
+            395747,
+            132892,
+            202623,
+            203898,
+            402542,
+            400095,
+            22061,
+            139242,
+            394536,
+        ),
+    ),
+    "akamai": (
+        "Akamai",
+        "akamai",
+        (
+            20940,
+            16625,
+            63949,
+            36183,
+            35994,
+            24319,
+            32787,
+            34164,
+            12222,
+            21342,
+            33905,
+            213120,
+            31108,
+        ),
+    ),
     "fastly": ("Fastly", "fastly", (54113, 394192)),
     "cdn77": ("CDN77", "datacamp limited", (60068,)),
     "datacamp": ("Datacamp", "datacamp limited", (212238, 211612)),
@@ -57,16 +91,34 @@ _ORIGINS = {
     "ovh": ("OVH", "ovh sas", (16276, 35540)),
     "oracle": ("Oracle", "oracle corporation", (31898, 54253)),
     "vultr": ("Vultr", "the constant company", (20473, 46407)),
-    "leaseweb": ("Leaseweb", "leaseweb", (
-        60781, 395954, 28753, 30633, 7203, 27411, 396190, 205544, 396362, 394380, 59253,
-        19148, 32613, 134351, 393886, 133752, 136988,
-    )),
+    "leaseweb": (
+        "Leaseweb",
+        "leaseweb",
+        (
+            60781,
+            395954,
+            28753,
+            30633,
+            7203,
+            27411,
+            396190,
+            205544,
+            396362,
+            394380,
+            59253,
+            19148,
+            32613,
+            134351,
+            393886,
+            133752,
+            136988,
+        ),
+    ),
     "contabo": ("Contabo", "contabo", (51167, 40021, 141995)),
     "scaleway": ("Scaleway", "scaleway", (12876, 29447, 202023)),
     "tencent": ("Tencent", "tencent", (132203, 45090, 133478)),
     "alibaba": ("Alibaba", "alibaba", (45102, 37963, 134963)),
     "zenlayer": ("Zenlayer", "zenlayer", (21859, 62610, 29752, 4229, 38854)),
-
     # Media and games
     "netflix": ("Netflix", "netflix", (2906, 40027, 55095)),
     "bytedance": ("ByteDance", "bytedance", (396986,)),
@@ -80,16 +132,23 @@ _ORIGINS = {
     "riot": ("Riot Games", "riot games", (6507,)),
     "roblox": ("Roblox", "roblox", (22697, 11281)),
     "nintendo": ("Nintendo", "nintendo", (11278, 152877)),
-    "sony_interactive": ("Sony Interactive", "sony interactive entertainment", (33353, 25562, 11795, 397077)),
+    "sony_interactive": (
+        "Sony Interactive",
+        "sony interactive entertainment",
+        (33353, 25562, 11795, 397077),
+    ),
     "epic": ("Epic Games", "epic games", (397645, 395701, 207845, 207870, 393326, 200126)),
-    "ea": ("Electronic Arts", "electronic arts", (22220, 393349, 57052, 393342, 399707, 31223, 151980, 19541)),
+    "ea": (
+        "Electronic Arts",
+        "electronic arts",
+        (22220, 393349, 57052, 393342, 399707, 31223, 151980, 19541),
+    ),
     "take_two": ("Take-Two", "take-two interactive", (394977,)),
     "activision": ("Activision", "activision publishing", (40551,)),
     "bungie": ("Bungie", "bungie inc", (394073,)),
     "unity": ("Unity", "unity technologies", (35028,)),
     "i3d": ("i3D.net", "i3d.net", (49544,)),
     "nvidia": ("NVIDIA", "nvidia", (11414, 50889, 20347, 398037)),
-
     # Software, backups and collaboration
     "github": ("GitHub", "github", (36459,)),
     "dropbox": ("Dropbox", "dropbox", (19679,)),
@@ -112,7 +171,6 @@ _ORIGINS = {
     "twitter": ("X / Twitter", "twitter", (13414, 35995)),
     "snapchat": ("Snapchat", "snapchat", (395291,)),
     "pinterest": ("Pinterest", "pinterest", (53620,)),
-
     # Resolvers and other infrastructure
     "opendns": ("Cisco OpenDNS", "cisco opendns", (36692, 25605)),
     "nextdns": ("NextDNS", "nextdns", (34939,)),
@@ -146,16 +204,23 @@ def _ranges(blob):
                 raise ValueError(f"Organization changed for AS{asn}. Review this feed.")
             start, end = ip_address(low.decode("ascii")), ip_address(high.decode("ascii"))
             version = start.version
-            if (end.version != version or not start.is_global or not end.is_global
-                    or start.is_multicast or end.is_multicast
-                    or not previous[version] < int(start) <= int(end)
-                    or int(end) - int(start) >= 1 << (24 if version == 4 else 108)):
+            if (
+                end.version != version
+                or not start.is_global
+                or not end.is_global
+                or start.is_multicast
+                or end.is_multicast
+                or not previous[version] < int(start) <= int(end)
+                or int(end) - int(start) >= 1 << (24 if version == 4 else 108)
+            ):
                 raise ValueError("Invalid, too broad or overlapping origin ranges")
             packed[version] += start.packed + end.packed + struct.pack("!I", asn)
             seen.add(asn)
             previous[version] = int(end)
     if seen != expected.keys() or not all(packed.values()):
-        raise ValueError(f"Incomplete origin feed. Review missing ASNs {sorted(expected.keys()-seen)}.")
+        raise ValueError(
+            f"Incomplete origin feed. Review missing ASNs {sorted(expected.keys() - seen)}."
+        )
     return packed, datetime.fromtimestamp(data.mtime, UTC)
 
 
@@ -179,7 +244,7 @@ def render(blob):
     for version, raw in ranges.items():
         encoded = base64.b64encode(zlib.compress(raw, 9)).decode("ascii")
         lines.append(f"\nIPV{version} = (")
-        lines.extend(f'    b"{encoded[i:i+92]}"' for i in range(0, len(encoded), 92))
+        lines.extend(f'    b"{encoded[i : i + 92]}"' for i in range(0, len(encoded), 92))
         lines.append(")")
     return "\n".join(lines) + "\n", stamp
 
@@ -188,7 +253,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, help="Previously saved IPtoASN combined gzip file")
     args = parser.parse_args()
-    with (args.source.open("rb") if args.source else urllib.request.urlopen(SOURCE, timeout=45)) as source:
+    with (
+        args.source.open("rb") if args.source else urllib.request.urlopen(SOURCE, timeout=45)
+    ) as source:
         if not args.source and source.geturl() != SOURCE:
             raise ValueError("Unexpected source redirect")
         blob = source.read(MAX_DOWNLOAD + 1)

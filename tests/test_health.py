@@ -26,8 +26,16 @@ class HealthTests(unittest.TestCase):
         clock = self.enterContext(patch.object(traffic, "time"))
         clock.time.return_value = 1000
         with state.database(write=True) as db:
-            for column in ("last_unsupported", "counter_gaps", "counter_fault", "grant_state",
-                           "granted_infrastructure", "granted_devices", "management_address", "capture_seq"):
+            for column in (
+                "last_unsupported",
+                "counter_gaps",
+                "counter_fault",
+                "grant_state",
+                "granted_infrastructure",
+                "granted_devices",
+                "management_address",
+                "capture_seq",
+            ):
                 db.execute(f"ALTER TABLE traffic_state DROP COLUMN {column}")
             db.execute("PRAGMA user_version=11")
             db.execute("UPDATE traffic_state SET capture=999,controller=999,unsupported=2")
@@ -43,7 +51,9 @@ class HealthTests(unittest.TestCase):
         clock = self.enterContext(patch.object(traffic, "time"))
         clock.time.return_value = 1000
         with state.database(write=True) as db:
-            db.execute("UPDATE traffic_state SET capture=1000,controller=1000,unsupported=3,last_unsupported=1000")
+            db.execute(
+                "UPDATE traffic_state SET capture=1000,controller=1000,unsupported=3,last_unsupported=1000"
+            )
         self.assertEqual(web.health()["status"], "ok")
         with redirect_stdout(io.StringIO()) as output:
             cli.status()

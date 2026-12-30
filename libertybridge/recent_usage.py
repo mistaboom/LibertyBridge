@@ -22,8 +22,10 @@ def _update(db, cfg, deltas):
     now = _minute(cfg)
     # Two primary-key ranges also drop every other patrol and cycle, and
     # future minutes after a backward clock correction. Run even when idle.
-    db.execute("DELETE FROM recent_usage WHERE (patrol,cycle,minute)<(?,?,?)",
-               (*scope, now - MAX_MINUTES + 1))
+    db.execute(
+        "DELETE FROM recent_usage WHERE (patrol,cycle,minute)<(?,?,?)",
+        (*scope, now - MAX_MINUTES + 1),
+    )
     db.execute("DELETE FROM recent_usage WHERE (patrol,cycle,minute)>(?,?,?)", (*scope, now))
     if deltas:
         db.executemany(

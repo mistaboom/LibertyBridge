@@ -21,13 +21,32 @@ class TrafficViewTests(unittest.TestCase):
 
     def render(self, scope="overview", **changes):
         status = dict(
-            mode="monitor", requested="monitor", enabled=True, available=True, ready=True,
-            error="", updated="1s ago", drops=0, counter_gaps=0, assigned=0, infrastructure=0,
-            unsupported=0, unsupported_summary="", classification_warning="",
-            observed=1000, unassigned=1000, classified=0,
-            meter_age=1, controller_age=2, meter_healthy=True, controller_healthy=True,
-            grant_state="monitor", grant_message="Monitoring", healthy=True,
-            granted_devices=None, granted_infrastructure=None,
+            mode="monitor",
+            requested="monitor",
+            enabled=True,
+            available=True,
+            ready=True,
+            error="",
+            updated="1s ago",
+            drops=0,
+            counter_gaps=0,
+            assigned=0,
+            infrastructure=0,
+            unsupported=0,
+            unsupported_summary="",
+            classification_warning="",
+            observed=1000,
+            unassigned=1000,
+            classified=0,
+            meter_age=1,
+            controller_age=2,
+            meter_healthy=True,
+            controller_healthy=True,
+            grant_state="monitor",
+            grant_message="Monitoring",
+            healthy=True,
+            granted_devices=None,
+            granted_infrastructure=None,
         )
         status.update(changes)
         return self.status.render(traffic=status, session={"csrf": "fixture"}, scope=scope)
@@ -69,13 +88,24 @@ class TrafficViewTests(unittest.TestCase):
             self.assertIn("Confirm monitor only", page)
 
     def test_verified_permissions_and_heartbeat_ages(self):
-        page = self.render(mode="quota", requested="quota", granted_devices=14,
-                           granted_infrastructure=7, grant_state="active", grant_message="Verified")
+        page = self.render(
+            mode="quota",
+            requested="quota",
+            granted_devices=14,
+            granted_infrastructure=7,
+            grant_state="active",
+            grant_message="Verified",
+        )
         self.assertIn("Meter · 1s ago", page)
         self.assertIn("Controller · 2s ago", page)
         self.assertIn("14 personal · 7 infrastructure", page)
-        stale = self.render(mode="quota", requested="quota", controller_healthy=False,
-                            grant_state="controller_stale", grant_message="Check controller")
+        stale = self.render(
+            mode="quota",
+            requested="quota",
+            controller_healthy=False,
+            grant_state="controller_stale",
+            grant_message="Check controller",
+        )
         self.assertIn("Unconfirmed", stale)
         self.assertIn("Check controller", stale)
         self.assertIn("Quotas apply to every downstream network", self.render())
@@ -94,19 +124,38 @@ class TrafficViewTests(unittest.TestCase):
         page = self.render(unsupported=2, unsupported_summary=summary)
         self.assertIn(f"<small>{summary}</small>", page)
         self.assertNotIn("Usage may be", page)
-        recent = self.render(unsupported=3, unsupported_summary="3 total",
-                             classification_warning="Some packet copies were unreadable.")
+        recent = self.render(
+            unsupported=3,
+            unsupported_summary="3 total",
+            classification_warning="Some packet copies were unreadable.",
+        )
         self.assertIn('<small class="warning">Some packet copies were unreadable.</small>', recent)
         self.assertNotIn("Check bridge status", recent)
 
     def test_internet_identity_summary_distinguishes_network_and_protocol(self):
         from libertybridge import attribution
 
-        rows = attribution.entries({
-            "drive": (110, 290), "net_google": (50, 250), "proto_tls": (80, 120), "unknown": (40, 60)
-        })
+        rows = attribution.entries(
+            {
+                "drive": (110, 290),
+                "net_google": (50, 250),
+                "proto_tls": (80, 120),
+                "unknown": (40, 60),
+            }
+        )
         html = self.render(services=rows, **attribution.coverage(rows))
-        for text in ("App or site", "40.0%", "Network only", "30.0%", "Protocol only", "20.0%",
-                     "Unclassified", "10.0%", "Google Drive", "Google network", "Encrypted traffic (TLS)"):
+        for text in (
+            "App or site",
+            "40.0%",
+            "Network only",
+            "30.0%",
+            "Protocol only",
+            "20.0%",
+            "Unclassified",
+            "10.0%",
+            "Google Drive",
+            "Google network",
+            "Encrypted traffic (TLS)",
+        ):
             self.assertIn(text, html)
         self.assertIn('aria-label="Internet traffic identification"', html)

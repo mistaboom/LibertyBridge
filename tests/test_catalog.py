@@ -19,16 +19,21 @@ class CatalogTests(unittest.TestCase):
         self.path = self.directory / catalog.INDEX
         self.now = datetime.now(UTC)
         self.enterContext(patch.object(policy_data, "COUNTS", {"adult": 10, "gambling": 10}))
-        self.enterContext(patch.object(updater, "parse_suffixes", return_value=({b"test"}, set(), set())))
+        self.enterContext(
+            patch.object(updater, "parse_suffixes", return_value=({b"test"}, set(), set()))
+        )
         self.feeds = {"psl": b"suffixes"}
         for category in ("a", "g"):
             for feed in ("sw_", "hz_"):
-                self.feeds[feed + category] = b"".join(
-                    f"{category}{i}.test\n".encode() for i in range(10)
-                ) + (feed[:2] + category + ".test\n").encode()
+                self.feeds[feed + category] = (
+                    b"".join(f"{category}{i}.test\n".encode() for i in range(10))
+                    + (feed[:2] + category + ".test\n").encode()
+                )
 
     def run_update(self, days=0):
-        return updater.update(self.directory, self.feeds.__getitem__, self.now + timedelta(days=days))
+        return updater.update(
+            self.directory, self.feeds.__getitem__, self.now + timedelta(days=days)
+        )
 
     def test_initial_install_weekly_skip_and_live_reload(self):
         self.assertEqual(catalog.status(self.directory)["source"], "bundled")
@@ -70,9 +75,17 @@ class CatalogTests(unittest.TestCase):
     def test_failure_keeps_prior_snapshot_and_retries_next_day(self):
         self.assertTrue(self.run_update())
         prior = self.path.read_bytes()
-        self.assertFalse(updater.update(self.directory, Mock(side_effect=TimeoutError), self.now + timedelta(days=7)))
+        self.assertFalse(
+            updater.update(
+                self.directory, Mock(side_effect=TimeoutError), self.now + timedelta(days=7)
+            )
+        )
         self.assertTrue(catalog.status(self.directory)["failed"])
-        for replacement in (b"", b"g1.test\n", self.feeds["hz_g"].replace(b"g1.test\ng2.test", b"other.test")):
+        for replacement in (
+            b"",
+            b"g1.test\n",
+            self.feeds["hz_g"].replace(b"g1.test\ng2.test", b"other.test"),
+        ):
             with patch.dict(self.feeds, hz_g=replacement):
                 self.assertFalse(self.run_update(8))
             self.assertEqual(self.path.read_bytes(), prior)

@@ -51,7 +51,7 @@ def _name(data, offset, starts):
         size += count + 1
         if count > 63 or size > 255 or offset + count > len(data):
             raise ValueError
-        label = data[offset:offset + count]
+        label = data[offset : offset + count]
         if b"." in label:  # A literal dot in a single wire label is not a separator.
             raise ValueError
         labels.append(label)
@@ -203,8 +203,11 @@ class DnsHints:
         site = ""
         # A site's alias may point to a CDN. Keep the requested site as a
         # candidate without turning a shared delivery host into a site.
-        if (self.track_sites and results
-                and classify.identification(classify.domain_service(name, shared=True)) != "network"):
+        if (
+            self.track_sites
+            and results
+            and classify.identification(classify.domain_service(name, shared=True)) != "network"
+        ):
             site = domain_names.registrable(name)
         useful = False
         for peer, ttl in results:

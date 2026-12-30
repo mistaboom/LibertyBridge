@@ -50,8 +50,11 @@ def pending(db, cfg, account=None):
 def review(db, cfg, operator, form):
     """Validate the current request before dismissal or normal code issuance."""
     rows = pending(db, cfg, form.get("id", ""))
-    check(len(rows) == 1 and rows[0]["token"] == form.get("request_token"),
-          "This request changed or has already been handled. Refresh the inbox.", 409)
+    check(
+        len(rows) == 1 and rows[0]["token"] == form.get("request_token"),
+        "This request changed or has already been handled. Refresh the inbox.",
+        409,
+    )
     if form["action"] == "dismiss-request":
         db.execute("DELETE FROM password_requests WHERE id=?", (rows[0]["request_id"],))
         state.audit(db, operator, f"Dismissed password reset request for account #{rows[0]['id']}")

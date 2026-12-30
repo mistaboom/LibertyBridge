@@ -25,9 +25,9 @@ def validate_counts(counts, previous=None):
     for key, base in COUNTS.items():
         n = counts[key]
         # The two active feeds have different coverage from the bundled pair.
-        if type(n) is not int or not base * .70 <= n <= base * 4:
+        if type(n) is not int or not base * 0.70 <= n <= base * 4:
             raise ValueError("Catalog size outside expected range")
-        if previous and not previous[key] * .85 <= n <= previous[key] * 1.5:
+        if previous and not previous[key] * 0.85 <= n <= previous[key] * 1.5:
             raise ValueError("Unexpected catalog size change")
 
 
@@ -36,16 +36,22 @@ def decode(blob):
     if not sep or len(header) > 1024 or len(blob) > MAX_BYTES:
         raise ValueError("Bad catalog header")
     info = json.loads(header)
-    if not isinstance(info, dict) or info.get("format") != 1 or info.get("source") not in ("online", "seed"):
+    if (
+        not isinstance(info, dict)
+        or info.get("format") != 1
+        or info.get("source") not in ("online", "seed")
+    ):
         raise ValueError("Unknown catalog version")
     stamp = info.get("updated")
     if not isinstance(stamp, str) or datetime.fromisoformat(stamp).tzinfo != UTC:
         raise ValueError("Invalid update timestamp")
     counts = info.get("counts")
     validate_counts(counts)
-    if len(data) != sum(counts.values()) * domains._WIDTH or hashlib.sha256(data).hexdigest() != info.get("sha256"):
+    if len(data) != sum(counts.values()) * domains._WIDTH or hashlib.sha256(
+        data
+    ).hexdigest() != info.get("sha256"):
         raise ValueError("Incomplete catalog")
-    tags = data[domains._WIDTH-1::domains._WIDTH]
+    tags = data[domains._WIDTH - 1 :: domains._WIDTH]
     if any(tags.count(i) != counts[key] for i, key in enumerate(_CATEGORIES)):
         raise ValueError("Invalid category data")
     return info, data
@@ -84,8 +90,12 @@ def status(directory=DIRECTORY):
         failed = failed or (directory / FAILURE).is_file()
     except OSError:
         failed = True
-    return dict(info, failed=failed, overdue=datetime.now(UTC) - datetime.fromisoformat(info["updated"])
-                > _INTERVAL + timedelta(days=1))
+    return dict(
+        info,
+        failed=failed,
+        overdue=datetime.now(UTC) - datetime.fromisoformat(info["updated"])
+        > _INTERVAL + timedelta(days=1),
+    )
 
 
 class Index:

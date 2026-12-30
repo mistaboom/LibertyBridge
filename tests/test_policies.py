@@ -41,7 +41,9 @@ class IndexTests(unittest.TestCase):
 
     def feed(self, key, names):
         data = b"".join(sorted(policy_domains._digest(name.encode()) for name in names))
-        policy_feeds.publish(catalog_build.LIVE.get(key, key), data, self.directory, datetime.now(UTC))
+        policy_feeds.publish(
+            catalog_build.LIVE.get(key, key), data, self.directory, datetime.now(UTC)
+        )
 
     def test_preview_matches_live_rule_and_domain_tester(self):
         for rule, count in (("any", 5), ("all", 1), ("minimum", 2)):
@@ -52,7 +54,7 @@ class IndexTests(unittest.TestCase):
             found = 0
             for domain in ("one.org", "two.org", "three.org", "four.org", "five.org", "notone.org"):
                 host = "cdn." + domain
-                result, = policy_index.test([config], host, self.directory)
+                (result,) = policy_index.test([config], host, self.directory)
                 category, name = index.match(host.encode())
                 self.assertEqual(result["matched"], bool(name))
                 if name:
@@ -65,7 +67,9 @@ class IndexTests(unittest.TestCase):
     def test_missing_sources_never_lower_the_required_vote(self):
         config = policies.validate(dict(MANUAL, urls=URL))
         self.assertIsNone(policy_index.Rule(config, self.directory).coverage()["count"])
-        self.assertEqual(policy_index.Index([config], self.directory).match(b"example.org"), ("unknown", ""))
+        self.assertEqual(
+            policy_index.Index([config], self.directory).match(b"example.org"), ("unknown", "")
+        )
         self.feed(URL, ["example.org"])
         policy_feeds.mark_failed(URL, self.directory, datetime.now(UTC))
         coverage = policy_index.Rule(config, self.directory).coverage()
@@ -103,20 +107,35 @@ class IndexTests(unittest.TestCase):
             self.assertEqual(coverage["count"], policy_data.COUNTS["adult"])
             self.assertIsNone(coverage["any"])
             data, _ = catalog_build._pack(({b"example.org"}, set()))
-            with patch.object(catalog, "read", return_value=(
-                    dict(source="online", counts={"adult": 1}), data)):
+            with patch.object(
+                catalog, "read", return_value=(dict(source="online", counts={"adult": 1}), data)
+            ):
                 index = policy_index.Index([item], Path(folder))
                 self.assertEqual(index.match(b"cdn.example.org")[1], "example.org")
-                self.assertIsNone(policy_index.Rule(dict(item, rule="any"), Path(folder)).coverage()["count"])
-                self.assertEqual(policy_index.Rule(dict(item, exceptions="example.org"), Path(folder))
-                                 .coverage()["count"], 0)
+                self.assertIsNone(
+                    policy_index.Rule(dict(item, rule="any"), Path(folder)).coverage()["count"]
+                )
+                self.assertEqual(
+                    policy_index.Rule(
+                        dict(item, exceptions="example.org"), Path(folder)
+                    ).coverage()["count"],
+                    0,
+                )
 
     def test_validation_rejects_duplicate_sources_and_ineligible_domains(self):
-        invalid = [dict(rule="minimum", minimum="2"), dict(rule="typo"), dict(name=" "),
-                   dict(known_hz_a="yes", urls=catalog_build.LIVE["hz_a"]),
-                   dict(urls=URL + "\n" + URL), dict(manual=""), dict(exceptions="co.uk"),
-                   dict(manual="cdn.example.com"), dict(manual="*.example.org"),
-                   dict(manual="192.0.2.1"), dict(manual="youtube.com")]
+        invalid = [
+            dict(rule="minimum", minimum="2"),
+            dict(rule="typo"),
+            dict(name=" "),
+            dict(known_hz_a="yes", urls=catalog_build.LIVE["hz_a"]),
+            dict(urls=URL + "\n" + URL),
+            dict(manual=""),
+            dict(exceptions="co.uk"),
+            dict(manual="cdn.example.com"),
+            dict(manual="*.example.org"),
+            dict(manual="192.0.2.1"),
+            dict(manual="youtube.com"),
+        ]
         for change in invalid:
             with self.subTest(change=change), self.assertRaises(Problem):
                 policies.validate(MANUAL | change)
@@ -152,13 +171,15 @@ class EditorTests(PortalCase):
         self.post(self.admin, PATH, 400, **remove)
         self.post(self.admin, PATH, SAVED, **remove, confirm="yes")
         state.init()
-        remaining, = self.items()
+        (remaining,) = self.items()
         self.assertFalse(remaining["enabled"])
         self.assertEqual(remaining["name"], "Research")
         with closing(sqlite3.connect(cli.backup())) as copy:
             copy.row_factory = sqlite3.Row
             self.assertEqual(policies.read(copy), self.items())
-            self.assertEqual(copy.execute("SELECT body FROM terms").fetchone()[0], "Custom agreement")
+            self.assertEqual(
+                copy.execute("SELECT body FROM terms").fetchone()[0], "Custom agreement"
+            )
 
     def test_editor_permissions_previews_and_retries(self):
         self.join(self.member)
@@ -185,29 +206,45 @@ class EditorTests(PortalCase):
         with state.database(write=True) as db:
             db.execute("INSERT INTO policy VALUES(1,'network','192.0.2.0/24','Lab')")
             event = ((0, "00:00:5e:00:53:ab", "192.0.2.2"), category, "tls", site, 65536)
-            self.assertEqual(policy_events.record(db, state.config(db), [event], {}, policy_match=live.match), 1)
-        edit = dict(MANUAL, id=item["id"], revision=item["revision"], name="New topic", manual="example.net")
+            self.assertEqual(
+                policy_events.record(db, state.config(db), [event], {}, policy_match=live.match), 1
+            )
+        edit = dict(
+            MANUAL, id=item["id"], revision=item["revision"], name="New topic", manual="example.net"
+        )
         self.post(self.admin, PATH, SAVED, **edit)
         live.refresh(self.items())
         self.assertEqual(live.match(b"example.org"), ("unknown", ""))
         self.assertEqual(json.loads(live.match(b"example.net")[0])[0]["name"], "New topic")
-        self.post(self.admin, PATH, SAVED, id=item["id"], revision="2", action="delete", confirm="yes")
+        self.post(
+            self.admin, PATH, SAVED, id=item["id"], revision="2", action="delete", confirm="yes"
+        )
         live.refresh(self.items())
         self.assertEqual(live.match(b"example.net"), ("unknown", ""))
         self.assertIn("Research", self.get(self.admin, "/admin/inbox").text)
         self.assertIn("Research", self.get(self.admin, PATH + "?history=1").text)
 
     def test_custom_sources_use_isolated_queue_without_leaking_test_domains(self):
-        with TemporaryDirectory() as work, patch.object(policy_feeds, "REQUEST", Path(work) / "feeds.json"):
-            form = dict(MANUAL, urls=URL, manual="extra.org", exceptions="exception.org", rule="any")
-            resp = self.admin.post(PATH, headers={"X-Policy-Preview": "1"},
-                                   data=dict(form, action="preview", csrf=self.session(self.admin)["csrf"]))
+        with (
+            TemporaryDirectory() as work,
+            patch.object(policy_feeds, "REQUEST", Path(work) / "feeds.json"),
+        ):
+            form = dict(
+                MANUAL, urls=URL, manual="extra.org", exceptions="exception.org", rule="any"
+            )
+            resp = self.admin.post(
+                PATH,
+                headers={"X-Policy-Preview": "1"},
+                data=dict(form, action="preview", csrf=self.session(self.admin)["csrf"]),
+            )
             self.assertIn("1 domain with this rule", resp.text)
             self.assertFalse(policy_feeds.REQUEST.exists())
             self.post(self.admin, PATH, 200, **dict(form, action="fetch"))
             self.assertEqual(json.loads(policy_feeds.REQUEST.read_bytes())["preview"], [URL])
             self.post(self.admin, PATH, SAVED, **form)
             self.post(self.admin, PATH, 200, action="test", domain="test.org")
-            self.assertEqual(json.loads(policy_feeds.REQUEST.read_bytes()),
-                             dict(saved=[URL], preview=[], expires=0))
+            self.assertEqual(
+                json.loads(policy_feeds.REQUEST.read_bytes()),
+                dict(saved=[URL], preview=[], expires=0),
+            )
             self.assertFalse(self.row("SELECT 1 FROM audit WHERE event LIKE '%https%'"))

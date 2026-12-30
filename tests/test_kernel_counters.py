@@ -39,10 +39,14 @@ class CounterTests(unittest.TestCase):
 
     def test_same_configuration_reads_only_and_revisions_preserve_counters(self):
         fingerprint, _ = counters._dispatch(PORTS, (), CURRENT, NEXT, int(LATER.timestamp()))
-        groups = {CURRENT: counters.Snapshot(CURRENT, NOW, {KEY: (20, 40)}),
-                  NEXT: counters.Snapshot(NEXT, LATER, {})}
-        read = self.enterContext(patch.object(counters, "_read", return_value=(fingerprint, groups, {})))
-        current, = counters.sample(PORTS, (), NOW, LATER)
+        groups = {
+            CURRENT: counters.Snapshot(CURRENT, NOW, {KEY: (20, 40)}),
+            NEXT: counters.Snapshot(NEXT, LATER, {}),
+        }
+        read = self.enterContext(
+            patch.object(counters, "_read", return_value=(fingerprint, groups, {}))
+        )
+        (current,) = counters.sample(PORTS, (), NOW, LATER)
         self.nft.assert_not_called()
         with self.assertRaises(TypeError):
             current.readings[KEY] = (0, 0)
@@ -60,15 +64,23 @@ class CounterTests(unittest.TestCase):
         for direction in ("u", "d"):
             chain = f"{direction}_{CURRENT}"
             chains[chain] = {"comment": str(int(NOW.timestamp()))}
-            rules[chain] = [[{"set": {"op": "update"}}, {"return": None}],
-                            [{"counter": {"packets": 0, "bytes": 0}}, {"return": None}]] * 6
+            rules[chain] = [
+                [{"set": {"op": "update"}}, {"return": None}],
+                [{"counter": {"packets": 0, "bytes": 0}}, {"return": None}],
+            ] * 6
         rules[f"d_{CURRENT}"][1] = [{"counter": {"packets": 1, "bytes": 88}}, {"return": None}]
         for direction, version, tagged, name in counters._set_names(CURRENT):
             data = sets[name] = {"size": 1024, "flags": ["dynamic"]}
             if version == 6:
                 values = [*KEY] if tagged else [*KEY[1:]]
-                data["elem"] = [{"elem": {"val": {"concat": values},
-                                         "counter": {"bytes": 42 if direction == "d" else 63}}}]
+                data["elem"] = [
+                    {
+                        "elem": {
+                            "val": {"concat": values},
+                            "counter": {"bytes": 42 if direction == "d" else 63},
+                        }
+                    }
+                ]
         snapshot = counters._snapshot(CURRENT, chains, sets, rules)
         self.assertEqual(snapshot.start, NOW)
         self.assertEqual(snapshot.readings, {KEY: (63, 42), (0, *KEY[1:]): (63, 42)})

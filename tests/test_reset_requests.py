@@ -21,8 +21,14 @@ class ResetRequestTests(PortalCase):
         self.guest = self.browser("/setup")
 
     def request(self, username="morgan", expected=None, **fields):
-        return self.post(self.guest, "/setup", expected or self.destination,
-                         action="request", username=username, **fields)
+        return self.post(
+            self.guest,
+            "/setup",
+            expected or self.destination,
+            action="request",
+            username=username,
+            **fields,
+        )
 
     def pending(self):
         return self.row("SELECT * FROM password_requests")
@@ -51,10 +57,17 @@ class ResetRequestTests(PortalCase):
         self.assertEqual(self.row("SELECT count(*) FROM password_requests")[0], 1)
         self.assertEqual(response.text, self.get(self.guest, self.destination).text)
         self.assertEqual(self.session(self.member), session)
-        self.assertEqual(self.row("SELECT password_hash FROM accounts WHERE id=?", self.uid), password)
+        self.assertEqual(
+            self.row("SELECT password_hash FROM accounts WHERE id=?", self.uid), password
+        )
         self.assertIsNone(self.row("SELECT * FROM password_setup"))
         inbox = self.get(self.admin, "/admin/inbox").text
-        for item in ("1 password reset request", "MORGAN STONE", "Issue one-time setup code", "Dismiss request"):
+        for item in (
+            "1 password reset request",
+            "MORGAN STONE",
+            "Issue one-time setup code",
+            "Dismiss request",
+        ):
             self.assertIn(item, inbox)
 
     def test_inbox_checks_identity_and_csrf_before_issuing_a_code(self):
@@ -74,16 +87,27 @@ class ResetRequestTests(PortalCase):
         self.assertNotIn("password reset request", inbox)
         self.assertNotIn(code, inbox)
         self.post(self.admin, "/admin/setup", 409, **fields, verified="yes")
-        self.post(self.guest, "/setup", "/dashboard", username="morgan", code=code,
-                  password=PASSWORD, confirm=PASSWORD)
+        self.post(
+            self.guest,
+            "/setup",
+            "/dashboard",
+            username="morgan",
+            code=code,
+            password=PASSWORD,
+            confirm=PASSWORD,
+        )
         self.assertEqual(self.session(self.guest)["account"], self.uid)
         self.assertIsNone(self.session(self.member))
 
     def test_discard_and_later_request_invalidate_stale_approvals(self):
         self.request()
         fields = self.review_fields()
-        self.post(self.admin, "/admin/setup", "/admin/inbox?saved=1",
-                  **(fields | {"action": "dismiss-request"}))
+        self.post(
+            self.admin,
+            "/admin/setup",
+            "/admin/inbox?saved=1",
+            **(fields | {"action": "dismiss-request"}),
+        )
         self.assertIsNone(self.pending())
         self.assertIsNone(self.row("SELECT * FROM password_setup"))
         self.request()
@@ -95,8 +119,11 @@ class ResetRequestTests(PortalCase):
         self.post(self.admin, "/admin/setup", 409, verified="yes", **fields)
         self.assertIsNone(self.row("SELECT * FROM password_setup"))
         fields = self.review_fields()
-        response = self.admin.post("/admin/setup", headers={"accept": "application/json"},
-                                   data=dict(fields, csrf=self.session(self.admin)["csrf"], verified="yes"))
+        response = self.admin.post(
+            "/admin/setup",
+            headers={"accept": "application/json"},
+            data=dict(fields, csrf=self.session(self.admin)["csrf"], verified="yes"),
+        )
         self.assertEqual(response.status_code, 200)
         self.assertIn('id="setup-code"', response.json()["receipt"])
         self.assertEqual(response.json()["location"], "/admin/inbox")
@@ -104,14 +131,22 @@ class ResetRequestTests(PortalCase):
 
     def test_accounts_recovery_and_setup_redemption_both_clear_requests(self):
         self.request()
-        receipt = self.post(self.admin, "/admin/setup", 200, id=self.uid, action="recover",
-                            verified="yes").text
+        receipt = self.post(
+            self.admin, "/admin/setup", 200, id=self.uid, action="recover", verified="yes"
+        ).text
         self.assertIn("Return to accounts", receipt)
         self.assertIsNone(self.pending())
         code = re.search('id="setup-code" class="box">([^<]+)', receipt)[1]
         self.request()
-        self.post(self.guest, "/setup", "/dashboard", username="morgan", code=code,
-                  password=PASSWORD, confirm=PASSWORD)
+        self.post(
+            self.guest,
+            "/setup",
+            "/dashboard",
+            username="morgan",
+            code=code,
+            password=PASSWORD,
+            confirm=PASSWORD,
+        )
         self.assertIsNone(self.pending())
 
     def test_suspension_and_deletion_drop_requests(self):
@@ -124,8 +159,17 @@ class ResetRequestTests(PortalCase):
         self.post(self.admin, "/admin/review", REVIEWED, id=self.uid, action="restore")
         self.request()
         self.assertIsNotNone(self.pending())
-        self.post(self.admin, "/admin/review", REVIEWED, id=self.uid, action="delete", previous="active",
-                  confirm="morgan", password=PASSWORD, removal="erase-agreements")
+        self.post(
+            self.admin,
+            "/admin/review",
+            REVIEWED,
+            id=self.uid,
+            action="delete",
+            previous="active",
+            confirm="morgan",
+            password=PASSWORD,
+            removal="erase-agreements",
+        )
         self.assertIsNone(self.pending())
 
     def test_promotion_clears_request_and_excludes_administrator_from_recovery(self):
@@ -133,9 +177,19 @@ class ResetRequestTests(PortalCase):
         self.request()
         fields = self.review_fields()
         account = self.row("SELECT * FROM accounts WHERE id=?", self.uid)
-        self.post(self.admin, "/admin/review", REVIEWED, id=self.uid, action="edit",
-                  first_name=account["first_name"], last_name=account["last_name"], administrator="yes",
-                  mode="standard", current_password=PASSWORD, revision=account_editor.revision(account))
+        self.post(
+            self.admin,
+            "/admin/review",
+            REVIEWED,
+            id=self.uid,
+            action="edit",
+            first_name=account["first_name"],
+            last_name=account["last_name"],
+            administrator="yes",
+            mode="standard",
+            current_password=PASSWORD,
+            revision=account_editor.revision(account),
+        )
         self.assertIsNone(self.pending())
         self.request()
         self.assertIsNone(self.pending())
@@ -164,6 +218,12 @@ class ResetRequestTests(PortalCase):
         with closing(sqlite3.connect(cli.backup())) as db:
             self.assertIsNone(db.execute("SELECT * FROM password_requests").fetchone())
         self.assertIsNotNone(self.pending())
-        self.post(self.admin, "/admin/settings", "/admin/patrol?saved=1", action="retire",
-                  confirm="END PATROL", current="1")
+        self.post(
+            self.admin,
+            "/admin/settings",
+            "/admin/patrol?saved=1",
+            action="retire",
+            confirm="END PATROL",
+            current="1",
+        )
         self.assertIsNone(self.pending())

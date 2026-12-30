@@ -14,7 +14,16 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from libertybridge import __version__, account_editor, admins, live_meter, samples, state, traffic, web
+from libertybridge import (
+    __version__,
+    account_editor,
+    admins,
+    live_meter,
+    samples,
+    state,
+    traffic,
+    web,
+)
 from libertybridge.billing import GB, TB, Plan
 
 ORIGIN = "http://127.0.0.1:8787"
@@ -151,14 +160,14 @@ class PortalCase(unittest.TestCase):
 class PortalTests(PortalCase):
     def test_internet_switch_requires_password_for_every_change(self):
         with state.database(write=True) as db:
-            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),)*2)
+            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),) * 2)
             db.execute("INSERT INTO policy VALUES(1,'network','10.0.0.0/24','Lab')")
         path = "/admin/traffic-mode"
-        self.assertIn('Confirm internet block', self.get(self.admin, "/admin/traffic-status").text)
-        self.assertIn('upload_bytes', self.get(self.admin, "/admin/traffic.csv").text)
+        self.assertIn("Confirm internet block", self.get(self.admin, "/admin/traffic-status").text)
+        self.assertIn("upload_bytes", self.get(self.admin, "/admin/traffic.csv").text)
         self.get(self.member, "/admin/traffic.csv", "/")
         self.post(self.member, path, "/", mode="block", previous="monitor", password=PASSWORD)
-        for previous, mode in (("monitor","quota"), ("quota","block"), ("block","monitor")):
+        for previous, mode in (("monitor", "quota"), ("quota", "block"), ("block", "monitor")):
             args = dict(mode=mode, previous=previous, section="people")
             self.post(self.admin, path, 401, **args)
             self.post(self.admin, path, 401, **args, password="incorrect")
@@ -167,7 +176,9 @@ class PortalTests(PortalCase):
             self.post(self.admin, path, "/admin/people", **args, password=PASSWORD)
             self.post(self.admin, path, 409, **args, password=PASSWORD)
             self.assertEqual(self.row("SELECT requested FROM traffic_state")[0], mode)
-        self.assertEqual(self.row("SELECT count(*) FROM audit WHERE event LIKE 'Requested internet mode%'")[0], 3)
+        self.assertEqual(
+            self.row("SELECT count(*) FROM audit WHERE event LIKE 'Requested internet mode%'")[0], 3
+        )
 
     def test_captive_portal_toggle_and_live_status_do_not_change_internet_mode(self):
         from libertybridge import portal_settings
@@ -190,20 +201,28 @@ class PortalTests(PortalCase):
         self.post(self.admin, url, saved, **fields)
         self.assertIn("On for all devices · Inactive", self.get(self.admin, saved).text)
         self.assertIsNone(self.row("SELECT * FROM portal_peers"))
-        self.assertEqual(tuple(self.row("SELECT mode,requested FROM traffic_state")), ("monitor", "monitor"))
+        self.assertEqual(
+            tuple(self.row("SELECT mode,requested FROM traffic_state")), ("monitor", "monitor")
+        )
         with state.database(write=True) as db:
             prompts = portal_settings.read(db)
             self.assertEqual(prompts, portal_settings.Settings("on"))
             db.execute("UPDATE traffic_state SET mode='quota',requested='quota'")
         self.assertIn("On for all devices · Active", self.get(self.admin, status).text)
         for changes in (dict(ready=False), dict(requested="monitor"), dict(mode="block")):
-            self.assertFalse(prompts.active(dict(ready=True, mode="quota", requested="quota") | changes))
+            self.assertFalse(
+                prompts.active(dict(ready=True, mode="quota", requested="quota") | changes)
+            )
         stale = self.post(self.admin, url, 409, **fields)
         self.assertIn("Reload saved settings", stale.text)
         self.post(self.admin, url, saved, previous="on", mode="off", password=PASSWORD)
         self.assertEqual(self.row("SELECT mode FROM portal_settings")[0], "off")
-        self.assertEqual(tuple(self.row("SELECT mode,requested FROM traffic_state")), ("quota", "quota"))
-        self.assertEqual(self.row("SELECT count(*) FROM audit WHERE event LIKE 'Captive portal prompts%'")[0], 2)
+        self.assertEqual(
+            tuple(self.row("SELECT mode,requested FROM traffic_state")), ("quota", "quota")
+        )
+        self.assertEqual(
+            self.row("SELECT count(*) FROM audit WHERE event LIKE 'Captive portal prompts%'")[0], 2
+        )
 
     def test_captive_portal_permissions_validation_and_html_fallback(self):
         url = "/admin/captive-portal"
@@ -221,7 +240,8 @@ class PortalTests(PortalCase):
         self.assertNotIn('value="test"', failed.text)
         self.assertNotIn(PASSWORD, failed.text)
         inline = self.admin.post(
-            url, data=dict(fields, csrf=self.session(self.admin)["csrf"]),
+            url,
+            data=dict(fields, csrf=self.session(self.admin)["csrf"]),
             headers={"Accept": "application/json"},
         )
         self.assertEqual(inline.status_code, 400)
@@ -236,14 +256,13 @@ class PortalTests(PortalCase):
         mac = "02:00:00:00:00:19"
         with state.database(write=True) as db:
             db.execute("INSERT INTO policy VALUES(1,'network','192.168.3.0/24','Lab')")
-            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),)*2)
+            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),) * 2)
             cfg = state.config(db)
             policy = traffic.policy(db)
             traffic.queue_peer(db, device, (address, 2345))
-            traffic.match_peers(db, {(address,2345): (4,mac)}, *policy)
+            traffic.match_peers(db, {(address, 2345): (4, mac)}, *policy)
             owners = traffic.bindings(db, cfg, *policy)
-            readings = {(4,mac,address,"steam"): (101, 202),
-                        (0,mac,address,"icloud"): (3, 4)}
+            readings = {(4, mac, address, "steam"): (101, 202), (0, mac, address, "icloud"): (3, 4)}
             live_meter.record(db, cfg, readings, *policy, owners)
         user = self.get(self.member, "/dashboard").text
         self.assertIn("Steam", user)
@@ -269,31 +288,58 @@ class PortalTests(PortalCase):
         link = (4, "02:00:00:00:00:19", "192.168.3.12")
         with state.database(write=True) as db:
             db.execute("INSERT INTO policy VALUES(1,'network','192.168.3.0/24','Lab')")
-            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),)*2)
-            cfg,policy = state.config(db),traffic.policy(db)
-            live_meter.record(db,cfg,{(*link,"unknown"):(10,20)},*policy,{})
-            traffic.queue_peer(db,device,(link[-1],2345))
-            traffic.match_peers(db,{(link[-1],2345):link[:2]},*policy)
-            owners=traffic.bindings(db,cfg,*policy)
-            live_meter.record(db,cfg,{(*link,"site"):(10,20)},*policy,owners)
-            live_meter.sites(db,cfg,{(link,"example.com"):(10,20)},owners)
-            with patch.object(policy_events.policy_domains,"match",return_value=("adult","example.org")):
-                policy_events.record(db,cfg,[(link,"adult","tls","example.org",65536)],owners)
-        self.assertIn('example.com',self.get(self.member,"/dashboard").text)
-        self.assertNotIn('example.com',self.get(self.admin,"/dashboard").text)
+            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),) * 2)
+            cfg, policy = state.config(db), traffic.policy(db)
+            live_meter.record(db, cfg, {(*link, "unknown"): (10, 20)}, *policy, {})
+            traffic.queue_peer(db, device, (link[-1], 2345))
+            traffic.match_peers(db, {(link[-1], 2345): link[:2]}, *policy)
+            owners = traffic.bindings(db, cfg, *policy)
+            live_meter.record(db, cfg, {(*link, "site"): (10, 20)}, *policy, owners)
+            live_meter.sites(db, cfg, {(link, "example.com"): (10, 20)}, owners)
+            with patch.object(
+                policy_events.policy_domains, "match", return_value=("adult", "example.org")
+            ):
+                policy_events.record(
+                    db, cfg, [(link, "adult", "tls", "example.org", 65536)], owners
+                )
+        self.assertIn("example.com", self.get(self.member, "/dashboard").text)
+        self.assertNotIn("example.com", self.get(self.admin, "/dashboard").text)
         alerts = self.get(self.admin, "/admin/alerts").text
         self.assertIn("example.org", alerts)
         self.assertIn("<b>MORGAN STONE</b>", alerts)
-        self.get(self.member,"/admin/alerts",403)
+        self.get(self.member, "/admin/alerts", 403)
         directory = self.get(self.admin, "/admin/people").text
         self.assertNotIn("earlier-usage", directory)
-        self.assertIn("address-policy",self.get(self.admin,"/admin/network").text)
-        self.post(self.admin, "/admin/earlier-usage", 404, device=device, reviewed="yes", password=PASSWORD)
-        self.post(self.admin,"/admin/address-policy",401,hardware_only="0",previous="1")
-        self.post(self.admin,"/admin/address-policy","/admin/network?saved=1",hardware_only="0",previous="1",password=PASSWORD)
+        self.assertIn("address-policy", self.get(self.admin, "/admin/network").text)
+        self.post(
+            self.admin,
+            "/admin/earlier-usage",
+            404,
+            device=device,
+            reviewed="yes",
+            password=PASSWORD,
+        )
+        self.post(self.admin, "/admin/address-policy", 401, hardware_only="0", previous="1")
+        self.post(
+            self.admin,
+            "/admin/address-policy",
+            "/admin/network?saved=1",
+            hardware_only="0",
+            previous="1",
+            password=PASSWORD,
+        )
         self.assertFalse(self.row("SELECT hardware_only FROM traffic_settings")[0])
-        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="delete", previous="active",
-                  confirm="morgan", removal="erase-agreements", password=PASSWORD)
+        self.post(
+            self.admin,
+            "/admin/review",
+            REVIEWED,
+            id=uid,
+            action="delete",
+            previous="active",
+            confirm="morgan",
+            removal="erase-agreements",
+            password=PASSWORD,
+        )
         alerts = self.get(self.admin, "/admin/alerts").text
         self.assertIn("example.org", alerts)
         self.assertIn("<b>Former member</b>", alerts)
@@ -401,7 +447,8 @@ class PortalTests(PortalCase):
     def test_public_pages_and_operator_boundary(self):
         health = self.get(self.member, "/health")
         self.assertEqual(
-            health.json(), {"status": "ok", "mode": "preview", "enforcement": False, "version": __version__}
+            health.json(),
+            {"status": "ok", "mode": "preview", "enforcement": False, "version": __version__},
         )
         self.assertEqual(health.headers["cache-control"], "no-store")
         self.get(self.member, "/join")
@@ -492,17 +539,24 @@ class PortalTests(PortalCase):
         self.assertIn("Sign as Test Operator", self.get(self.admin, "/dashboard").text)
 
     def test_invalid_name_retains_only_identity_fields_for_all_registration_forms(self):
-        fields = dict(APPLICATION, middle_name="Kai", last_name="St--one", typed="Morgan Kai St--one")
+        fields = dict(
+            APPLICATION, middle_name="Kai", last_name="St--one", typed="Morgan Kai St--one"
+        )
         for client, path, extra, panel in (
             (self.member, "/join", {}, None),
             (self.admin, "/admin/setup", dict(action="add", verified="yes"), "manual-account"),
-            (self.admin, "/admin/setup",
-             dict(action="add", administrator="yes", current_password=PASSWORD), "manual-account"),
+            (
+                self.admin,
+                "/admin/setup",
+                dict(action="add", administrator="yes", current_password=PASSWORD),
+                "manual-account",
+            ),
         ):
             with self.subTest(path=path):
                 form = fields | extra
                 response = client.post(
-                    path, data=dict(form, csrf=self.session(client)["csrf"]),
+                    path,
+                    data=dict(form, csrf=self.session(client)["csrf"]),
                     headers={"Accept": "application/json"},
                 )
                 self.assertEqual(response.status_code, 400)
@@ -586,9 +640,18 @@ class PortalTests(PortalCase):
         self.assertIn("Robin Kai Example", pending)
         self.assertNotIn(self.admin_login["username"], pending)
         self.assertNotIn(secondary["username"], pending)
-        second = self.row("SELECT id FROM crew_accounts WHERE administrator=?", secondary["username"])[0]
-        self.post(self.admin, "/admin/review", REVIEWED, action="suspend", id=second,
-                  revision=self.revision(second), current_password=PASSWORD)
+        second = self.row(
+            "SELECT id FROM crew_accounts WHERE administrator=?", secondary["username"]
+        )[0]
+        self.post(
+            self.admin,
+            "/admin/review",
+            REVIEWED,
+            action="suspend",
+            id=second,
+            revision=self.revision(second),
+            current_password=PASSWORD,
+        )
         pending = self.get(self.member, "/dashboard").text
         self.assertNotIn("Robin Kai Example", pending)
         self.assertIn("Test Operator", pending)
@@ -597,6 +660,7 @@ class PortalTests(PortalCase):
 
     def test_shared_inbox_groups_work_and_restricts_review(self):
         from libertybridge import inbox
+
         path = "/admin/inbox"
         self.get(self.member, path, "/")
         first = self.join(self.member)
@@ -618,7 +682,9 @@ class PortalTests(PortalCase):
         person = self.approve(first)
         device = self.session(self.member)["device"]
         with state.database(write=True) as db:
-            db.execute("INSERT INTO usage VALUES(?,?,?,?,?)", (person, device, state.now(), 29 * GB, GB))
+            db.execute(
+                "INSERT INTO usage VALUES(?,?,?,?,?)", (person, device, state.now(), 29 * GB, GB)
+            )
         page = self.get(self.admin, path).text
         self.assertNotIn(mac.upper(), page)
         self.assertIn("1 account pending approval", page)
@@ -634,9 +700,19 @@ class PortalTests(PortalCase):
         path = "/admin/inbox"
         saved = path + "?saved=1"
         url = "/admin/setup"
-        self.post(self.admin, url, REVIEWED, action="add", administrator="yes", username="second-reviewer",
-                  first_name="Taylor", last_name="Example", password=PASSWORD, confirm=PASSWORD,
-                  current_password=PASSWORD)
+        self.post(
+            self.admin,
+            url,
+            REVIEWED,
+            action="add",
+            administrator="yes",
+            username="second-reviewer",
+            first_name="Taylor",
+            last_name="Example",
+            password=PASSWORD,
+            confirm=PASSWORD,
+            current_password=PASSWORD,
+        )
         other = self.browser()
         self.post(other, "/login", "/dashboard", username="second-reviewer", password=PASSWORD)
         uid = self.join(self.member)
@@ -645,19 +721,29 @@ class PortalTests(PortalCase):
         self.assertNotIn("pending approval", self.get(other, path).text)
         device = self.session(self.member)["device"]
         with state.database(write=True) as db:
-            db.execute("UPDATE accounts SET quota_mode='custom',custom_bytes=? WHERE id=?", (10 * GB, uid))
-            db.execute("INSERT INTO usage VALUES(?,?,?,?,?)", (person, device, state.now(), 2 * GB, 5 * GB))
+            db.execute(
+                "UPDATE accounts SET quota_mode='custom',custom_bytes=? WHERE id=?", (10 * GB, uid)
+            )
+            db.execute(
+                "INSERT INTO usage VALUES(?,?,?,?,?)", (person, device, state.now(), 2 * GB, 5 * GB)
+            )
             recent_usage.record(db, state.config(db), {person: (GB, GB)})
         form = {"previous": "1", "percent": "70", "minutes": "35", "rapid_gb": "2"}
         self.assertNotIn('id="warning-settings"', self.get(self.admin, path).text)
         self.assertIn('id="warning-settings"', self.get(self.admin, "/admin/alerts").text)
         self.post(self.member, "/admin/alerts/usage", 403, **form)
         self.post(other, "/admin/alerts/usage", 403, csrf="invalid", **form)
-        invalid = self.post(self.admin, "/admin/alerts/usage", 400, **(form | {"percent": "100"})).text
+        invalid = self.post(
+            self.admin, "/admin/alerts/usage", 400, **(form | {"percent": "100"})
+        ).text
         self.assertIn('id="warning-error"', invalid)
         self.assertIn('value="35"', invalid)
-        self.post(self.admin, "/admin/alerts/usage", "/admin/alerts?saved=1#warning-settings", **form)
-        self.assertIn("Reload saved settings", self.post(other, "/admin/alerts/usage", 409, **form).text)
+        self.post(
+            self.admin, "/admin/alerts/usage", "/admin/alerts?saved=1#warning-settings", **form
+        )
+        self.assertIn(
+            "Reload saved settings", self.post(other, "/admin/alerts/usage", 409, **form).text
+        )
         page = self.get(other, path).text
         self.assertIn("1 account nearing allowance", page)
         self.assertIn("Rapid use · 1 account", page)
@@ -670,14 +756,21 @@ class PortalTests(PortalCase):
         self.assertNotIn("nearing allowance", after)
         self.assertIn("Rapid use · 1 account", after)
         self.post(self.admin, path + "/review", 409, **review)
-        self.assertEqual(self.row("SELECT actor FROM audit WHERE event LIKE 'Reviewed allowance%'")[0],
-                         "second-reviewer")
-        self.assertEqual(self.row("SELECT used.uploaded+used.downloaded FROM usage used WHERE person=?", person)[0],
-                         7 * GB)
+        self.assertEqual(
+            self.row("SELECT actor FROM audit WHERE event LIKE 'Reviewed allowance%'")[0],
+            "second-reviewer",
+        )
+        self.assertEqual(
+            self.row("SELECT used.uploaded+used.downloaded FROM usage used WHERE person=?", person)[
+                0
+            ],
+            7 * GB,
+        )
         self.assertEqual(self.row("SELECT requested FROM traffic_state")[0], "monitor")
 
     def test_custom_monitoring_notice_preview_does_not_publish(self):
         from libertybridge import terms
+
         original = "Our approved local wording."
         with state.database(write=True) as db:
             db.execute("UPDATE terms SET body=?", (original,))
@@ -690,8 +783,16 @@ class PortalTests(PortalCase):
         self.assertEqual(draft.count("Traffic monitoring and review"), 1)
         self.assertEqual(self.row("SELECT body FROM terms")[0], original)
         self.assertEqual(terms.with_notice(terms.DEFAULT_TERMS), terms.DEFAULT_TERMS)
-        self.post(self.admin, "/admin/settings", path + "?saved=1", action="publish",
-                  body=terms.with_notice(original), version="1", vessel="Test ship", publish="yes")
+        self.post(
+            self.admin,
+            "/admin/settings",
+            path + "?saved=1",
+            action="publish",
+            body=terms.with_notice(original),
+            version="1",
+            vessel="Test ship",
+            publish="yes",
+        )
         self.assertNotIn("Preview the current agreement", self.get(self.admin, path).text)
         self.assertEqual(receipt, self.get(self.member, f"/record/{uid}/1.pdf").content)
 
@@ -755,7 +856,9 @@ class PortalTests(PortalCase):
         self.assertIn("<b>STÓNE, MORGAN</b>", review)
         self.assertNotIn("Stóne, Morgan", review)
         person = self.approve(first)
-        self.assertIn("MORGAN STONE · Already active as morgan", self.get(self.admin, "/admin/people").text)
+        self.assertIn(
+            "MORGAN STONE · Already active as morgan", self.get(self.admin, "/admin/people").text
+        )
         self.assertIsNone(self.approve(second, 409))
         self.assertIsNone(self.approve(second, 409, person=person))
         self.assertNotEqual(self.approve(second, person="new"), person)
@@ -788,8 +891,13 @@ class PortalTests(PortalCase):
         self.assertNotIn("Already active as morgan", page)
         self.assertIsNone(self.approve(second, 409))
         self.post(
-            self.admin, "/admin/review", saved, id=second, action="deny",
-            removal="erase-agreements", return_status="duplicates"
+            self.admin,
+            "/admin/review",
+            saved,
+            id=second,
+            action="deny",
+            removal="erase-agreements",
+            return_status="duplicates",
         )
         page = self.get(self.admin, queue).text
         self.assertIn("1 account pending approval", page)
@@ -799,7 +907,9 @@ class PortalTests(PortalCase):
     def test_denial_removes_credentials_and_sessions(self):
         uid = self.join(self.member, method="drawn", drawn=DRAWING)
         self.post(self.admin, "/admin/review", 409, id=uid, action="deny")
-        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="deny", removal="erase-agreements")
+        self.post(
+            self.admin, "/admin/review", REVIEWED, id=uid, action="deny", removal="erase-agreements"
+        )
         self.assertIsNone(self.session(self.member))
         self.get(self.member, "/dashboard", "/")
         self.post(self.member, "/login", 401, username="morgan", password=PASSWORD)
@@ -832,10 +942,12 @@ class PortalTests(PortalCase):
         self.post(self.admin, path, REVIEWED, action="suspend", id=uid)
         self.post(self.admin, path, 409, password=PASSWORD, **form)
         self.assertEqual(self.get(self.admin, f"/record/{uid}/1.pdf").content, pdf)
-        self.post(self.admin, path, REVIEWED, password=PASSWORD, **(form | {"previous": "suspended"}))
+        self.post(
+            self.admin, path, REVIEWED, password=PASSWORD, **(form | {"previous": "suspended"})
+        )
         self.post(self.admin, path, 404, password=PASSWORD, **(form | {"previous": "suspended"}))
         self.assertNotIn(f'data-id="{uid}"', self.get(self.admin, "/admin/people").text)
-        self.assertNotIn(f'/record/{uid}/', self.get(self.admin, "/admin/patrol").text)
+        self.assertNotIn(f"/record/{uid}/", self.get(self.admin, "/admin/patrol").text)
         self.get(self.admin, f"/record/{uid}/1.pdf", 404)
 
     def linked_crew(self, peer=("192.168.3.12", 2345), mac="00:00:5e:00:53:01", **profile):
@@ -855,8 +967,15 @@ class PortalTests(PortalCase):
         client = self.browser(client=peer)
         self.post(client, "/login", "/dashboard", **self.admin_login)
         self.assertNotIn('id="add-device"', self.get(client, "/dashboard").text)
-        self.post(client, "/accept", "/dashboard", method="typed", typed="Test Operator",
-                  version="1", agree="yes")
+        self.post(
+            client,
+            "/accept",
+            "/dashboard",
+            method="typed",
+            typed="Test Operator",
+            version="1",
+            agree="yes",
+        )
         self.assertIn('id="add-device"', self.get(client, "/dashboard").text)
         session = self.session(client)
         with state.database(write=True) as db:
@@ -864,7 +983,9 @@ class PortalTests(PortalCase):
             traffic.queue_peer(db, session["device"], peer)
             traffic.match_peers(db, {peer: (0, "00:00:5e:00:53:01")}, *traffic.policy(db))
         mac = "00:00:5e:00:53:ab"
-        self.post(client, "/device", "/dashboard?devices=1#devices", action="add", name="TV", mac=mac)
+        self.post(
+            client, "/device", "/dashboard?devices=1#devices", action="add", name="TV", mac=mac
+        )
         with state.database(write=True) as db:
             link = (0, mac, "192.168.3.20")
             policy = traffic.policy(db)
@@ -878,14 +999,27 @@ class PortalTests(PortalCase):
     def test_manual_device_ownership_and_removal(self):
         owner = self.linked_crew()
         other = self.linked_crew(
-            ("192.168.3.13", 2346), "00:00:5e:00:53:02",
-            username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers",
+            ("192.168.3.13", 2346),
+            "00:00:5e:00:53:02",
+            username="tom",
+            first_name="Tom",
+            last_name="Rivers",
+            typed="Tom Rivers",
         )
         fields = {"action": "add", "name": "Game console", "mac": "00-00-5E-00-53-AB"}
         location = "/dashboard?devices=1#devices"
-        self.post(owner, "/device", location, **fields,
-                  account=self.session(other)["account"], vlan=7, address="192.168.3.99")
-        row = self.row("SELECT * FROM manual_devices JOIN devices ON devices.id=manual_devices.device")
+        self.post(
+            owner,
+            "/device",
+            location,
+            **fields,
+            account=self.session(other)["account"],
+            vlan=7,
+            address="192.168.3.99",
+        )
+        row = self.row(
+            "SELECT * FROM manual_devices JOIN devices ON devices.id=manual_devices.device"
+        )
         device = row["device"]
         self.assertEqual(row["account"], self.session(owner)["account"])
         self.assertEqual((row["vlan"], row["mac"]), (4, "00:00:5e:00:53:ab"))
@@ -908,8 +1042,12 @@ class PortalTests(PortalCase):
 
         owner = self.linked_crew()
         other = self.linked_crew(
-            ("192.168.3.13", 2346), "00:00:5e:00:53:02",
-            username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers",
+            ("192.168.3.13", 2346),
+            "00:00:5e:00:53:02",
+            username="tom",
+            first_name="Tom",
+            last_name="Rivers",
+            typed="Tom Rivers",
         )
         link = (4, "00:00:5e:00:53:ab", "192.168.3.20")
         form = dict(action="add", name="Console", mac=link[1])
@@ -917,9 +1055,17 @@ class PortalTests(PortalCase):
         with state.database() as db:
             watched = manual_devices.watch(db)
             device = db.execute("SELECT device FROM manual_devices").fetchone()[0]
-        self.post(self.admin, "/admin/review", REVIEWED, id=self.session(owner)["account"],
-                  action="delete", previous="active", confirm="morgan", removal="erase-agreements",
-                  password=PASSWORD)
+        self.post(
+            self.admin,
+            "/admin/review",
+            REVIEWED,
+            id=self.session(owner)["account"],
+            action="delete",
+            previous="active",
+            confirm="morgan",
+            removal="erase-agreements",
+            password=PASSWORD,
+        )
         self.post(other, "/device", "/dashboard?devices=1#devices", **form)
         with state.database(write=True) as db:
             self.assertEqual(db.execute("SELECT device FROM manual_devices").fetchone()[0], device)
@@ -947,7 +1093,9 @@ class PortalTests(PortalCase):
         failed = client.post("/device", data=fields, headers=headers)
         self.assertEqual(failed.status_code, 400)
         self.assertIn(failed.json()["message"], page)
-        private = client.post("/device", data=dict(fields, mac="02:00:5e:00:53:04"), headers=headers)
+        private = client.post(
+            "/device", data=dict(fields, mac="02:00:5e:00:53:04"), headers=headers
+        )
         self.assertEqual(private.status_code, 400)
         self.assertIn("built-in hardware MAC", private.json()["message"])
         for mac in ("00005e005301", "00-00-5e-00-53-ff"):
@@ -965,9 +1113,14 @@ class PortalTests(PortalCase):
         self.approve(uid)
         self.post(self.member, "/device", 400, **fields)
         self.post(
-            self.admin, "/admin/settings", "/admin/agreement?saved=1",
-            action="publish", version="1", vessel="Test vessel",
-            body="Updated agreement for this patrol.", publish="yes",
+            self.admin,
+            "/admin/settings",
+            "/admin/agreement?saved=1",
+            action="publish",
+            version="1",
+            vessel="Test vessel",
+            body="Updated agreement for this patrol.",
+            publish="yes",
         )
         self.post(self.member, "/device", 409, **fields)
         self.assertNotIn('id="add-device"', self.get(self.member, "/dashboard").text)
@@ -1068,14 +1221,25 @@ class PortalTests(PortalCase):
 
     def test_removed_web_tools_and_protected_settings(self):
         headers = {"Accept": "application/json", "Origin": ORIGIN}
-        fields = dict(csrf=self.session(self.admin)["csrf"], action="network",
-                      address="192.0.2.0/24", label="Example LAN")
+        fields = dict(
+            csrf=self.session(self.admin)["csrf"],
+            action="network",
+            address="192.0.2.0/24",
+            label="Example LAN",
+        )
         for url in ("/admin/check", "/admin/test-crew"):
             self.post(self.admin, url, 404, action="create", current="1")
         for url in ("/admin", "/admin/network", "/admin/people"):
             html = self.get(self.admin, url).text
-            for control in ("Test crew", "Check decision", "Test bypass", "Sample data",
-                            "/admin/check", "/admin/test-crew", "crew-preview"):
+            for control in (
+                "Test crew",
+                "Check decision",
+                "Test bypass",
+                "Sample data",
+                "/admin/check",
+                "/admin/test-crew",
+                "crew-preview",
+            ):
                 self.assertNotIn(control, html)
         path = "/admin/settings"
         for changes, origin in ((dict(csrf=""), ORIGIN), ({}, "http://invalid.test")):
@@ -1359,12 +1523,36 @@ class PortalTests(PortalCase):
         self.assertIn("ALEX SAM REED", self.get(self.admin, "/admin/people").text)
         uid = self.row("SELECT id FROM crew_accounts WHERE administrator='second'")[0]
         url = "/admin/review"
-        self.post(second, url, 409, action="suspend", id=uid, revision=self.revision(uid), current_password=PASSWORD)
+        self.post(
+            second,
+            url,
+            409,
+            action="suspend",
+            id=uid,
+            revision=self.revision(uid),
+            current_password=PASSWORD,
+        )
         self.post(self.admin, url, 401, action="suspend", id=uid, revision=self.revision(uid))
-        self.post(self.admin, url, success, action="suspend", id=uid, revision=self.revision(uid), current_password=PASSWORD)
+        self.post(
+            self.admin,
+            url,
+            success,
+            action="suspend",
+            id=uid,
+            revision=self.revision(uid),
+            current_password=PASSWORD,
+        )
         self.get(second, "/admin", "/")
         self.post(second, "/login", 401, username="second", password=PASSWORD)
-        self.post(self.admin, url, success, action="restore", id=uid, revision=self.revision(uid), current_password=PASSWORD)
+        self.post(
+            self.admin,
+            url,
+            success,
+            action="restore",
+            id=uid,
+            revision=self.revision(uid),
+            current_password=PASSWORD,
+        )
         self.post(second, "/login", "/dashboard", username="second", password=PASSWORD)
 
     def test_admin_password_change(self):
@@ -1634,7 +1822,7 @@ class PortalTests(PortalCase):
 
     def test_management_header_and_shared_personal_dashboard(self):
         with state.database(write=True) as db:
-            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),)*2)
+            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),) * 2)
         public = self.get(self.member, "/").text
         self.assertNotIn("Monitor only", public)
         self.assertNotIn("policy events", public)
@@ -1648,13 +1836,20 @@ class PortalTests(PortalCase):
             self.assertIn("Billing cycle usage", body)
             self.assertNotIn("Daily figures", body)
             self.assertNotIn('href="/admin"', body)
-            for key in ('href="/admin"', 'id="traffic-control"', '>Administration</a>'):
+            for key in ('href="/admin"', 'id="traffic-control"', ">Administration</a>"):
                 self.assertEqual(key in header, client is self.admin)
         status = self.get(self.admin, "/admin/traffic-status?section=dashboard").text
         self.assertIn('name="section" value="dashboard"', status)
         self.assertNotIn('id="traffic-totals"', status)
-        self.post(self.admin, "/admin/traffic-mode", "/dashboard", mode="monitor",
-                  previous="monitor", password=PASSWORD, section="dashboard")
+        self.post(
+            self.admin,
+            "/admin/traffic-mode",
+            "/dashboard",
+            mode="monitor",
+            previous="monitor",
+            password=PASSWORD,
+            section="dashboard",
+        )
         self.get(self.admin, "/admin/traffic-status?section=invalid", 404)
 
     def test_single_session_recovers_after_closure_and_rechecks_role(self):
@@ -1686,7 +1881,9 @@ class PortalTests(PortalCase):
     def test_admin_can_fix_suspended_personal_access(self):
         self.get(self.admin, "/dashboard")
         uid = self.session(self.admin)["account"]
-        self.post(self.admin, "/admin/review", 409, id=uid, action="suspend", current_password=PASSWORD)
+        self.post(
+            self.admin, "/admin/review", 409, id=uid, action="suspend", current_password=PASSWORD
+        )
         # Before v0.21 an administrator could suspend only their personal access.
         with state.database(write=True) as db:
             db.execute("UPDATE accounts SET status='suspended' WHERE id=?", (uid,))
@@ -1695,7 +1892,15 @@ class PortalTests(PortalCase):
         self.get(self.admin, "/")
         self.post(self.admin, "/login", "/dashboard", **self.admin_login)
         self.get(self.admin, "/admin/people")
-        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="restore", revision=self.revision(uid), current_password=PASSWORD)
+        self.post(
+            self.admin,
+            "/admin/review",
+            REVIEWED,
+            id=uid,
+            action="restore",
+            revision=self.revision(uid),
+            current_password=PASSWORD,
+        )
         self.assertIn("Total usage", self.get(self.admin, "/dashboard").text)
 
     def test_crew_only_listener_never_grants_admin(self):
@@ -1732,8 +1937,10 @@ class DeviceOwnershipTests(PortalCase):
         super().setUp()
         with state.database(write=True) as db:
             db.execute("INSERT INTO policy VALUES(1,'network','192.168.3.0/24','Lab')")
-            db.execute("UPDATE traffic_state SET mode='quota',requested='quota',capture=?,controller=?",
-                       (int(time.time()),) * 2)
+            db.execute(
+                "UPDATE traffic_state SET mode='quota',requested='quota',capture=?,controller=?",
+                (int(time.time()),) * 2,
+            )
         self.approve(self.join(self.member))
         self.observe()
 
@@ -1755,13 +1962,16 @@ class DeviceOwnershipTests(PortalCase):
         return client
 
     def check_access(self, expected):
-        expected_accounts = {key: self.session(client)["account"] for key, client in expected.items()}
+        expected_accounts = {
+            key: self.session(client)["account"] for key, client in expected.items()
+        }
         with state.database() as db:
             cfg, policy = state.config(db), traffic.policy(db)
             self.assertEqual(set(traffic.allowed(db, cfg, *policy)), set(expected))
             owners = traffic.bindings(db, cfg, *policy)
-            self.assertEqual({key: account["account"] for key, (_, account) in owners.items()},
-                             expected_accounts)
+            self.assertEqual(
+                {key: account["account"] for key, (_, account) in owners.items()}, expected_accounts
+            )
 
     def download(self, amount):
         with state.database(write=True) as db:
@@ -1784,8 +1994,9 @@ class DeviceOwnershipTests(PortalCase):
         self.post(first, "/device", "/dashboard", action="pause", id=device)
         second = self.sign_in("morgan")
         self.check_access({self.phone: self.member})
-        self.assertNotEqual(first.cookies[self.portal.device_cookie],
-                            second.cookies[self.portal.device_cookie])
+        self.assertNotEqual(
+            first.cookies[self.portal.device_cookie], second.cookies[self.portal.device_cookie]
+        )
         for browser in (first, second):
             page = self.check_dashboard(browser, 2, 5 * GB)
             self.assertIn("Shared laptop", page)
@@ -1802,8 +2013,11 @@ class DeviceOwnershipTests(PortalCase):
 
     def test_transfer_ends_old_sessions_preserves_both_histories_and_notifies(self):
         tablet = self.browser(self.tablet)
-        self.approve(self.join(tablet, username="tom", first_name="Tom",
-                               last_name="Rivers", typed="Tom Rivers"))
+        self.approve(
+            self.join(
+                tablet, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers"
+            )
+        )
         first = self.sign_in("morgan")
         second = self.sign_in("morgan")
         self.download(5 * GB)
@@ -1854,7 +2068,9 @@ class DeviceOwnershipTests(PortalCase):
         browser = self.sign_in("morgan")
         session = self.session(browser)
         with state.database(write=True) as db:
-            db.execute("UPDATE sessions SET expires=0 WHERE session_hash=?", (session["session_hash"],))
+            db.execute(
+                "UPDATE sessions SET expires=0 WHERE session_hash=?", (session["session_hash"],)
+            )
         self.get(browser, "/dashboard", "/")
         self.check_access({self.phone: self.member, self.laptop: self.member})
         self.post(self.member, "/device", "/dashboard", action="forget", id=session["device"])
@@ -1863,24 +2079,32 @@ class DeviceOwnershipTests(PortalCase):
     def test_pending_new_owner_cannot_use_the_previous_owners_allowance(self):
         first = self.sign_in("morgan")
         applicant = self.browser(self.laptop)
-        uid = self.join(applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        uid = self.join(
+            applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers"
+        )
         self.observe()
         self.get(first, "/dashboard")
         self.assertIn("Pending approval", self.get(applicant, "/dashboard").text)
         self.observe()
         self.check_access({self.phone: self.member})
-        self.assertEqual(self.row("SELECT device FROM device_owners WHERE mac=?", self.laptop[1])[0],
-                         self.session(first)["device"])
+        self.assertEqual(
+            self.row("SELECT device FROM device_owners WHERE mac=?", self.laptop[1])[0],
+            self.session(first)["device"],
+        )
         self.assertIsNone(self.row("SELECT 1 FROM device_conflicts"))
         self.approve(uid)
         self.observe()
         self.get(first, "/dashboard", "/")
         self.check_access({self.phone: self.member, self.laptop: applicant})
-        self.assertEqual(self.row("SELECT new_account FROM device_conflicts WHERE kind='owner'")[0], uid)
+        self.assertEqual(
+            self.row("SELECT new_account FROM device_conflicts WHERE kind='owner'")[0], uid
+        )
 
     def test_approval_after_observation_expires_needs_a_fresh_status_check(self):
         applicant = self.browser(self.laptop)
-        uid = self.join(applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        uid = self.join(
+            applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers"
+        )
         self.observe()
         self.assertIsNone(self.row("SELECT 1 FROM device_owners WHERE mac=?", self.laptop[1]))
         with state.database(write=True) as db:
@@ -1894,7 +2118,9 @@ class DeviceOwnershipTests(PortalCase):
 
     def test_check_status_replaces_a_queued_peer_on_a_new_connection(self):
         applicant = self.browser(self.laptop)
-        uid = self.join(applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        uid = self.join(
+            applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers"
+        )
         self.observe()
         self.approve(uid)
         # Same browser session and IP, new port and network adapter. The old
@@ -1910,7 +2136,9 @@ class DeviceOwnershipTests(PortalCase):
     def test_pending_signout_cannot_release_another_account(self):
         first = self.sign_in("morgan")
         applicant = self.browser(self.laptop)
-        self.join(applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.join(
+            applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers"
+        )
         self.post(applicant, "/logout", "/")
         self.assertIsNone(self.row("SELECT 1 FROM device_signouts"))
         self.observe()
@@ -1919,10 +2147,17 @@ class DeviceOwnershipTests(PortalCase):
 
     def test_denied_application_and_retry_on_same_device_do_not_conflict(self):
         applicant = self.browser(self.laptop)
-        fields = {"username": "tom", "first_name": "Tom", "last_name": "Rivers", "typed": "Tom Rivers"}
+        fields = {
+            "username": "tom",
+            "first_name": "Tom",
+            "last_name": "Rivers",
+            "typed": "Tom Rivers",
+        }
         uid = self.join(applicant, **fields)
         self.observe()
-        self.post(self.admin, "/admin/review", REVIEWED, action="deny", id=uid, removal="erase-agreements")
+        self.post(
+            self.admin, "/admin/review", REVIEWED, action="deny", id=uid, removal="erase-agreements"
+        )
         self.get(applicant, "/")
         retry = self.join(applicant, **fields)
         self.assertGreater(retry, uid)
@@ -1934,7 +2169,9 @@ class DeviceOwnershipTests(PortalCase):
 
     def test_newer_verified_owner_is_not_disconnected_by_a_pending_retry(self):
         applicant = self.browser(self.laptop)
-        self.join(applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.join(
+            applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers"
+        )
         self.observe()
         owner = self.sign_in("morgan")
         self.observe()
@@ -1943,8 +2180,15 @@ class DeviceOwnershipTests(PortalCase):
 
     def test_administrator_sign_out_keeps_other_management_devices(self):
         self.get(self.admin, "/dashboard")
-        self.post(self.admin, "/accept", "/dashboard", version="1", agree="yes",
-                  method="typed", typed="Test Operator")
+        self.post(
+            self.admin,
+            "/accept",
+            "/dashboard",
+            version="1",
+            agree="yes",
+            method="typed",
+            typed="Test Operator",
+        )
         # The first browser opens Administration directly without visiting My usage.
         first = self.browser(self.laptop)
         self.post(first, "/login", "/dashboard", **self.admin_login)
@@ -1960,21 +2204,35 @@ class DeviceOwnershipTests(PortalCase):
         returning = self.sign_in("morgan")
         original = self.session(returning)
         with state.database(write=True) as db:
-            db.execute("UPDATE sessions SET expires=0 WHERE session_hash=?", (original["session_hash"],))
+            db.execute(
+                "UPDATE sessions SET expires=0 WHERE session_hash=?", (original["session_hash"],)
+            )
         self.get(returning, "/")
         intervening = self.browser(self.laptop)
-        self.approve(self.join(intervening, username="tom", first_name="Tom",
-                               last_name="Rivers", typed="Tom Rivers"))
+        self.approve(
+            self.join(
+                intervening,
+                username="tom",
+                first_name="Tom",
+                last_name="Rivers",
+                typed="Tom Rivers",
+            )
+        )
         self.sign_in("morgan", returning)
         self.get(intervening, "/dashboard", "/")
         self.check_access({self.phone: self.member, self.laptop: returning})
         self.assertNotEqual(self.session(returning)["device"], original["device"])
-        self.assertEqual(self.row("SELECT occurrences FROM device_conflicts WHERE kind='owner'")[0], 2)
+        self.assertEqual(
+            self.row("SELECT occurrences FROM device_conflicts WHERE kind='owner'")[0], 2
+        )
 
     def test_delayed_browser_cannot_undo_a_newer_login_even_after_a_refresh(self):
         older = self.browser(self.laptop)
-        self.approve(self.join(older, username="tom", first_name="Tom",
-                               last_name="Rivers", typed="Tom Rivers"))
+        self.approve(
+            self.join(
+                older, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers"
+            )
+        )
         endpoint, attachment = self.peers.popitem()
         newer = self.sign_in("morgan")
         with state.database(write=True) as db:
@@ -1988,8 +2246,11 @@ class DeviceOwnershipTests(PortalCase):
 
     def test_old_signout_observed_after_new_login_cannot_disconnect_the_new_owner(self):
         first = self.browser(self.laptop)
-        self.approve(self.join(first, username="tom", first_name="Tom",
-                               last_name="Rivers", typed="Tom Rivers"))
+        self.approve(
+            self.join(
+                first, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers"
+            )
+        )
         self.post(first, "/logout", "/")
         endpoint, attachment = self.peers.popitem()
         newer = self.sign_in("morgan")
@@ -2017,7 +2278,9 @@ class DeviceOwnershipTests(PortalCase):
         extra_browser = self.sign_in("morgan")
         self.check_access({self.phone: self.member, self.tablet: tablet, self.laptop: laptop})
         self.check_dashboard(self.member, 3, 0)
-        self.post(tablet, "/device", "/dashboard", action="forget", id=self.session(laptop)["device"])
+        self.post(
+            tablet, "/device", "/dashboard", action="forget", id=self.session(laptop)["device"]
+        )
         for browser in (laptop, extra_browser):
             self.get(browser, "/dashboard", "/")
         self.check_access({self.phone: self.member, self.tablet: tablet})
@@ -2026,8 +2289,11 @@ class DeviceOwnershipTests(PortalCase):
     def test_reused_ip_does_not_merge_unrelated_devices_or_end_their_sessions(self):
         laptop = self.sign_in("morgan")
         other = self.browser((*self.tablet[:2], self.laptop[2]))
-        self.approve(self.join(other, username="tom", first_name="Tom",
-                               last_name="Rivers", typed="Tom Rivers"))
+        self.approve(
+            self.join(
+                other, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers"
+            )
+        )
         self.observe()
         self.assertIsNotNone(self.session(laptop))
         self.assertIsNone(self.row("SELECT 1 FROM device_conflicts WHERE kind='owner'"))

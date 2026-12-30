@@ -13,14 +13,29 @@ from . import protocols, providers
 # domain is shared. Keep stored keys stable. See docs/service-catalog.md.
 _CATALOG = {
     # Streaming video, audio and downloads
-    "youtube": ("YouTube", (
-        "youtube.com", "youtube-nocookie.com", "youtu.be", "ytimg.com",
-        "youtube.googleapis.com", "youtubei.googleapis.com",
-    )),
-    "netflix": ("Netflix", (
-        "netflix.com", "netflix.net", "nflxvideo.net", "nflxext.com",
-        "nflximg.com", "nflximg.net", "nflxso.net",
-    )),
+    "youtube": (
+        "YouTube",
+        (
+            "youtube.com",
+            "youtube-nocookie.com",
+            "youtu.be",
+            "ytimg.com",
+            "youtube.googleapis.com",
+            "youtubei.googleapis.com",
+        ),
+    ),
+    "netflix": (
+        "Netflix",
+        (
+            "netflix.com",
+            "netflix.net",
+            "nflxvideo.net",
+            "nflxext.com",
+            "nflximg.com",
+            "nflximg.net",
+            "nflxso.net",
+        ),
+    ),
     "primevideo": ("Prime Video", ("primevideo.com", "aiv-cdn.net", "aiv-delivery.net")),
     "hulu": ("Hulu", ("hulu.com", "hulustream.com", "huluim.com")),
     "disneyplus": ("Disney+", ("disneyplus.com",)),
@@ -39,23 +54,41 @@ _CATALOG = {
     "pandora": ("Pandora", ("pandora.com",)),
     "audible": ("Audible", ("audible.com",)),
     "tidal": ("TIDAL", ("tidal.com",)),
-
     # Updates, stores and package distribution
-    "apple_updates": ("Apple updates", (
-        "mesu.apple.com", "swcdn.apple.com", "swscan.apple.com", "swdist.apple.com",
-        "swdownload.apple.com", "appldnld.apple.com", "updates.cdn-apple.com",
-        "updates-http.cdn-apple.com", "gdmf.apple.com",
-    )),
+    "apple_updates": (
+        "Apple updates",
+        (
+            "mesu.apple.com",
+            "swcdn.apple.com",
+            "swscan.apple.com",
+            "swdist.apple.com",
+            "swdownload.apple.com",
+            "appldnld.apple.com",
+            "updates.cdn-apple.com",
+            "updates-http.cdn-apple.com",
+            "gdmf.apple.com",
+        ),
+    ),
     "appstore": ("Apple App Store", ("apps.apple.com", "apps.itunes.apple.com")),
-    "playstore": ("Google Play", (
-        "play.google.com", "play.googleapis.com", "play-fe.googleapis.com",
-        "play-lh.googleusercontent.com",
-    )),
+    "playstore": (
+        "Google Play",
+        (
+            "play.google.com",
+            "play.googleapis.com",
+            "play-fe.googleapis.com",
+            "play-lh.googleusercontent.com",
+        ),
+    ),
     "google_downloads": ("Google downloads", ("dl.google.com", "dl-ssl.google.com")),
     "windows_update": ("Windows Update", ("windowsupdate.com", "windowsupdate.microsoft.com")),
-    "microsoft_downloads": ("Microsoft downloads", (
-        "delivery.mp.microsoft.com", "do.dsp.mp.microsoft.com", "download.microsoft.com",
-    )),
+    "microsoft_downloads": (
+        "Microsoft downloads",
+        (
+            "delivery.mp.microsoft.com",
+            "do.dsp.mp.microsoft.com",
+            "download.microsoft.com",
+        ),
+    ),
     "office_updates": ("Microsoft Office downloads", ("officecdn.microsoft.com",)),
     "debian": ("Debian packages", ("deb.debian.org", "security.debian.org", "ftp.debian.org")),
     "ubuntu": ("Ubuntu packages", ("archive.ubuntu.com", "security.ubuntu.com")),
@@ -64,31 +97,56 @@ _CATALOG = {
     "pypi": ("PyPI", ("pypi.org", "files.pythonhosted.org")),
     "github": ("GitHub", ("github.com", "githubusercontent.com", "githubassets.com", "ghcr.io")),
     "gitlab": ("GitLab", ("gitlab.com",)),
-
     # File sync, backup and sharing
     "icloud": ("iCloud", ("icloud.com", "icloud-content.com")),
-    "private_relay": ("iCloud Private Relay", (
-        "mask.icloud.com", "mask-h2.icloud.com", "mask-api.icloud.com",
-    )),
+    "private_relay": (
+        "iCloud Private Relay",
+        (
+            "mask.icloud.com",
+            "mask-h2.icloud.com",
+            "mask-api.icloud.com",
+        ),
+    ),
     "photos": ("Google Photos", ("photos.google.com", "photoslibrary.googleapis.com")),
-    "drive": ("Google Drive", ("drive.google.com", "drive.usercontent.google.com", "drive.googleapis.com")),
-    "onedrive": ("OneDrive", (
-        "onedrive.com", "onedrive.live.com", "1drv.com", "1drv.ms",
-        "storage.live.com", "livefilestore.com",
-    )),
-    "dropbox": ("Dropbox", (
-        "dropbox.com", "dropboxusercontent.com", "dropboxapi.com", "dropboxstatic.com",
-    )),
+    "drive": (
+        "Google Drive",
+        ("drive.google.com", "drive.usercontent.google.com", "drive.googleapis.com"),
+    ),
+    "onedrive": (
+        "OneDrive",
+        (
+            "onedrive.com",
+            "onedrive.live.com",
+            "1drv.com",
+            "1drv.ms",
+            "storage.live.com",
+            "livefilestore.com",
+        ),
+    ),
+    "dropbox": (
+        "Dropbox",
+        (
+            "dropbox.com",
+            "dropboxusercontent.com",
+            "dropboxapi.com",
+            "dropboxstatic.com",
+        ),
+    ),
     "box": ("Box", ("box.com", "boxcdn.net", "boxcloud.com")),
     "mega": ("MEGA", ("mega.nz", "mega.co.nz")),
     "wetransfer": ("WeTransfer", ("wetransfer.com", "we.tl")),
     "mediafire": ("MediaFire", ("mediafire.com",)),
-
     # Games, launchers and consoles
-    "steam": ("Steam", (
-        "steampowered.com", "steamcontent.com", "steamcommunity.com",
-        "steamstatic.com", "steamusercontent.com",
-    )),
+    "steam": (
+        "Steam",
+        (
+            "steampowered.com",
+            "steamcontent.com",
+            "steamcommunity.com",
+            "steamstatic.com",
+            "steamusercontent.com",
+        ),
+    ),
     "epic": ("Epic Games", ("epicgames.com", "epicgames-download1.akamaized.net", "fortnite.com")),
     "xbox": ("Xbox", ("xboxlive.com", "xbox.com")),
     "playstation": ("PlayStation", ("playstation.net", "playstation.com")),
@@ -102,18 +160,32 @@ _CATALOG = {
     "ubisoft": ("Ubisoft", ("ubisoft.com", "ubisoftconnect.com")),
     "rockstar": ("Rockstar Games", ("rockstargames.com",)),
     "nexusmods": ("Nexus Mods", ("nexusmods.com",)),
-
     # Social media, messaging and calls
     "instagram": ("Instagram", ("instagram.com", "cdninstagram.com")),
     "facebook": ("Facebook", ("facebook.com",)),
     "whatsapp": ("WhatsApp", ("whatsapp.com", "whatsapp.net")),
-    "discord": ("Discord", (
-        "discord.com", "discordapp.com", "discordapp.net", "discord.gg", "discord.media",
-    )),
+    "discord": (
+        "Discord",
+        (
+            "discord.com",
+            "discordapp.com",
+            "discordapp.net",
+            "discord.gg",
+            "discord.media",
+        ),
+    ),
     "reddit": ("Reddit", ("reddit.com", "redd.it", "redditmedia.com", "redditstatic.com")),
-    "tiktok": ("TikTok", (
-        "tiktok.com", "tiktokcdn.com", "tiktokcdn-us.com", "tiktokcdn-eu.com", "tiktokv.com", "tiktokv.us",
-    )),
+    "tiktok": (
+        "TikTok",
+        (
+            "tiktok.com",
+            "tiktokcdn.com",
+            "tiktokcdn-us.com",
+            "tiktokcdn-eu.com",
+            "tiktokv.com",
+            "tiktokv.us",
+        ),
+    ),
     "snapchat": ("Snapchat", ("snapchat.com", "sc-cdn.net", "sc-gw.com")),
     "teams": ("Teams", ("teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft")),
     "meet": ("Google Meet", ("meet.google.com", "meet.googleapis.com")),
@@ -128,13 +200,21 @@ _CATALOG = {
     "linkedin": ("LinkedIn", ("linkedin.com", "licdn.com")),
     "imgur": ("Imgur", ("imgur.com",)),
     "slack": ("Slack", ("slack.com", "slack-edge.com", "slack-files.com")),
-
     # Mail, productivity and other services
-    "gmail": ("Gmail", (
-        "gmail.com", "mail.google.com", "gmail.googleapis.com", "googlemail.com",
-        "mail-attachment.googleusercontent.com",
-    )),
-    "outlook": ("Outlook", ("outlook.com", "outlook.live.com", "outlook.office.com", "outlook.office365.com")),
+    "gmail": (
+        "Gmail",
+        (
+            "gmail.com",
+            "mail.google.com",
+            "gmail.googleapis.com",
+            "googlemail.com",
+            "mail-attachment.googleusercontent.com",
+        ),
+    ),
+    "outlook": (
+        "Outlook",
+        ("outlook.com", "outlook.live.com", "outlook.office.com", "outlook.office365.com"),
+    ),
     "google_docs": ("Google Docs", ("docs.google.com", "sheets.google.com", "slides.google.com")),
     "google_maps": ("Google Maps", ("maps.google.com", "maps.googleapis.com")),
     "chatgpt": ("ChatGPT", ("chatgpt.com", "chat.openai.com")),
@@ -338,14 +418,14 @@ class ClientPrefix:
         # retransmissions only when all overlapping bytes agree.
         offset = (sequence - self._base) & 0xFFFFFFFF
         overlap = len(wire) - offset
-        if overlap < 0 or (overlap and wire[offset:offset + len(payload)] != payload[:overlap]):
+        if overlap < 0 or (overlap and wire[offset : offset + len(payload)] != payload[:overlap]):
             host = b""
         elif not wire and not payload.startswith(b"\x16"):
             host = _hostname(_http_host(payload))
             if host:
                 self.evidence = "http"
         else:
-            wire.extend(payload[overlap:CLIENT_PREFIX_BYTES - offset])
+            wire.extend(payload[overlap : CLIENT_PREFIX_BYTES - offset])
             if len(wire) < self._need:
                 return None
             try:
@@ -363,14 +443,14 @@ class ClientPrefix:
         message = bytearray()
         start = 0
         for _ in range(_MAX_RECORDS):
-            prefix = data[start:start + 3]
+            prefix = data[start : start + 3]
             if not any(version.startswith(prefix) for version in _HANDSHAKE):
                 return b""
             if start + 5 > CLIENT_PREFIX_BYTES:
                 return b""
             if len(data) < start + 5:
                 return None
-            size = int.from_bytes(data[start + 3:start + 5], "big")
+            size = int.from_bytes(data[start + 3 : start + 5], "big")
             end = start + 5 + size
             if not size or end > CLIENT_PREFIX_BYTES:
                 return b""
@@ -380,7 +460,7 @@ class ClientPrefix:
                 # Check the first handshake type as soon as it arrives.
                 self._need = 6 if len(data) == 5 else end
                 return None
-            message.extend(data[start + 5:end])
+            message.extend(data[start + 5 : end])
             if len(message) >= 4:
                 total = 4 + int.from_bytes(message[1:4], "big")
                 if total > CLIENT_PREFIX_BYTES - 5 or len(message) > total:

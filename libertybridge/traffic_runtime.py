@@ -81,7 +81,9 @@ class Ports:
             names.append(name)
             macs.append(mac)
             indices.append(int((interface / "ifindex").read_text()))
-        if len(set(names)) != 2 or sorted(names) != sorted(p.name for p in (bridge / "brif").iterdir()):
+        if len(set(names)) != 2 or sorted(names) != sorted(
+            p.name for p in (bridge / "brif").iterdir()
+        ):
             raise ValueError("Unexpected port list")
         bridge_mac = canonical_mac((bridge / "address").read_text()).lower()
         indices.append(int((bridge / "ifindex").read_text()))
@@ -115,9 +117,14 @@ def _observe_ports(ports, stop):
         revision = policies.revision(db)
     index = policy_index.Index(configured)
     next_check = time.monotonic() + 60
-    source = Observer(ports.lan, ports.address, router=ports.router,
-                      local_macs=(*ports.macs, ports.bridge_mac), buffered=True,
-                      policy_match=index.match)
+    source = Observer(
+        ports.lan,
+        ports.address,
+        router=ports.router,
+        local_macs=(*ports.macs, ports.bridge_mac),
+        buffered=True,
+        policy_match=index.match,
+    )
     last_log = last_drops = last_bad = uploaded = downloaded = 0
     LOG.info("Metering started. Policy matches stay in the restricted local event log.")
     try:
@@ -139,15 +146,30 @@ def _observe_ports(ports, stop):
                 if not same_patrol:
                     owners = {}
                     source.clear_hints()
-                live_meter.record_evidence(db, fresh, intervals, networks, bypass, owners,
-                                           policy_match=index.match, same_patrol=same_patrol)
+                live_meter.record_evidence(
+                    db,
+                    fresh,
+                    intervals,
+                    networks,
+                    bypass,
+                    owners,
+                    policy_match=index.match,
+                    same_patrol=same_patrol,
+                )
                 new_unsupported = source.unsupported - last_bad
-                db.execute("""UPDATE traffic_state SET capture=?,capture_seq=capture_seq+?,
+                db.execute(
+                    """UPDATE traffic_state SET capture=?,capture_seq=capture_seq+?,
                               drops=drops+?,unsupported=unsupported+?,
                               last_unsupported=coalesce(?,last_unsupported),management_address=? WHERE id=1""",
-                           (0 if changed else captured_at, int(not changed),
-                            source.drops-last_drops, new_unsupported,
-                            captured_at if new_unsupported > 0 else None, ports.address))
+                    (
+                        0 if changed else captured_at,
+                        int(not changed),
+                        source.drops - last_drops,
+                        new_unsupported,
+                        captured_at if new_unsupported > 0 else None,
+                        ports.address,
+                    ),
+                )
                 if changed:
                     # Retain estimates, but a partial sample must not renew
                     # permissions or establish new device bindings.
@@ -167,7 +189,9 @@ def _observe_ports(ports, stop):
                 finally:
                     db.execute("RELEASE discovery")
                 inbox.observe(db, source.attachments, watch_macs, networks)
-                watched = manual_devices.match(db, watched, source.attachments, networks, bypass, pending=pending)
+                watched = manual_devices.match(
+                    db, watched, source.attachments, networks, bypass, pending=pending
+                )
                 watch_macs = inbox.watch_macs(db, watched, bypass)
                 owners = traffic.bindings(db, fresh, networks, bypass)
                 cfg = fresh
@@ -188,9 +212,17 @@ def _observe_ports(ports, stop):
             if time.monotonic() - last_log > 300:
                 reasons = ""
                 if last_bad:
-                    reasons = "".join(f" {key}={n}" for key, n in sorted(source.unsupported_reasons.items()))
-                LOG.info("Classified packet copies since start: up=%d down=%d capture_drops=%d unsupported=%d%s",
-                         uploaded, downloaded, last_drops, last_bad, reasons)
+                    reasons = "".join(
+                        f" {key}={n}" for key, n in sorted(source.unsupported_reasons.items())
+                    )
+                LOG.info(
+                    "Classified packet copies since start: up=%d down=%d capture_drops=%d unsupported=%d%s",
+                    uploaded,
+                    downloaded,
+                    last_drops,
+                    last_bad,
+                    reasons,
+                )
                 last_log = time.monotonic()
     finally:
         source.close()
@@ -215,9 +247,16 @@ def reconcile(ports, *, started=None, counters_ok=True):
             if mode == "monitor":
                 # No open forwarding window while deriving grants or setting
                 # up a new VLAN reply path. An error leaves this block in place.
-                traffic_rules.apply("block", ports.lan, ports.router, networks, (), (), install_only=True)
+                traffic_rules.apply(
+                    "block", ports.lan, ports.router, networks, (), (), install_only=True
+                )
             sequence = db.execute("SELECT capture_seq FROM traffic_state WHERE id=1").fetchone()[0]
-            if desired == "quota" and counters_ok and status["available"] and (started is None or sequence > started):
+            if (
+                desired == "quota"
+                and counters_ok
+                and status["available"]
+                and (started is None or sequence > started)
+            ):
                 allowed = tuple(traffic.allowed(db, cfg, networks, bypass))
                 grant_state = "active" if allowed or bypass else "empty"
                 settings = portal_settings.read(db)
@@ -257,16 +296,33 @@ def reconcile(ports, *, started=None, counters_ok=True):
     if fault or mode != "quota":
         allowed, bypass = (), ()
     with state.database(write=True) as db:
-        before = db.execute("SELECT mode,fault,counter_fault FROM traffic_state WHERE id=1").fetchone()
+        before = db.execute(
+            "SELECT mode,fault,counter_fault FROM traffic_state WHERE id=1"
+        ).fetchone()
         if tuple(before) != (mode, int(fault), int(not counters_ok)):
-            event = "Internet controls require attention" if fault else f"Internet mode applied · {traffic.MODES[mode]}"
+            event = (
+                "Internet controls require attention"
+                if fault
+                else f"Internet mode applied · {traffic.MODES[mode]}"
+            )
             if not counters_ok:
                 event = "Forwarding counters unavailable. Verify usage and internet controls."
             state.audit(db, "bridge", event)
             LOG.info("%s", event)
-        db.execute("""UPDATE traffic_state SET controller=?,mode=?,fault=?,management_address=?,
+        db.execute(
+            """UPDATE traffic_state SET controller=?,mode=?,fault=?,management_address=?,
                       granted_devices=?,granted_infrastructure=?,grant_state=?,counter_fault=? WHERE id=1""",
-                   (checked, mode, int(fault), ports.address, len(allowed), len(bypass), grant_state, int(not counters_ok)))
+            (
+                checked,
+                mode,
+                int(fault),
+                ports.address,
+                len(allowed),
+                len(bypass),
+                grant_state,
+                int(not counters_ok),
+            ),
+        )
 
 
 def control(ports, stop):
@@ -279,13 +335,21 @@ def control(ports, stop):
             if started is None or current != ports:
                 ports = current
                 with state.database() as db:
-                    started = db.execute("SELECT capture_seq FROM traffic_state WHERE id=1").fetchone()[0]
+                    started = db.execute(
+                        "SELECT capture_seq FROM traffic_state WHERE id=1"
+                    ).fetchone()[0]
             # Commit usage before calculating balances. Counter failures
             # withhold grants but still allow the controller to apply a block
             # or honor a deliberate return to nonblocking monitoring.
             try:
                 counters_ok = kernel_meter.poll(ports)
-            except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
+            except (
+                OSError,
+                RuntimeError,
+                ValueError,
+                sqlite3.Error,
+                subprocess.SubprocessError,
+            ) as error:
                 LOG.error("Forwarding counter sample failed (%s)", type(error).__name__)
                 counters_ok = False
             reconcile(ports, started=started, counters_ok=counters_ok)

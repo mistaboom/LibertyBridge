@@ -26,18 +26,32 @@ def clear(db):
         kernel_meter.clear(db)
         # Bulk-delete service detail before the ledger to avoid per-reading deletes.
         # Foreign keys also remove traffic anchors and infrastructure patrol mappings.
-        for table in ("personal_sites", "service_usage", "usage", "infrastructure_usage",
-                      "traffic_hours", "detection_hours"):
+        for table in (
+            "personal_sites",
+            "service_usage",
+            "usage",
+            "infrastructure_usage",
+            "traffic_hours",
+            "detection_hours",
+        ):
             db.execute(f"DELETE FROM {table}")
             if db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
                 raise RuntimeError("Usage records remain after the reset.")
-        db.execute("UPDATE traffic_state SET drops=0, unsupported=0, last_unsupported=0, counter_gaps=0 WHERE id=1")
+        db.execute(
+            "UPDATE traffic_state SET drops=0, unsupported=0, last_unsupported=0, counter_gaps=0 WHERE id=1"
+        )
 
         cfg = state.config(db)
         info = traffic.status(db, cfg, totals=True)
-        if (any(state.totals(db, cfg).values()) or any(collector.infrastructure_totals(db, cfg).values())
-                or info["observed"] or info["drops"] or info["unsupported"] or info["last_unsupported"]
-                or any(info["detection"].values())):
+        if (
+            any(state.totals(db, cfg).values())
+            or any(collector.infrastructure_totals(db, cfg).values())
+            or info["observed"]
+            or info["drops"]
+            or info["unsupported"]
+            or info["last_unsupported"]
+            or any(info["detection"].values())
+        ):
             raise RuntimeError("Usage totals were not cleared.")
         state.audit(db, "Local console", "Reset all usage, traffic statistics and policy alerts.")
         if db.execute("PRAGMA foreign_key_check").fetchone():

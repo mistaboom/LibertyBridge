@@ -13,9 +13,9 @@ class DirectoryRefreshTests(PortalCase):
 
     def revisions(self, page):
         return {
-            "X-" + kind + "-Revision": re.search(
-                f'data-{kind}-revision="([0-9a-f]+)"', page.text
-            )[1]
+            "X-" + kind + "-Revision": re.search(f'data-{kind}-revision="([0-9a-f]+)"', page.text)[
+                1
+            ]
             for kind in ("directory", "balance")
         }
 
@@ -25,8 +25,10 @@ class DirectoryRefreshTests(PortalCase):
         self.assertIn("No requests waiting for review.", page.text)
         headers = self.revisions(page)
         del headers["X-balance-Revision"]
-        with patch.object(accounts, "cycle_usage", side_effect=AssertionError), \
-                patch.object(accounts, "directory_details", side_effect=AssertionError):
+        with (
+            patch.object(accounts, "cycle_usage", side_effect=AssertionError),
+            patch.object(accounts, "directory_details", side_effect=AssertionError),
+        ):
             unchanged = self.admin.get(self.path, headers=headers)
             self.assertEqual(unchanged.status_code, 204)
             self.assertFalse(unchanged.content)
@@ -44,15 +46,21 @@ class DirectoryRefreshTests(PortalCase):
 
     def test_signature_and_quota_changes_invalidate_revision(self):
         with state.database(write=True) as db:
-            user = accounts.insert_pending(db, state.config(db), {
-                "username": "applicant", "first_name": "Sam", "last_name": "Example"
-            }, None)
+            user = accounts.insert_pending(
+                db,
+                state.config(db),
+                {"username": "applicant", "first_name": "Sam", "last_name": "Example"},
+                None,
+            )
         unsigned = self.get(self.admin, self.path)
         self.assertIn("Signature needed", unsigned.text)
         with state.database(write=True) as db:
-            accounts.accept(db, user, state.config(db)["terms"], {
-                "agree": "yes", "version": "1", "method": "typed", "typed": user["full_name"]
-            })
+            accounts.accept(
+                db,
+                user,
+                state.config(db)["terms"],
+                {"agree": "yes", "version": "1", "method": "typed", "typed": user["full_name"]},
+            )
         signed = self.admin.get(self.path, headers=self.revisions(unsigned))
         self.assertEqual(signed.status_code, 200)
         self.assertIn("Approve</button>", signed.text)
@@ -68,8 +76,10 @@ class DirectoryRefreshTests(PortalCase):
         uid = self.join(self.member)
         person = self.approve(uid)
         with state.database(write=True) as db:
-            db.execute("INSERT INTO usage VALUES(?,?,?,?,?)",
-                       (person, self.session(self.member)["device"], state.now(), 3, 4))
+            db.execute(
+                "INSERT INTO usage VALUES(?,?,?,?,?)",
+                (person, self.session(self.member)["device"], state.now(), 3, 4),
+            )
         headers = self.revisions(self.get(self.admin, self.path))
         self.check_response(self.admin.get(self.path, headers=headers), 204)
         with state.database(write=True) as db:
@@ -86,8 +96,9 @@ class DirectoryRefreshTests(PortalCase):
         self.assertIn(f'data-review-url="{path}"></div>', empty)
         uid = self.join(self.member)
         self.get(self.member, path, 403)
-        with patch("libertybridge.inbox.notices", side_effect=AssertionError), patch.object(
-            accounts, "cycle_usage", side_effect=AssertionError
+        with (
+            patch("libertybridge.inbox.notices", side_effect=AssertionError),
+            patch.object(accounts, "cycle_usage", side_effect=AssertionError),
         ):
             link = self.get(self.admin, path).text
         self.assertIn('href="/admin/people?status=pending"', link)

@@ -31,15 +31,21 @@ class PolicyInboxTests(PortalCase):
             cfg = state.config(db)
             owners = traffic.bindings(db, cfg, *traffic.policy(db)) if assigned else {}
             event = (CLIENT, category, "tls", site, 81920)
-            policy_events.record(db, cfg, [event], owners, policy_match=lambda name: (category, site))
+            policy_events.record(
+                db, cfg, [event], owners, policy_match=lambda name: (category, site)
+            )
 
     def review_form(self, page):
         fields = page.split('name="kind" value="policy">', 1)[1].split("</form>", 1)[0]
         return dict(re.findall(r'name="(id|token|confirm)" value="([^"]+)"', fields), kind="policy")
 
     def test_custom_matches_share_one_alert_with_two_step_review_and_optional_note(self):
-        category = json.dumps([dict(name="Bets & games", lists=["Sports list", "Manual domains"], total=3),
-                               dict(name="Gaming", lists=["Curated"], total=1)])
+        category = json.dumps(
+            [
+                dict(name="Bets & games", lists=["Sports list", "Manual domains"], total=3),
+                dict(name="Gaming", lists=["Curated"], total=1),
+            ]
+        )
         self.activity(category, site="example.test")
         page = self.get(self.admin, INBOX).text
         self.assertEqual(page.count('name="kind" value="policy"'), 1)
@@ -47,7 +53,9 @@ class PolicyInboxTests(PortalCase):
         self.assertIn("2 of 3 lists matched · Sports list, Manual domains", page)
         self.assertIn("Gaming", page)
         self.assertIn("1 of 1 list matched · Curated", page)
-        self.assertIn(f'/admin/people?account={self.uid}#user-{self.uid}"><b>MORGAN STONE</b></a>', page)
+        self.assertIn(
+            f'/admin/people?account={self.uid}#user-{self.uid}"><b>MORGAN STONE</b></a>', page
+        )
         self.assertIn(">Review</summary>", page)
         self.assertIn(">Cancel</a>", page)
         self.assertIn(">Mark reviewed for all admins</button>", page)
@@ -83,10 +91,19 @@ class PolicyInboxTests(PortalCase):
 
     def test_shared_review_preserves_history_and_reopens_on_fresh_activity(self):
         with state.database(write=True) as db:
-            admins.manage(db, self.admin_login["username"], dict(
-                action="create", username="reviewer", first_name="Riley", last_name="Example",
-                password=PASSWORD, confirm=PASSWORD, current_password=PASSWORD,
-            ))
+            admins.manage(
+                db,
+                self.admin_login["username"],
+                dict(
+                    action="create",
+                    username="reviewer",
+                    first_name="Riley",
+                    last_name="Example",
+                    password=PASSWORD,
+                    confirm=PASSWORD,
+                    current_password=PASSWORD,
+                ),
+            )
         other = self.browser()
         self.post(other, "/login", "/dashboard", username="reviewer", password=PASSWORD)
         self.activity("adult")
@@ -96,7 +113,7 @@ class PolicyInboxTests(PortalCase):
         self.assertEqual(page.count('name="kind" value="policy"'), 1)
         self.assertIn("adult.test", page)
         self.assertIn("MORGAN STONE", page)
-        self.assertIn(f'/admin/people?account={self.uid}#user-{self.uid}', page)
+        self.assertIn(f"/admin/people?account={self.uid}#user-{self.uid}", page)
         self.assertIn(HISTORY + "#policy-history", page)
         self.assertNotIn(CLIENT[1], page)
         self.assertNotIn("adult.test", self.get(self.admin, "/admin").text)
@@ -108,8 +125,11 @@ class PolicyInboxTests(PortalCase):
         self.post(other, REVIEW, INBOX + "?saved=1", **form)
         self.assertNotIn("adult.test", self.get(self.admin, INBOX).text)
         self.assertIn('id="review-error"', self.post(self.admin, REVIEW, 409, **form).text)
-        result = self.admin.post(REVIEW, headers={"Accept": "application/json"},
-                                 data=dict(form, csrf=self.session(self.admin)["csrf"]))
+        result = self.admin.post(
+            REVIEW,
+            headers={"Accept": "application/json"},
+            data=dict(form, csrf=self.session(self.admin)["csrf"]),
+        )
         self.assertEqual(result.status_code, 409)
         self.assertIn("already reviewed", result.json()["message"])
         history = self.get(self.admin, HISTORY).text
@@ -144,8 +164,9 @@ class PolicyInboxTests(PortalCase):
         self.assertIn(f'data-review-url="{path}"></div>', empty)
         self.assertIn(empty, self.get(self.admin, HISTORY).text)
         self.activity("adult")
-        with patch.object(inbox, "notices", side_effect=AssertionError), patch.object(
-            policy_events, "recent", side_effect=AssertionError
+        with (
+            patch.object(inbox, "notices", side_effect=AssertionError),
+            patch.object(policy_events, "recent", side_effect=AssertionError),
         ):
             link = self.get(self.admin, path).text
         self.assertIn('href="/admin/inbox#policy-reviews"', link)

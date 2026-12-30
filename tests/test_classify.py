@@ -49,7 +49,7 @@ class ClientPrefixTests(unittest.TestCase):
         base = 0xFFFFFFFE
         prefix = classify.ClientPrefix(base)
         for i in range(len(wire) - 1):
-            self.assertIsNone(prefix.feed((base + i) & 0xFFFFFFFF, wire[i:i + 1]))
+            self.assertIsNone(prefix.feed((base + i) & 0xFFFFFFFF, wire[i : i + 1]))
         last = (base + len(wire) - 1) & 0xFFFFFFFF
         self.assertEqual(prefix.feed(last, wire[-1:]), b"m.youtube.com")
         self.assertEqual(prefix.evidence, "tls")

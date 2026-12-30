@@ -26,8 +26,12 @@ RESET = datetime(2025, 1, 1, tzinfo=UTC)
 class ServiceEstimateTests(unittest.TestCase):
     def setUp(self):
         self.db = writable_database(self)
-        self.cfg = dict(state.config(self.db), as_of=RESET + timedelta(seconds=4),
-                        start=RESET.isoformat(), end=billing.cycle_bounds(billing.Plan(), RESET)[1].isoformat())
+        self.cfg = dict(
+            state.config(self.db),
+            as_of=RESET + timedelta(seconds=4),
+            start=RESET.isoformat(),
+            end=billing.cycle_bounds(billing.Plan(), RESET)[1].isoformat(),
+        )
 
     def stage(self, *items):
         service_estimates.stage(self.db, self.cfg, tuple(observe.Interval(*x) for x in items))
@@ -36,11 +40,18 @@ class ServiceEstimateTests(unittest.TestCase):
         return service_estimates.reconcile(self.db, self.cfg, start, readings, owners=owners)
 
     def test_only_authoritative_counts_survive_misaligned_samples(self):
-        self.stage((RESET, {(*SEEN, "youtube"): (10, 4), (*SEEN, "steam"): (5, 1)}),
-                   (RESET + timedelta(seconds=2), {(*SEEN, "youtube"): (5, 1)}))
-        self.assertEqual(self.reconcile({DEVICE: (10, 8)}), {
-            (*DEVICE, "youtube"): (7, 5), (*DEVICE, "steam"): (3, 1), (*DEVICE, "unknown"): (0, 2),
-        })
+        self.stage(
+            (RESET, {(*SEEN, "youtube"): (10, 4), (*SEEN, "steam"): (5, 1)}),
+            (RESET + timedelta(seconds=2), {(*SEEN, "youtube"): (5, 1)}),
+        )
+        self.assertEqual(
+            self.reconcile({DEVICE: (10, 8)}),
+            {
+                (*DEVICE, "youtube"): (7, 5),
+                (*DEVICE, "steam"): (3, 1),
+                (*DEVICE, "unknown"): (0, 2),
+            },
+        )
         self.assertEqual(self.reconcile({DEVICE: (5, 4)}), {(*DEVICE, "unknown"): (5, 4)})
         self.assertIsNone(self.db.execute("SELECT 1 FROM usage").fetchone())
 
@@ -51,8 +62,10 @@ class ServiceEstimateTests(unittest.TestCase):
         self.assertEqual(self.reconcile({DEVICE: (40, 60)}), {(*DEVICE, "unknown"): (40, 60)})
         self.stage((RESET, {(*SEEN, "netflix"): (3, 4)}))
         others = [(0, *DEVICE[1:]), (7, DEVICE[1], "10.0.0.2"), (7, "00:AA:00:00:00:02", DEVICE[2])]
-        self.assertEqual(self.reconcile(dict.fromkeys(others, (3, 4))),
-                         {(*key, "unknown"): (3, 4) for key in others})
+        self.assertEqual(
+            self.reconcile(dict.fromkeys(others, (3, 4))),
+            {(*key, "unknown"): (3, 4) for key in others},
+        )
         self.assertIsNone(self.db.execute("SELECT 1 FROM service_estimates").fetchone())
 
     def test_interleaved_cycles_and_current_patrol_only(self):
@@ -66,8 +79,10 @@ class ServiceEstimateTests(unittest.TestCase):
         self.assertEqual(self.reconcile({DEVICE: (4, 3)}), {(*DEVICE, "unknown"): (4, 3)})
 
     def test_stale_future_and_unknown_evidence_cannot_supply_labels(self):
-        self.stage((self.cfg["as_of"] + timedelta(seconds=1), {(*SEEN, "youtube"): (8, 10)}),
-                   (RESET, {(*SEEN, "not-a-catalog-key"): (4, 7)}))
+        self.stage(
+            (self.cfg["as_of"] + timedelta(seconds=1), {(*SEEN, "youtube"): (8, 10)}),
+            (RESET, {(*SEEN, "not-a-catalog-key"): (4, 7)}),
+        )
         self.assertEqual(self.reconcile({DEVICE: (8, 10)}), {(*DEVICE, "unknown"): (8, 10)})
         self.stage((RESET, {(*SEEN, "instagram"): (8, 10)}))
         self.cfg["as_of"] += timedelta(seconds=6)
@@ -80,8 +95,10 @@ class ServiceEstimateTests(unittest.TestCase):
             self.stage((RESET, {(*SEEN, "steam"): (1, 2), (*SEEN, "site"): (2, 1)}))
             self.stage((RESET + timedelta(seconds=2), {(*SEEN, "youtube"): (1, 1)}))
         self.assertEqual(self.db.execute("SELECT count(*) FROM service_estimates").fetchone()[0], 1)
-        self.assertEqual(self.reconcile({DEVICE: (4, 4)}),
-                         {(*DEVICE, "steam"): (1, 2), (*DEVICE, "unknown"): (3, 2)})
+        self.assertEqual(
+            self.reconcile({DEVICE: (4, 4)}),
+            {(*DEVICE, "steam"): (1, 2), (*DEVICE, "unknown"): (3, 2)},
+        )
         self.db.execute("DROP TABLE service_estimates")
         with self.assertLogs(service_estimates.LOG, "WARNING"):
             self.stage((RESET, {(*SEEN, "youtube"): (1, 1)}))
@@ -111,19 +128,26 @@ class ServiceEstimateTests(unittest.TestCase):
         self.db.execute("""INSERT INTO people(id,full_name,name_key,first_name,last_name)
                         VALUES(1,'Test User','test user','Test','User')""")
         stamp = (RESET - timedelta(days=1)).isoformat()
-        self.db.execute("""INSERT INTO accounts(id,patrol,person,username,full_name,name_key,
+        self.db.execute(
+            """INSERT INTO accounts(id,patrol,person,username,full_name,name_key,
                         created,status,approved_at,first_name,last_name)
                         VALUES(1,1,1,'test','Test User','test user',?,'active',?,'Test','User')""",
-                        (stamp, stamp))
+            (stamp, stamp),
+        )
         self.db.execute("INSERT INTO acceptance VALUES(1,1,?,'typed','Test User',NULL)", (stamp,))
-        self.db.execute("INSERT INTO devices(id,account,browser_key,name,last_login) VALUES(1,1,'test','Lab',?)",
-                        (stamp,))
+        self.db.execute(
+            "INSERT INTO devices(id,account,browser_key,name,last_login) VALUES(1,1,'test','Lab',?)",
+            (stamp,),
+        )
         self.db.execute("INSERT INTO traffic_links VALUES(1,?,?,?)", SEEN)
         return traffic.bindings(self.db, self.cfg, *traffic.policy(self.db))
 
     def stage_sites(self, owners):
-        batch = observe.Interval(RESET, {(*SEEN, "site"): (20, 30), (*SEEN, "steam"): (10, 10)},
-                                 sites={(SEEN, "example.org"): (5, 24), (SEEN, "example.com"): (15, 6)})
+        batch = observe.Interval(
+            RESET,
+            {(*SEEN, "site"): (20, 30), (*SEEN, "steam"): (10, 10)},
+            sites={(SEEN, "example.org"): (5, 24), (SEEN, "example.com"): (15, 6)},
+        )
         service_estimates.stage(self.db, self.cfg, (batch,), owners=owners)
 
     def test_site_breakdown_capped_per_direction_and_visible_on_dashboard(self):
@@ -164,7 +188,10 @@ class ServiceEstimateTests(unittest.TestCase):
     def test_site_write_error_cannot_rollback_counter_bytes_or_replay_details(self):
         owners = self.personal()
         self.stage_sites(owners)
-        with patch.object(live_meter, "sites", side_effect=ValueError), self.assertLogs(service_estimates.LOG):
+        with (
+            patch.object(live_meter, "sites", side_effect=ValueError),
+            self.assertLogs(service_estimates.LOG),
+        ):
             result = self.reconcile({DEVICE: (10, 40)}, owners=owners)
         self.assertEqual(result, {(*DEVICE, "site"): (7, 30), (*DEVICE, "steam"): (3, 10)})
         self.assertIsNone(self.db.execute("SELECT 1 FROM site_estimates").fetchone())

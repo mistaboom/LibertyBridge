@@ -54,7 +54,8 @@ def sign(info, private):
         fields.flush()
         signature = subprocess.check_output(
             ["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", "/dev/stdin", "-in", fields.name],
-            input=private, stderr=subprocess.DEVNULL,
+            input=private,
+            stderr=subprocess.DEVNULL,
         )
     return release.canonical(dict(release=info, signature=base64.b64encode(signature).decode()))
 
@@ -72,9 +73,14 @@ def build(output, tag):
         raise ValueError("Review unrecognized product paths before publishing.")
     payload = bundle(ROOT, names)
     key = (ROOT / PIN).read_bytes()
-    fields = dict(format=1, repository=release.REPOSITORY, version=__version__,
-                  commit=check_public.git("rev-parse", "HEAD").decode().strip(),
-                  sha256=hashlib.sha256(payload).hexdigest(), size=len(payload))
+    fields = dict(
+        format=1,
+        repository=release.REPOSITORY,
+        version=__version__,
+        commit=check_public.git("rev-parse", "HEAD").decode().strip(),
+        sha256=hashlib.sha256(payload).hexdigest(),
+        size=len(payload),
+    )
     output.mkdir(parents=True, exist_ok=False)
     (output / release.BUNDLE).write_bytes(payload)
     template = (ROOT / "libertybridge/release.py").read_text()
@@ -90,10 +96,17 @@ def build(output, tag):
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         release.stage(stage, fields, key, output)
-        for required in ("deploy/setup.sh", "deploy/apply-release.sh", "deploy/install-updater.sh",
-                         "libertybridge/schema.sql", "libertybridge/update_service.py",
-                         "deploy/libertybridge-catalog.path", "deploy/policy-requests.conf",
-                         "deploy/libertybridge-update.socket", "deploy/libertybridge-update@.service"):
+        for required in (
+            "deploy/setup.sh",
+            "deploy/apply-release.sh",
+            "deploy/install-updater.sh",
+            "libertybridge/schema.sql",
+            "libertybridge/update_service.py",
+            "deploy/libertybridge-catalog.path",
+            "deploy/policy-requests.conf",
+            "deploy/libertybridge-update.socket",
+            "deploy/libertybridge-update@.service",
+        ):
             if not (stage / required).is_file():
                 raise ValueError("Missing release input.")
     print(f"Validated LibertyBridge {__version__} ({fields['size']} bytes)")

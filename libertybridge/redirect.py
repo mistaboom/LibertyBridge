@@ -26,9 +26,12 @@ def _diverted(sock):
         return False
     destination = IPv4Address(address)
     return (
-        family == socket.AF_INET and port == socket.htons(80)
-        and 0 < address[0] < 224 and not destination.is_loopback
-        and not destination.is_link_local and not is_lan(str(destination))
+        family == socket.AF_INET
+        and port == socket.htons(80)
+        and 0 < address[0] < 224
+        and not destination.is_loopback
+        and not destination.is_link_local
+        and not is_lan(str(destination))
     )
 
 
@@ -36,7 +39,8 @@ def _valid_host(value):
     """Allow a single bounded HTTP host. Never resolve it or use it in a URL."""
     name = value.removesuffix(b":80").removesuffix(b".")
     return (
-        0 < len(name) <= 253 and name.isascii()
+        0 < len(name) <= 253
+        and name.isascii()
         and all(site._LABEL.fullmatch(label) for label in name.decode("ascii").lower().split("."))
     )
 
@@ -106,8 +110,16 @@ def main():
                 self.app = partial(app, captive=True)
 
     uvicorn.run(
-        app, host=portal_address(), port=80, loop="asyncio", http=RedirectProtocol, ws="none",
-        proxy_headers=False, access_log=False, server_header=False, log_level="error",
+        app,
+        host=portal_address(),
+        port=80,
+        loop="asyncio",
+        http=RedirectProtocol,
+        ws="none",
+        proxy_headers=False,
+        access_log=False,
+        server_header=False,
+        log_level="error",
     )
 
 

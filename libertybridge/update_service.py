@@ -35,9 +35,13 @@ def health(connection, version, mode):
         connection.request("GET", "/health")
         response = connection.getresponse()
         data = json.loads(response.read(4096))
-        return (response.status == 200 and data["status"] == "ok"
-                and data["version"] == version and data["mode"] == mode
-                and data["enforcement"] is (mode == "quota"))
+        return (
+            response.status == 200
+            and data["status"] == "ok"
+            and data["version"] == version
+            and data["mode"] == mode
+            and data["enforcement"] is (mode == "quota")
+        )
     finally:
         connection.close()
 
@@ -69,8 +73,13 @@ def perform(action, version, mode):
         if release.version_tuple(target) <= release.version_tuple(__version__):
             record("current", "No newer stable release is available.")
         else:
-            record("available", "A verified release is available.", target, info["size"],
-                   f"{release.RELEASES}/tag/v{target}")
+            record(
+                "available",
+                "A verified release is available.",
+                target,
+                info["size"],
+                f"{release.RELEASES}/tag/v{target}",
+            )
         return
     if target != version:
         raise release.ReleaseError("The available version changed. Check for updates again.")
@@ -81,9 +90,11 @@ def perform(action, version, mode):
         release.require_newer(info)
         record("installing", "Applying the update. The portal will restart.", target)
         result = subprocess.run(
-            ["/bin/bash", "deploy/apply-release.sh"], cwd=tmp,
+            ["/bin/bash", "deploy/apply-release.sh"],
+            cwd=tmp,
             env={**release.SAFE_ENV, "LB_EXPECTED_MODE": mode},
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
         )
         if result.returncode:
             raise release.ReleaseError("The installer stopped. " + REVIEW)
@@ -94,8 +105,12 @@ def perform(action, version, mode):
 def accept(request):
     if request == ["check", "", ""]:
         return True
-    if not (isinstance(request, list) and len(request) == 3 and request[0] == "install"
-            and request[2] in ("monitor", "quota", "preview")):
+    if not (
+        isinstance(request, list)
+        and len(request) == 3
+        and request[0] == "install"
+        and request[2] in ("monitor", "quota", "preview")
+    ):
         return False
     try:
         release.version_tuple(request[1])

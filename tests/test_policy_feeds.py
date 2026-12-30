@@ -30,15 +30,28 @@ class SourceTests(unittest.TestCase):
 
     def update(self, fetch, days=0):
         with patch.object(updater, "_builtin", return_value=True):
-            return updater.update(self.directory, now=self.now + timedelta(days=days), custom_fetch=fetch)
+            return updater.update(
+                self.directory, now=self.now + timedelta(days=days), custom_fetch=fetch
+            )
 
     def test_validation_without_lookups(self):
         with patch.object(socket, "getaddrinfo") as resolve:
             self.assertEqual(feeds.validate_url("HTTPS://LISTS.EXAMPLE.ORG:443/games.txt"), URL)
-            for url in ("http://lists.example.org/games.txt", "https://localhost/feed", "https://[::1]/data",
-                        "https://127.0.0.1/data", "https://host.local/feed", "https://127.1/",
-                        "https://lists.example.org:8443/data", URL + "#part", URL + "?format=text",
-                        "https://user@lists.example.org/games.txt", URL + "\nother", URL + "\\", URL + "x" * 1024):
+            for url in (
+                "http://lists.example.org/games.txt",
+                "https://localhost/feed",
+                "https://[::1]/data",
+                "https://127.0.0.1/data",
+                "https://host.local/feed",
+                "https://127.1/",
+                "https://lists.example.org:8443/data",
+                URL + "#part",
+                URL + "?format=text",
+                "https://user@lists.example.org/games.txt",
+                URL + "\nother",
+                URL + "\\",
+                URL + "x" * 1024,
+            ):
                 with self.subTest(url=url), self.assertRaises(ValueError):
                     feeds.validate_url(url)
             resolve.assert_not_called()
@@ -52,7 +65,8 @@ class SourceTests(unittest.TestCase):
                 client.return_value.getresponse.return_value = stream
                 result = updater.download_url(URL)
                 client.return_value.request.assert_called_once_with(
-                    "GET", "/games.txt", headers={"Accept-Encoding": "gzip"})
+                    "GET", "/games.txt", headers={"Accept-Encoding": "gzip"}
+                )
                 return result
 
         self.assertEqual(fetch(gzip.compress(b"one.test")), b"one.test")
@@ -66,10 +80,23 @@ class SourceTests(unittest.TestCase):
         self.assertTrue(client._context.check_hostname)
         self.assertEqual(client._context.verify_mode, ssl.CERT_REQUIRED)
         endpoint = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
-        with (patch.object(socket, "getaddrinfo") as resolve, patch.object(socket, "socket") as create,
-              patch.object(client, "_context") as context):
-            for address in ("127.0.0.1", "192.168.1.1", "169.254.169.254", "::1", "ff02::1", "::ffff:127.0.0.1",
-                            "2002:7f00:0001::1", "64:ff9b::7f00:1", "100.64.0.1", "224.1.1.1"):
+        with (
+            patch.object(socket, "getaddrinfo") as resolve,
+            patch.object(socket, "socket") as create,
+            patch.object(client, "_context") as context,
+        ):
+            for address in (
+                "127.0.0.1",
+                "192.168.1.1",
+                "169.254.169.254",
+                "::1",
+                "ff02::1",
+                "::ffff:127.0.0.1",
+                "2002:7f00:0001::1",
+                "64:ff9b::7f00:1",
+                "100.64.0.1",
+                "224.1.1.1",
+            ):
                 resolve.return_value = [endpoint, (*endpoint[:4], (address, 443))]
                 with self.subTest(address=address), self.assertRaises(ValueError):
                     client.connect()
@@ -101,8 +128,10 @@ class SourceTests(unittest.TestCase):
             youtube.com
         """
         expected = [b"alpha.test", b"beta.test", b"gamma.test", b"delta.co.test"]
-        self.assertEqual(feeds.compile_feed(raw, SUFFIXES),
-                         b"".join(sorted(policy_domains._digest(name) for name in expected)))
+        self.assertEqual(
+            feeds.compile_feed(raw, SUFFIXES),
+            b"".join(sorted(policy_domains._digest(name) for name in expected)),
+        )
         with patch.object(feeds, "MAX_DOMAINS", 3), self.assertRaises(ValueError):
             feeds.compile_feed(raw, SUFFIXES)
         with self.assertRaises(ValueError):
@@ -176,7 +205,9 @@ class SourceTests(unittest.TestCase):
         feeds.request([URL, SECOND])
         with patch.object(feeds, "MAX_CUSTOM", 2):
             self.assertFalse(self.update(lambda _: b"first.test\nsecond.test"))
-            self.assertEqual(sum(bool(feeds.read(url, self.directory)["data"]) for url in [URL, SECOND]), 1)
+            self.assertEqual(
+                sum(bool(feeds.read(url, self.directory)["data"]) for url in [URL, SECOND]), 1
+            )
         fetch = Mock(side_effect=TimeoutError(URL))
         with redirect_stdout(io.StringIO()) as output:
             self.assertFalse(self.update(fetch))

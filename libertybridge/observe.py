@@ -49,8 +49,10 @@ def _unicast(address):
         top = int(address) >> 24
         return top not in (0, 127) and top < 224 and not address.is_link_local
     return (
-        int(address) > 0xFFFFFFFF and address.ipv4_mapped is None
-        and not address.is_multicast and not address.is_link_local
+        int(address) > 0xFFFFFFFF
+        and address.ipv4_mapped is None
+        and not address.is_multicast
+        and not address.is_link_local
     )
 
 
@@ -77,6 +79,7 @@ class _Endpoints:
 
 def _resolver(networks, portal, local_macs):
     """Resolve address pairs within one poll. Never hold a frame or payload."""
+
     @lru_cache(maxsize=_MAX_FLOWS)
     def attachment(vlan, mac, client):
         # A single device can contact many different destinations in a poll.
@@ -160,8 +163,12 @@ def _decode(frame, vlan, down, resolve):
             header += extension
         # Neighbor advertisements can be unicast and use a global IPv6
         # address. They never leave the link, even on a public LAN prefix.
-        if (protocol == 58 and frame[offset + 7] == 255 and length > header
-                and frame[offset + header] in (133, 134, 135, 136, 137)):
+        if (
+            protocol == 58
+            and frame[offset + 7] == 255
+            and length > header
+            and frame[offset + header] in (133, 134, 135, 136, 137)
+        ):
             return None
         src, dst = struct.unpack_from("!16s16s", frame, offset + 8)
     else:
@@ -250,8 +257,11 @@ class _Hints:
         if flow and now - flow.seen > 180:
             del self.flows[key]
             flow = None
-        if (not flags & 6 and (flow is None or (not flow.prefix and flow.label == "unknown"))
-                and self.records.observe(key, frame, start + header, end, seq, down, now)):
+        if (
+            not flags & 6
+            and (flow is None or (not flow.prefix and flow.label == "unknown"))
+            and self.records.observe(key, frame, start + header, end, seq, down, now)
+        ):
             service = self.observer.dns.transfer(device, peer, now, length)
             return classify.with_protocol(service, "proto_tls_likely")
         if flow is None:
@@ -262,7 +272,11 @@ class _Hints:
         self.flows.move_to_end(key)
         if flags & 4:
             del self.flows[key]
-        elif flow.hidden and flow.download and self.observer.dns.site(device, peer, now) != flow.download.site:
+        elif (
+            flow.hidden
+            and flow.download
+            and self.observer.dns.site(device, peer, now) != flow.download.site
+        ):
             flow.download = None  # Expired or shared. Never bind a new site midstream.
         elif flow.download:
             delta = flow.download.tcp(frame, start + header, end, seq, down)
@@ -274,7 +288,11 @@ class _Hints:
                 flow.prefix = None
             else:
                 offset = start + header
-                flow.feed(seq, frame[offset:min(end, offset + classify.CLIENT_PREFIX_BYTES)], self.observer)
+                flow.feed(
+                    seq,
+                    frame[offset : min(end, offset + classify.CLIENT_PREFIX_BYTES)],
+                    self.observer,
+                )
         if flow.hidden:
             flow.service = self.observer.dns.transfer(device, peer, now, length, previous=previous)
             if previous is None:
@@ -326,7 +344,16 @@ class Observer:
     totals will include any traffic blocked farther upstream.
     """
 
-    def __init__(self, interface: str, portal_ip=None, router=None, local_macs=(), *, buffered=False, policy_match=None):
+    def __init__(
+        self,
+        interface: str,
+        portal_ip=None,
+        router=None,
+        local_macs=(),
+        *,
+        buffered=False,
+        policy_match=None,
+    ):
         self.interface = interface
         self.router = router
         self.portal = IPv4Address(portal_ip) if portal_ip is not None else None
@@ -350,7 +377,7 @@ class Observer:
         if router == interface:
             raise ValueError("Expected different LAN and router interfaces")
         try:
-            for name in ([interface, router] if router is not None else [interface]):
+            for name in [interface, router] if router is not None else [interface]:
                 if not name or "\0" in name:
                     raise ValueError("An interface name is required")
                 # Protocol zero disables delivery until bind selects one interface.
@@ -423,15 +450,24 @@ class Observer:
             size = struct.unpack_from("!H", frame, start + 4)[0]
             if not 20 <= size <= 4104 or start + size != end:
                 return
-            return self.dns.observe(device, peer, client, frame[start + 8:start + size], down, now)
+            return self.dns.observe(
+                device, peer, client, frame[start + 8 : start + size], down, now
+            )
         elif end - start >= 20:
             # Only a complete length-prefixed message in one TCP segment.
             header = (frame[start + 12] >> 4) * 4
             if header >= 20 and start + header + 2 <= end:
                 size = struct.unpack_from("!H", frame, start + header)[0]
                 if start + header + 2 + size == end:
-                    return self.dns.observe(device, peer, client, frame[start + header + 2:end],
-                                            down, now, transport=protocol)
+                    return self.dns.observe(
+                        device,
+                        peer,
+                        client,
+                        frame[start + header + 2 : end],
+                        down,
+                        now,
+                        transport=protocol,
+                    )
 
     def _remember(self, device, frame, start, end, now):
         if start is None or end - start < 20:
@@ -456,8 +492,11 @@ class Observer:
         now = time.monotonic()
         while self._peers and now - next(iter(self._peers.values()))[0] > 45:
             self._peers.popitem(last=False)
-        return {key: value for key, (stamp, value) in self._peers.items()
-                if value is not None and now - stamp <= max_age}
+        return {
+            key: value
+            for key, (stamp, value) in self._peers.items()
+            if value is not None and now - stamp <= max_age
+        }
 
     @property
     def unsupported(self):
@@ -529,7 +568,9 @@ class Observer:
         elif protocol == 6:
             label = self._hints.label(device, peer, frame, start, end, down, now, length)
         elif protocol == 17:
-            label = self._udp.observe(device, peer, frame, start, end, down, now, self, length=length)
+            label = self._udp.observe(
+                device, peer, frame, start, end, down, now, self, length=length
+            )
         else:
             label = protocols.ip(protocol, end - start)
         pending = label if isinstance(label, StreamStart) else None
@@ -566,7 +607,7 @@ class Observer:
         Pass a tuple of local ipaddress networks. VLAN zero denotes untagged
         or priority-only traffic. Packet and drop counters are cumulative.
         """
-        batch, = self._poll(networks, timeout, split=False)
+        (batch,) = self._poll(networks, timeout, split=False)
         return {key: tuple(pair) for key, pair in batch.readings.items()}
 
     def poll_billing(self, networks, timeout: float) -> tuple[Interval, ...]:
@@ -599,8 +640,10 @@ class Observer:
             # reset. Never move a stream's earlier bytes into a later bucket.
             self._starts.clear()
             active.diagnostics.update(
-                queries=self.dns.queries-queries, replies=self.dns.responses-responses,
-                matches=self.dns.matches-answers, dns_bytes=self.dns.matched_bytes-dns_bytes,
+                queries=self.dns.queries - queries,
+                replies=self.dns.responses - responses,
+                matches=self.dns.matches - answers,
+                dns_bytes=self.dns.matched_bytes - dns_bytes,
             )
             queries, responses, answers = self.dns.queries, self.dns.responses, self.dns.matches
             dns_bytes = self.dns.matched_bytes
@@ -616,7 +659,11 @@ class Observer:
                     stamp = datetime.fromtimestamp(seconds, UTC).replace(microsecond=nanos // 1000)
                     batches[minute] = Interval(stamp)
                 active = batches[minute]
-                self.events, self.sites, self.diagnostics = active.events, active.sites, active.diagnostics
+                self.events, self.sites, self.diagnostics = (
+                    active.events,
+                    active.sites,
+                    active.diagnostics,
+                )
             self._frame(active.readings, resolve, side, kind, frame, vlan, time.monotonic())
 
         deadline = time.monotonic() + timeout

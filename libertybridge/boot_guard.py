@@ -21,7 +21,7 @@ def report_networks():
     uri = state.location().as_uri() + "?mode=ro"
     with closing(sqlite3.connect(uri, uri=True, timeout=1)) as db:
         rows = db.execute("SELECT address FROM policy WHERE category='network'")
-        for address, in rows:
+        for (address,) in rows:
             print(canonical_network(address))
 
 

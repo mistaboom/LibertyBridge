@@ -18,8 +18,20 @@ OTHER = "02:cc:00:00:00:02"
 
 
 def packet(
-    *, client=CLIENT, mac=MAC, remote="198.51.100.10", reply=False, side=None,
-    vlan=None, aux=None, port=443, data=b"", flags=16, seq=1, proto=6, fragment=0,
+    *,
+    client=CLIENT,
+    mac=MAC,
+    remote="198.51.100.10",
+    reply=False,
+    side=None,
+    vlan=None,
+    aux=None,
+    port=443,
+    data=b"",
+    flags=16,
+    seq=1,
+    proto=6,
+    fragment=0,
 ):
     src, dst = ip_address(client).packed, ip_address(remote).packed
     smac, dmac = bytes.fromhex(mac.replace(":", "")), bytes.fromhex(ROUTER.replace(":", ""))
@@ -32,8 +44,18 @@ def packet(
         frame += struct.pack("!HH", 0x8100, vlan)
     if len(src) == 4:
         frame += struct.pack(
-            "!HBBHHHBBH4s4s", 0x0800, 69, 0, len(payload) + 20,
-            0, fragment, 64, proto, 0, src, dst,
+            "!HBBHHHBBH4s4s",
+            0x0800,
+            69,
+            0,
+            len(payload) + 20,
+            0,
+            fragment,
+            64,
+            proto,
+            0,
+            src,
+            dst,
         )
     else:
         frame += struct.pack("!HIHBB16s16s", 0x86DD, 6 << 28, len(payload), proto, 64, src, dst)
@@ -46,11 +68,11 @@ def packet(
 
 
 def udp(reply, server, remote, body, vlan=2):
-    frame, ctrl, flags, side = packet(reply=reply,remote=remote,port=server,vlan=vlan,proto=17)
+    frame, ctrl, flags, side = packet(reply=reply, remote=remote, port=server, vlan=vlan, proto=17)
     header = bytearray(frame[:38])
-    struct.pack_into("!H",header,20,28+len(body))
-    ports = (server,51991) if reply else (51991,server)
-    return bytes(header)+struct.pack("!HHHH",*ports,len(body)+8,0)+body,ctrl,flags,side
+    struct.pack_into("!H", header, 20, 28 + len(body))
+    ports = (server, 51991) if reply else (51991, server)
+    return bytes(header) + struct.pack("!HHHH", *ports, len(body) + 8, 0) + body, ctrl, flags, side
 
 
 def hello(name="m.youtube.com"):
@@ -97,7 +119,12 @@ class ObserverTests(unittest.TestCase):
     def test_patrol_reset_clears_all_pending_evidence(self):
         self.read(packet(flags=2), packet(seq=2, data=hello()))
         self.assertTrue(self.observe._hints.flows)
-        for cache in (self.observe._udp.flows, self.observe._peers, self.observe.events, self.observe.sites):
+        for cache in (
+            self.observe._udp.flows,
+            self.observe._peers,
+            self.observe.events,
+            self.observe.sites,
+        ):
             cache["test"] = 1
         self.observe.clear_hints()
         self.assertFalse(self.observe._hints.flows)
@@ -109,9 +136,13 @@ class ObserverTests(unittest.TestCase):
     def test_manual_attachments_only_watch_ipv4_lan_ingress_for_one_interval(self):
         self.start(router="wan")
         self.observe.watch_macs = {MAC}
-        self.assertFalse(self.read(
-            packet(aux=7), packet(mac=OTHER), packet(remote="2001:db8::8", client="2001:db8:1::3")
-        ))
+        self.assertFalse(
+            self.read(
+                packet(aux=7),
+                packet(mac=OTHER),
+                packet(remote="2001:db8::8", client="2001:db8:1::3"),
+            )
+        )
         self.assertEqual(self.observe.attachments, {(7, MAC, CLIENT)})
         self.read(packet(reply=True), packet(side=("wan", 0, socket.PACKET_OUTGOING)))
         self.assertFalse(self.observe.attachments)
@@ -130,22 +161,32 @@ class ObserverTests(unittest.TestCase):
 
         remote = "198.51.100.10"
         with patch.object(providers, "lookup", return_value="net_datacamp"):
-            self.assertEqual(self.read(*stream(remote, True), *stream(remote, False),
-                                       *stream("192.0.2.17", True)), {
-                (2, MAC, CLIENT, "net_datacamp__wireguard"): (432, 432),
-            })
+            self.assertEqual(
+                self.read(
+                    *stream(remote, True), *stream(remote, False), *stream("192.0.2.17", True)
+                ),
+                {
+                    (2, MAC, CLIENT, "net_datacamp__wireguard"): (432, 432),
+                },
+            )
         self.observe.clear_hints()
         with patch.object(self.observe.dns, "lookup", return_value="net_cloudfront"):
-            self.assertEqual(self.read(*stream(remote, True)),
-                             {(2, MAC, CLIENT, "net_cloudfront__wireguard"): (0, 432)})
+            self.assertEqual(
+                self.read(*stream(remote, True)),
+                {(2, MAC, CLIENT, "net_cloudfront__wireguard"): (0, 432)},
+            )
         self.observe.clear_hints()
-        self.assertEqual(self.read(next(stream(remote, True)), *stream(remote, False, True)), {
-            (2, MAC, CLIENT, "unknown_udp"): (0, 108),
-            (2, MAC, CLIENT, "proto_rtp"): (288, 0),
-        })
+        self.assertEqual(
+            self.read(next(stream(remote, True)), *stream(remote, False, True)),
+            {
+                (2, MAC, CLIENT, "unknown_udp"): (0, 108),
+                (2, MAC, CLIENT, "proto_rtp"): (288, 0),
+            },
+        )
         with patch.object(self.observe.dns, "lookup", return_value="youtube"):
-            self.assertEqual(self.read(*stream(remote, False, True)),
-                             {(2, MAC, CLIENT, "youtube"): (288, 0)})
+            self.assertEqual(
+                self.read(*stream(remote, False, True)), {(2, MAC, CLIENT, "youtube"): (288, 0)}
+            )
         self.assertFalse(self.observe.events or self.observe.sites)
 
     def test_udp_promotion_tracks_one_run_one_direction_and_one_poll(self):
@@ -155,23 +196,37 @@ class ObserverTests(unittest.TestCase):
 
         key = 2, MAC, CLIENT
         self.assertEqual(self.read(message(1)), {(*key, "unknown_udp"): (0, 108)})
-        self.assertEqual(self.read(message(2), message(2, reply=False), message(3),
-                                   message(5, 31), message(8, 32), message(900, 32),
-                                   message(901, 32), message(902, 32)), {
-            (*key, "proto_wireguard"): (0, 5 * 108),
-            (*key, "unknown_udp"): (108, 2 * 108),
-        })
+        self.assertEqual(
+            self.read(
+                message(2),
+                message(2, reply=False),
+                message(3),
+                message(5, 31),
+                message(8, 32),
+                message(900, 32),
+                message(901, 32),
+                message(902, 32),
+            ),
+            {
+                (*key, "proto_wireguard"): (0, 5 * 108),
+                (*key, "unknown_udp"): (108, 2 * 108),
+            },
+        )
         self.assertFalse(self.observe._starts)
         with patch.object(observe, "_MAX_BUCKETS", 1):
-            self.assertEqual(self.read(message(1, 80), message(2, 80), message(3, 80)),
-                             {(*key, "unknown_udp"): (0, 216)})
+            self.assertEqual(
+                self.read(message(1, 80), message(2, 80), message(3, 80)),
+                {(*key, "unknown_udp"): (0, 216)},
+            )
         self.assertEqual(self.observe.drops, 1)
         self.assertEqual(self.read(message(4, 80)), {(*key, "proto_wireguard"): (0, 108)})
 
     def test_midstream_tls_estimate_yields_to_a_new_handshake(self):
         record = b"\x17\x03\x03\x00\x14" + bytes(20)
-        self.assertEqual(self.read(packet(reply=True, data=record * 2), packet()),
-                         {(0, MAC, CLIENT, "proto_tls_likely"): (40, 90)})
+        self.assertEqual(
+            self.read(packet(reply=True, data=record * 2), packet()),
+            {(0, MAC, CLIENT, "proto_tls_likely"): (40, 90)},
+        )
         self.assertFalse(self.observe.events or self.observe.sites)
         self.observe.clear_hints()
         self.assertEqual(self.read(packet()), {(0, MAC, CLIENT, "unknown_tcp"): (40, 0)})
@@ -189,12 +244,22 @@ class ObserverTests(unittest.TestCase):
         bad = bytearray(data)
         struct.pack_into("!H", bad, 20, len(data) + 1)
         with patch.object(observe.network, "local_peer", wraps=observe.network.local_peer) as check:
-            totals = self.read(upload, download, (bad, ctrl, flags, side),
-                               packet(vlan=7, proto=17), packet(vlan=7, fragment=0x2000))
+            totals = self.read(
+                upload,
+                download,
+                (bad, ctrl, flags, side),
+                packet(vlan=7, proto=17),
+                packet(vlan=7, fragment=0x2000),
+            )
             check.assert_called_once()
-            self.assertEqual(totals, {(7, MAC, CLIENT, "unknown_tcp"): (40, 40),
-                                      (7, MAC, CLIENT, "unknown_udp"): (40, 0),
-                                      (7, MAC, CLIENT, "unknown"): (40, 0)})
+            self.assertEqual(
+                totals,
+                {
+                    (7, MAC, CLIENT, "unknown_tcp"): (40, 40),
+                    (7, MAC, CLIENT, "unknown_udp"): (40, 0),
+                    (7, MAC, CLIENT, "unknown"): (40, 0),
+                },
+            )
             self.assertEqual(self.observe.unsupported, 1)
             self.assertEqual(self.observe.unsupported_reasons, {"short_ipv4": 1})
             with patch(__name__ + ".LOCAL", (*LOCAL, ip_network(peer))):
@@ -204,9 +269,15 @@ class ObserverTests(unittest.TestCase):
     def test_endpoint_eviction_and_vlan_isolation_under_churn(self):
         with patch.object(observe, "_MAX_FLOWS", 2):
             resolve = observe._resolver(LOCAL, ip_address(PORTAL), set())
+
         def lookup(tag=2, mac=MAC, address=CLIENT):
-            return resolve(tag, bytes.fromhex(mac.replace(":", "")),
-                           ip_address(address).packed, ip_address("198.51.100.10").packed)
+            return resolve(
+                tag,
+                bytes.fromhex(mac.replace(":", "")),
+                ip_address(address).packed,
+                ip_address("198.51.100.10").packed,
+            )
+
         first = lookup()
         self.assertIs(lookup(), first)
         self.assertNotEqual(first.device, lookup(3).device)
@@ -220,17 +291,26 @@ class ObserverTests(unittest.TestCase):
         self.factory.assert_called_once_with(socket.AF_PACKET, socket.SOCK_RAW, 0)
         self.observe._sockets[0].bind.assert_called_once_with(("lan", 3))
         amounts = self.read(
-            packet(), packet(reply=True), packet(vlan=2), packet(aux=0xA002, reply=True),
-            packet(vlan=4094, proto=17), packet(vlan=4094, fragment=0x2000),
-            packet(vlan=10, aux=3), packet(vlan=4095),
-            packet(remote=PORTAL), packet(remote="192.0.2.7", reply=True),
+            packet(),
+            packet(reply=True),
+            packet(vlan=2),
+            packet(aux=0xA002, reply=True),
+            packet(vlan=4094, proto=17),
+            packet(vlan=4094, fragment=0x2000),
+            packet(vlan=10, aux=3),
+            packet(vlan=4095),
+            packet(remote=PORTAL),
+            packet(remote="192.0.2.7", reply=True),
         )
-        self.assertEqual(amounts, {
-            (0, MAC, CLIENT, "unknown_tcp"): (40, 40),
-            (2, MAC, CLIENT, "unknown_tcp"): (40, 40),
-            (4094, MAC, CLIENT, "unknown_udp"): (40, 0),
-            (4094, MAC, CLIENT, "unknown"): (40, 0),  # Opaque fragment.
-        })
+        self.assertEqual(
+            amounts,
+            {
+                (0, MAC, CLIENT, "unknown_tcp"): (40, 40),
+                (2, MAC, CLIENT, "unknown_tcp"): (40, 40),
+                (4094, MAC, CLIENT, "unknown_udp"): (40, 0),
+                (4094, MAC, CLIENT, "unknown"): (40, 0),  # Opaque fragment.
+            },
+        )
         self.assertEqual(self.observe.packets, 6)
         self.assertEqual(self.observe.unsupported, 2)
         self.assertEqual(self.observe.unsupported_reasons, {"stacked_vlan": 1, "reserved_vlan": 1})
@@ -239,14 +319,26 @@ class ObserverTests(unittest.TestCase):
         v4, *rest = packet(data=b"ignored")
         v6, *_ = packet(client="2001:db8:1::3", remote="2001:db8:2::4")
         invalid = [
-            v4[:10], v4[:14] + b"\x44" + v4[15:], v4[:16] + bytes(2) + v4[18:],
-            v6[:51], v6[:-10], v6[:14] + b"\x40" + v6[15:], v6[:18] + bytes(2) + v6[20:],
+            v4[:10],
+            v4[:14] + b"\x44" + v4[15:],
+            v4[:16] + bytes(2) + v4[18:],
+            v6[:51],
+            v6[:-10],
+            v6[:14] + b"\x40" + v6[15:],
+            v6[:18] + bytes(2) + v6[20:],
         ]
         self.assertFalse(self.read(*[(frame, *rest) for frame in invalid]))
-        self.assertEqual(self.observe.unsupported_reasons, {
-            "short_ethernet": 1, "invalid_ipv4_header": 1, "invalid_ipv4_length": 1,
-            "short_ipv6": 2, "invalid_ipv6_header": 1, "zero_ipv6_payload": 1,
-        })
+        self.assertEqual(
+            self.observe.unsupported_reasons,
+            {
+                "short_ethernet": 1,
+                "invalid_ipv4_header": 1,
+                "invalid_ipv4_length": 1,
+                "short_ipv6": 2,
+                "invalid_ipv6_header": 1,
+                "zero_ipv6_payload": 1,
+            },
+        )
         self.assertEqual(self.observe.unsupported, len(invalid))
         self.assertFalse(self.observe.events or self.observe.attachments or self.observe.peers())
 
@@ -254,11 +346,16 @@ class ObserverTests(unittest.TestCase):
         self.start(router="wan", local_macs=(OTHER.upper(),))
         wan = ("wan", 0, socket.PACKET_OUTGOING)
         amounts = self.read(
-            packet(), packet(side=wan), packet(reply=True),
+            packet(),
+            packet(side=wan),
+            packet(reply=True),
             packet(reply=True, side=("wan", 0, socket.PACKET_OTHERHOST)),
-            packet(side=wan, mac=OTHER), packet(side=wan, client=PORTAL),
-            packet(remote=PORTAL), packet(remote=PORTAL, side=wan),
-            packet(remote="192.0.2.9", side=wan), packet(remote="192.0.2.9", reply=True),
+            packet(side=wan, mac=OTHER),
+            packet(side=wan, client=PORTAL),
+            packet(remote=PORTAL),
+            packet(remote=PORTAL, side=wan),
+            packet(remote="192.0.2.9", side=wan),
+            packet(remote="192.0.2.9", reply=True),
         )
         self.assertEqual(amounts, {(0, MAC, CLIENT, "unknown_tcp"): (40, 40)})
         self.assertEqual(self.observe.peers(), {(CLIENT, 54000): (0, MAC)})
@@ -277,22 +374,29 @@ class ObserverTests(unittest.TestCase):
         amounts = self.read(
             packet(client=client, remote="2001:db8:2::3", proto=17),
             packet(client=client, remote="2001:db8:2::3", proto=44, reply=True),
-            *(packet(client=client, remote=peer) for peer in (
-                "::1", "fe80::2", "ff02::1", "2001:db8:1::4"
-            )),
-            *(packet(remote=peer) for peer in (
-                "0.0.0.0", "127.0.0.1", "169.254.0.1", "224.0.0.1", "255.255.255.255"
-            )),
+            *(
+                packet(client=client, remote=peer)
+                for peer in ("::1", "fe80::2", "ff02::1", "2001:db8:1::4")
+            ),
+            *(
+                packet(remote=peer)
+                for peer in ("0.0.0.0", "127.0.0.1", "169.254.0.1", "224.0.0.1", "255.255.255.255")
+            ),
         )
-        self.assertEqual(amounts, {
-            (0, MAC, client, "unknown_udp"): (60, 0),
-            (0, MAC, client, "unknown"): (0, 60),
-        })
+        self.assertEqual(
+            amounts,
+            {
+                (0, MAC, client, "unknown_udp"): (60, 0),
+                (0, MAC, client, "unknown"): (0, 60),
+            },
+        )
 
     def test_peers_must_be_unambiguous_inbound_tcp_and_recent(self):
         self.read(
-            packet(remote=PORTAL, port=80), packet(remote=PORTAL, proto=17),
-            packet(remote=PORTAL, reply=True), packet(remote=PORTAL, fragment=1),
+            packet(remote=PORTAL, port=80),
+            packet(remote=PORTAL, proto=17),
+            packet(remote=PORTAL, reply=True),
+            packet(remote=PORTAL, fragment=1),
             packet(remote=PORTAL, mac="ff:ff:ff:ff:ff:ff"),
             packet(remote=PORTAL, side=("lan", 0, socket.PACKET_BROADCAST)),
             packet(remote=PORTAL, side=("lan", 0, socket.PACKET_OUTGOING)),
@@ -312,14 +416,19 @@ class ObserverTests(unittest.TestCase):
         h = hello()
         self.read(packet(flags=2, seq=0), packet(data=h[:60]))
         amounts = self.read(
-            packet(seq=61, data=h[60:]), packet(reply=True, data=b"test"),
-            packet(vlan=1, reply=True), packet(mac=OTHER, reply=True),
+            packet(seq=61, data=h[60:]),
+            packet(reply=True, data=b"test"),
+            packet(vlan=1, reply=True),
+            packet(mac=OTHER, reply=True),
         )
-        self.assertEqual(amounts, {
-            (0, MAC, CLIENT, "youtube"): (len(h) - 20, 44),
-            (1, MAC, CLIENT, "unknown_tcp"): (0, 40),
-            (0, OTHER, CLIENT, "unknown_tcp"): (0, 40),
-        })
+        self.assertEqual(
+            amounts,
+            {
+                (0, MAC, CLIENT, "youtube"): (len(h) - 20, 44),
+                (1, MAC, CLIENT, "unknown_tcp"): (0, 40),
+                (0, OTHER, CLIENT, "unknown_tcp"): (0, 40),
+            },
+        )
         self.assertIsNone(next(iter(self.observe._hints.flows.values())).prefix)
         self.read(packet(flags=2, seq=0), packet(data=h[:60]), packet(seq=63, data=h[60:]))
         self.assertEqual(self.read(packet(reply=True)), {(0, MAC, CLIENT, "unknown_tcp"): (0, 40)})
@@ -329,8 +438,10 @@ class ObserverTests(unittest.TestCase):
         self.read(packet(port=80, data=request))
         self.assertFalse(self.observe._hints.flows)
         amounts = self.read(
-            packet(port=80, flags=2, seq=0), packet(port=80, data=request),
-            packet(port=80, reply=True), packet(port=80, flags=2, remote="192.0.2.10"),
+            packet(port=80, flags=2, seq=0),
+            packet(port=80, data=request),
+            packet(port=80, reply=True),
+            packet(port=80, flags=2, remote="192.0.2.10"),
         )
         self.assertEqual(amounts, {(0, MAC, CLIENT, "instagram"): (80 + len(request), 40)})
         self.assertEqual(len(self.observe._hints.flows), 1)
@@ -339,7 +450,7 @@ class ObserverTests(unittest.TestCase):
         self.assertFalse(self.observe._hints.flows)
 
     def test_matched_download_only_after_handshake_and_useful_payload(self):
-        self.start(policy_match=lambda h: ("adult","example.com"))
+        self.start(policy_match=lambda h: ("adult", "example.com"))
         syn = packet(flags=2, seq=0)
         self.read(syn, packet(data=hello("www.example.com")))
         self.assertFalse(self.observe.events)
@@ -349,168 +460,248 @@ class ObserverTests(unittest.TestCase):
         first = packet(reply=True, seq=20, data=chunk)
         self.read(first, first)
         self.assertFalse(self.observe.events)
-        self.read(packet(reply=True, seq=20+len(chunk), data=chunk))
+        self.read(packet(reply=True, seq=20 + len(chunk), data=chunk))
         self.assertEqual(list(self.observe.events.values()), [65536])
-        self.assertEqual(next(iter(self.observe.events))[1:],("adult","tls","example.com"))
+        self.assertEqual(next(iter(self.observe.events))[1:], ("adult", "tls", "example.com"))
         self.read(first)
         self.assertFalse(self.observe.events)
 
     def test_denial_and_lookups_are_not_downloads(self):
-        self.start(policy_match=lambda h: ("adult","example.com"))
-        self.read(packet(port=80,flags=2,seq=0), packet(port=80,data=b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"))
-        self.read(packet(port=80,reply=True,data=b"HTTP/1.1 403 Denied\r\n\r\n"),
-                  packet(port=80,reply=True,data=bytes(40000)),
-                  packet(port=80,reply=True,data=bytes(40000),seq=40001))
+        self.start(policy_match=lambda h: ("adult", "example.com"))
+        self.read(
+            packet(port=80, flags=2, seq=0),
+            packet(port=80, data=b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"),
+        )
+        self.read(
+            packet(port=80, reply=True, data=b"HTTP/1.1 403 Denied\r\n\r\n"),
+            packet(port=80, reply=True, data=bytes(40000)),
+            packet(port=80, reply=True, data=bytes(40000), seq=40001),
+        )
         self.assertFalse(self.observe.events)
         self.assertFalse(self.observe.sites)
 
     def test_local_dns_can_label_external_udp_without_billing_dns(self):
         q = b"\x03www\x09instagram\x03com\x00\x00\x01\x00\x01"
-        request = struct.pack("!6H",47,256,1,0,0,0)+q
-        response = struct.pack("!6H",47,0x8180,1,1,0,0)+q+struct.pack(
-            "!HHHIH4s",0xc00c,1,1,120,4,socket.inet_aton("198.51.100.10"))
-        self.start(policy_match=lambda h: ("unknown",""))
-        self.assertFalse(self.read(udp(False,53,"192.0.2.53",request),udp(True,53,"192.0.2.53",response)))
+        request = struct.pack("!6H", 47, 256, 1, 0, 0, 0) + q
+        response = (
+            struct.pack("!6H", 47, 0x8180, 1, 1, 0, 0)
+            + q
+            + struct.pack("!HHHIH4s", 0xC00C, 1, 1, 120, 4, socket.inet_aton("198.51.100.10"))
+        )
+        self.start(policy_match=lambda h: ("unknown", ""))
+        self.assertFalse(
+            self.read(udp(False, 53, "192.0.2.53", request), udp(True, 53, "192.0.2.53", response))
+        )
         self.assertFalse(self.observe.events)
         self.assertFalse(self.observe.sites)
-        self.assertEqual(self.observe.diagnostics["matches"],1)
-        data = self.read(udp(True,443,"198.51.100.10",b"x"*50),udp(True,443,"198.51.100.10",b"x"*50,3))
-        self.assertEqual(data[(2,MAC,CLIENT,"instagram")],(0,78))
-        self.assertEqual(data[(3,MAC,CLIENT,"unknown_udp")],(0,78))
-        self.assertEqual(self.observe.diagnostics["dns_bytes"],78)
+        self.assertEqual(self.observe.diagnostics["matches"], 1)
+        data = self.read(
+            udp(True, 443, "198.51.100.10", b"x" * 50),
+            udp(True, 443, "198.51.100.10", b"x" * 50, 3),
+        )
+        self.assertEqual(data[(2, MAC, CLIENT, "instagram")], (0, 78))
+        self.assertEqual(data[(3, MAC, CLIENT, "unknown_udp")], (0, 78))
+        self.assertEqual(self.observe.diagnostics["dns_bytes"], 78)
 
     def test_only_internet_bytes_and_hints_on_tagged_and_native_networks(self):
         self.start(router="wan", policy_match=MagicMock(return_value=("unknown", "")))
         for vlan in (None, 37):
             for client, peer in (
-                (CLIENT, "192.0.2.20"), (CLIENT, "172.22.19.7"), (CLIENT, "10.1.2.3"),
-                (CLIENT, "192.168.144.2"), ("2001:db8:1::1", "fd00:2::2"),
+                (CLIENT, "192.0.2.20"),
+                (CLIENT, "172.22.19.7"),
+                (CLIENT, "10.1.2.3"),
+                (CLIENT, "192.168.144.2"),
+                ("2001:db8:1::1", "fd00:2::2"),
                 ("2001:db8:1::1", "2001:db8:1::29"),
             ):
                 with self.subTest(peer=peer, vlan=vlan):
                     fields = {"port": 8443, "remote": peer, "client": client, "vlan": vlan}
                     wan = ("wan", 0, socket.PACKET_OUTGOING)
-                    self.assertFalse(self.read(
-                        packet(**fields, side=wan, flags=2, seq=0),
-                        packet(**fields, side=wan, data=hello()),
-                        packet(**fields, reply=True, data=bytes(5000)),
-                    ))
+                    self.assertFalse(
+                        self.read(
+                            packet(**fields, side=wan, flags=2, seq=0),
+                            packet(**fields, side=wan, data=hello()),
+                            packet(**fields, reply=True, data=bytes(5000)),
+                        )
+                    )
         self.assertEqual(self.observe.packets, 0)
         self.observe._policy_match.assert_not_called()
         self.assertFalse(self.observe._hints.flows)
         self.assertFalse(self.observe.sites)
         self.assertFalse(self.observe.events)
-        rows = self.read(packet(side=wan, vlan=37, flags=2, seq=0),
-                         packet(side=wan, vlan=37, data=hello()),
-                         packet(vlan=37, reply=True, data=bytes(5000)))
-        self.assertEqual(rows, {(37, MAC, CLIENT, "youtube"): (80+len(hello()), 5040)})
+        rows = self.read(
+            packet(side=wan, vlan=37, flags=2, seq=0),
+            packet(side=wan, vlan=37, data=hello()),
+            packet(vlan=37, reply=True, data=bytes(5000)),
+        )
+        self.assertEqual(rows, {(37, MAC, CLIENT, "youtube"): (80 + len(hello()), 5040)})
 
     def test_early_bytes_follow_only_their_own_confirmed_connection_in_this_poll(self):
         h = hello("content.steamstatic.com")
+
         def tcp(**fields):
             return packet(port=8443, **fields)
-        rows = self.read(tcp(flags=2, seq=0), tcp(reply=True, flags=18),
-                         tcp(data=h[:2]), tcp(data=h[:2]), tcp(seq=3, data=h[2:]),
-                         tcp(reply=True, data=bytes(1024)), packet(port=8080, flags=2),
-                         tcp(mac=OTHER, flags=2))
-        self.assertEqual(rows, {
-            (0, MAC, CLIENT, "steam"): (160 + 2 + len(h), 1104),
-            (0, MAC, CLIENT, "unknown_tcp"): (40, 0),
-            (0, OTHER, CLIENT, "unknown_tcp"): (40, 0),
-        })
+
+        rows = self.read(
+            tcp(flags=2, seq=0),
+            tcp(reply=True, flags=18),
+            tcp(data=h[:2]),
+            tcp(data=h[:2]),
+            tcp(seq=3, data=h[2:]),
+            tcp(reply=True, data=bytes(1024)),
+            packet(port=8080, flags=2),
+            tcp(mac=OTHER, flags=2),
+        )
+        self.assertEqual(
+            rows,
+            {
+                (0, MAC, CLIENT, "steam"): (160 + 2 + len(h), 1104),
+                (0, MAC, CLIENT, "unknown_tcp"): (40, 0),
+                (0, OTHER, CLIENT, "unknown_tcp"): (40, 0),
+            },
+        )
         self.assertEqual(self.read(tcp(flags=2)), {(0, MAC, CLIENT, "unknown_tcp"): (40, 0)})
-        self.assertEqual(self.read(tcp(seq=2, data=h)), {(0, MAC, CLIENT, "steam"): (40+len(h), 0)})
+        self.assertEqual(
+            self.read(tcp(seq=2, data=h)), {(0, MAC, CLIENT, "steam"): (40 + len(h), 0)}
+        )
 
     def test_rapid_port_reuse_cannot_strand_or_reassign_earlier_handshake_bytes(self):
         first, second = hello("youtube.com"), hello("netflix.com")
-        rows = self.read(packet(flags=2, seq=0), packet(data=first), packet(flags=4, reply=True),
-                         packet(flags=2, seq=30), packet(seq=31, data=second))
-        self.assertEqual(rows, {
-            (0, MAC, CLIENT, "youtube"): (80+len(first), 40),
-            (0, MAC, CLIENT, "netflix"): (80+len(second), 0),
-        })
+        rows = self.read(
+            packet(flags=2, seq=0),
+            packet(data=first),
+            packet(flags=4, reply=True),
+            packet(flags=2, seq=30),
+            packet(seq=31, data=second),
+        )
+        self.assertEqual(
+            rows,
+            {
+                (0, MAC, CLIENT, "youtube"): (80 + len(first), 40),
+                (0, MAC, CLIENT, "netflix"): (80 + len(second), 0),
+            },
+        )
 
     def test_site_transfers_match_ledger_ip_lengths_in_both_directions(self):
         request = b"GET / HTTP/1.1\r\nHost: sub.example.org\r\n\r\n"
         status = b"HTTP/1.1 200 OK\r\n\r\n"
+
         def http(**fields):
             return packet(port=8080, **fields)
-        rows = self.read(http(flags=2, seq=0), http(data=request),
-                         http(reply=True, data=status), http(data=request),
-                         http(reply=True, seq=len(status)+1, data=bytes(2048)))
-        amount = 40+len(request), 2128+len(status)
+
+        rows = self.read(
+            http(flags=2, seq=0),
+            http(data=request),
+            http(reply=True, data=status),
+            http(data=request),
+            http(reply=True, seq=len(status) + 1, data=bytes(2048)),
+        )
+        amount = 40 + len(request), 2128 + len(status)
         self.assertEqual(rows[(0, MAC, CLIENT, "site")], amount)
         self.assertEqual(self.observe.sites, {((0, MAC, CLIENT), "example.org"): list(amount)})
-        self.assertEqual(rows[(0, MAC, CLIENT, "proto_http")], (80+len(request), 0))
+        self.assertEqual(rows[(0, MAC, CLIENT, "proto_http")], (80 + len(request), 0))
         self.assertFalse(self.observe.events)
 
     def test_explicit_host_beats_unrelated_dns_and_protocol_only_has_no_app(self):
         with patch.object(self.observe.dns, "lookup", return_value="netflix"):
             self.read(packet(flags=2, seq=0), packet(data=hello("www.example.org")))
-            self.assertEqual(self.read(packet(reply=True)), {(0, MAC, CLIENT, "proto_tls"): (0, 40)})
+            self.assertEqual(
+                self.read(packet(reply=True)), {(0, MAC, CLIENT, "proto_tls"): (0, 40)}
+            )
             self.read(packet(flags=2, seq=0), packet(data=hello("192.0.2.1")))
             self.assertEqual(self.read(packet(reply=True)), {(0, MAC, CLIENT, "netflix"): (0, 40)})
         self.assertEqual(self.read(packet(reply=True)), {(0, MAC, CLIENT, "proto_tls"): (0, 40)})
         self.read(packet(flags=2, seq=0), packet(data=hello("r1.googlevideo.com")))
-        self.assertEqual(self.read(packet(reply=True)), {(0, MAC, CLIENT, "net_google_video__tls"): (0, 40)})
+        self.assertEqual(
+            self.read(packet(reply=True)), {(0, MAC, CLIENT, "net_google_video__tls"): (0, 40)}
+        )
 
     def test_protocol_evidence_not_ports(self):
         peer = "198.51.100.10"
         ntp = b"\x23" + bytes(46) + b"\x01"
         stun = b"\x00\x01\x00\x00\x21\x12\xa4\x42" + bytes(12)
         ssh = b"SSH-2.0-Example\r\n"
-        rows = self.read(udp(False, 123, peer, ntp), udp(False, 123, peer, bytes(48)),
-                         udp(False, 3478, peer, stun), udp(False, 3478, peer, stun[:-1]),
-                         packet(port=2222, flags=2, seq=0), packet(port=2222, data=ssh),
-                         packet(port=2222, reply=True, data=bytes(1024)))
-        self.assertEqual(rows, {
-            (2, MAC, CLIENT, "proto_ntp"): (76, 0),
-            (2, MAC, CLIENT, "proto_stun"): (48, 0),
-            (2, MAC, CLIENT, "unknown_udp"): (123, 0),
-            (0, MAC, CLIENT, "proto_ssh"): (80+len(ssh), 1064),
-        })
+        rows = self.read(
+            udp(False, 123, peer, ntp),
+            udp(False, 123, peer, bytes(48)),
+            udp(False, 3478, peer, stun),
+            udp(False, 3478, peer, stun[:-1]),
+            packet(port=2222, flags=2, seq=0),
+            packet(port=2222, data=ssh),
+            packet(port=2222, reply=True, data=bytes(1024)),
+        )
+        self.assertEqual(
+            rows,
+            {
+                (2, MAC, CLIENT, "proto_ntp"): (76, 0),
+                (2, MAC, CLIENT, "proto_stun"): (48, 0),
+                (2, MAC, CLIENT, "unknown_udp"): (123, 0),
+                (0, MAC, CLIENT, "proto_ssh"): (80 + len(ssh), 1064),
+            },
+        )
 
     def test_network_and_protocol_follow_only_their_own_connection(self):
         named = hello("www.netflix.com")
         opaque = hello("192.0.2.1")
         with patch.object(providers, "lookup", return_value="net_aws"):
             rows = self.read(
-                packet(port=443, flags=2, seq=0), packet(port=443, reply=True, flags=18),
-                packet(port=443, data=opaque), packet(port=443, reply=True, data=bytes(10)),
-                packet(port=8443, flags=2, seq=0), packet(port=8443, data=named),
-                packet(port=9443, flags=2), packet(port=9443, reply=True, flags=18),
+                packet(port=443, flags=2, seq=0),
+                packet(port=443, reply=True, flags=18),
+                packet(port=443, data=opaque),
+                packet(port=443, reply=True, data=bytes(10)),
+                packet(port=8443, flags=2, seq=0),
+                packet(port=8443, data=named),
+                packet(port=9443, flags=2),
+                packet(port=9443, reply=True, flags=18),
                 udp(False, 443, "198.51.100.10", bytes(50)),
             )
-            self.assertEqual(rows, {
-                (0, MAC, CLIENT, "net_aws__tls"): (80+len(opaque), 90),
-                (0, MAC, CLIENT, "netflix"): (80+len(named), 0),
-                (0, MAC, CLIENT, "net_aws__tcp"): (40, 40),
-                (2, MAC, CLIENT, "net_aws__udp"): (78, 0),
-            })
+            self.assertEqual(
+                rows,
+                {
+                    (0, MAC, CLIENT, "net_aws__tls"): (80 + len(opaque), 90),
+                    (0, MAC, CLIENT, "netflix"): (80 + len(named), 0),
+                    (0, MAC, CLIENT, "net_aws__tcp"): (40, 40),
+                    (2, MAC, CLIENT, "net_aws__udp"): (78, 0),
+                },
+            )
             # The next interval cannot move the previous interval's SYN.
-            self.assertEqual(self.read(packet(port=9443, seq=2, data=named)),
-                             {(0, MAC, CLIENT, "netflix"): (40+len(named), 0)})
+            self.assertEqual(
+                self.read(packet(port=9443, seq=2, data=named)),
+                {(0, MAC, CLIENT, "netflix"): (40 + len(named), 0)},
+            )
 
     def test_protocol_and_owner_preserved_for_datagrams_and_ip_headers(self):
         peer = "198.51.100.10"
-        initial = struct.pack("!BIB", 0xc0, 1, 8) + bytes(10) + struct.pack("!H", 0x449e) + bytes(1182)
+        initial = (
+            struct.pack("!BIB", 0xC0, 1, 8) + bytes(10) + struct.pack("!H", 0x449E) + bytes(1182)
+        )
         ntp = b"\x23" + bytes(46) + b"\x01"
         with patch.object(providers, "lookup", return_value="net_apple"):
             rows = self.read(
-                udp(False, 8443, peer, initial), udp(True, 8443, peer, b"\x40"+bytes(100)),
-                udp(False, 123, peer, ntp), packet(proto=50), packet(proto=47, reply=True),
+                udp(False, 8443, peer, initial),
+                udp(True, 8443, peer, b"\x40" + bytes(100)),
+                udp(False, 123, peer, ntp),
+                packet(proto=50),
+                packet(proto=47, reply=True),
             )
-            self.assertEqual(rows, {
-                (2, MAC, CLIENT, "net_apple__quic"): (1228, 129),
-                (2, MAC, CLIENT, "net_apple__ntp"): (76, 0),
-                (0, MAC, CLIENT, "net_apple__esp"): (40, 0),
-                (0, MAC, CLIENT, "net_apple__gre"): (0, 40),
-            })
+            self.assertEqual(
+                rows,
+                {
+                    (2, MAC, CLIENT, "net_apple__quic"): (1228, 129),
+                    (2, MAC, CLIENT, "net_apple__ntp"): (76, 0),
+                    (0, MAC, CLIENT, "net_apple__esp"): (40, 0),
+                    (0, MAC, CLIENT, "net_apple__gre"): (0, 40),
+                },
+            )
             with patch.object(self.observe.dns, "lookup", return_value="net_cloudfront"):
-                self.assertEqual(self.read(udp(False, 443, peer, initial)),
-                                 {(2, MAC, CLIENT, "net_cloudfront__quic"): (1228, 0)})
-            self.assertEqual(self.read(udp(True, 443, peer, b"\x40"+bytes(100))),
-                             {(2, MAC, CLIENT, "net_apple__quic"): (0, 129)})
+                self.assertEqual(
+                    self.read(udp(False, 443, peer, initial)),
+                    {(2, MAC, CLIENT, "net_cloudfront__quic"): (1228, 0)},
+                )
+            self.assertEqual(
+                self.read(udp(True, 443, peer, b"\x40" + bytes(100))),
+                {(2, MAC, CLIENT, "net_apple__quic"): (0, 129)},
+            )
         self.assertEqual(classify.LABELS["net_apple__quic"], "Apple network · QUIC")
         self.assertEqual(classify.LABELS["unknown_udp"], "Unclassified · UDP")
 
@@ -518,22 +709,36 @@ class ObserverTests(unittest.TestCase):
         peer = "198.51.100.10"
         question = b"\x03cdn\x07example\x03org\x00\x00\x01\x00\x01"
         request = struct.pack("!6H", 9, 256, 1, 0, 0, 0) + question
-        response = struct.pack("!6H", 9, 0x8180, 1, 1, 0, 0) + question + struct.pack(
-            "!HHHIH4s", 0xc00c, 1, 1, 5, 4, socket.inet_aton(peer))
-        self.assertFalse(self.read(udp(False, 53, "192.0.2.53", request),
-                                   udp(True, 53, "192.0.2.53", response)))
+        response = (
+            struct.pack("!6H", 9, 0x8180, 1, 1, 0, 0)
+            + question
+            + struct.pack("!HHHIH4s", 0xC00C, 1, 1, 5, 4, socket.inet_aton(peer))
+        )
+        self.assertFalse(
+            self.read(udp(False, 53, "192.0.2.53", request), udp(True, 53, "192.0.2.53", response))
+        )
+
         def tls(**fields):
             return packet(vlan=2, remote=peer, **fields)
-        rows = self.read(tls(flags=2, seq=0), tls(data=hello("192.0.2.1")),
-                         tls(reply=True, data=b"server"), tls(data=b"client"))
+
+        rows = self.read(
+            tls(flags=2, seq=0),
+            tls(data=hello("192.0.2.1")),
+            tls(reply=True, data=b"server"),
+            tls(data=b"client"),
+        )
         self.assertEqual(list(rows), [(2, MAC, CLIENT, "proto_tls")])
         self.assertFalse(self.observe.sites)
         chunk = b"\x17\x03" + bytes(100)
-        self.assertEqual(self.read(tls(reply=True, data=chunk)), {(2, MAC, CLIENT, "site"): (0, 142)})
+        self.assertEqual(
+            self.read(tls(reply=True, data=chunk)), {(2, MAC, CLIENT, "site"): (0, 142)}
+        )
         self.assertEqual(self.observe.sites, {((2, MAC, CLIENT), "example.org"): [0, 142]})
         self.clock.return_value += 5
-        self.assertEqual(self.read(tls(reply=True, seq=103, data=chunk)),
-                         {(2, MAC, CLIENT, "proto_tls"): (0, 142)})
+        self.assertEqual(
+            self.read(tls(reply=True, seq=103, data=chunk)),
+            {(2, MAC, CLIENT, "proto_tls"): (0, 142)},
+        )
         self.assertFalse(self.observe.sites)
 
     def test_hidden_tls_never_creates_a_policy_alert_or_changes_sites_midstream(self):
@@ -542,23 +747,29 @@ class ObserverTests(unittest.TestCase):
             self.read(packet(flags=2, seq=0), packet(data=hello("192.0.2.1")))
         chunk = b"\x17\x03" + bytes(32766)
         with patch.object(self.observe.dns, "site", return_value="example.com"):
-            rows = self.read(packet(reply=True, data=b"server"), packet(data=b"client"),
-                             packet(reply=True, data=chunk), packet(reply=True, data=chunk, seq=32769))
+            rows = self.read(
+                packet(reply=True, data=b"server"),
+                packet(data=b"client"),
+                packet(reply=True, data=chunk),
+                packet(reply=True, data=chunk, seq=32769),
+            )
         self.assertEqual(list(rows), [(0, MAC, CLIENT, "proto_tls")])
         self.assertFalse(self.observe.sites)
         self.assertFalse(self.observe.events)
 
     def test_ipv6_options_allow_safe_transport_inspection_without_changing_ip_bytes(self):
         client = "2001:db8:1::8"
+
         def options(**fields):
             frame, *rest = packet(client=client, remote="2001:db8:2::9", **fields)
             header = bytearray(frame[:54])
             length = struct.unpack_from("!H", header, 18)[0]
-            struct.pack_into("!HB", header, 18, length+16, 0)
-            return bytes(header)+b"\x3c"+bytes(7)+b"\x06"+bytes(7)+frame[54:], *rest
+            struct.pack_into("!HB", header, 18, length + 16, 0)
+            return bytes(header) + b"\x3c" + bytes(7) + b"\x06" + bytes(7) + frame[54:], *rest
+
         h = hello()
         rows = self.read(options(flags=2, seq=0), options(data=h), options(reply=True))
-        self.assertEqual(rows, {(0, MAC, client, "youtube"): (152+len(h), 76)})
+        self.assertEqual(rows, {(0, MAC, client, "youtube"): (152 + len(h), 76)})
         # A truncated extension cannot fabricate a TCP header or hide IP bytes.
         frame, *rest = options(reply=True)
         invalid = frame[:55] + b"\xff" + frame[56:]
@@ -569,37 +780,56 @@ class ObserverTests(unittest.TestCase):
         resolver = "203.0.113.53"
         question = b"\x03cdn\x07example\x03org\x00\x00\x01\x00\x01"
         request = struct.pack("!6H", 9, 256, 1, 0, 0, 0) + question
-        response = struct.pack("!6H", 9, 0x8180, 1, 1, 0, 0) + question + struct.pack(
-            "!HHHIH4s", 0xc00c, 1, 1, 3, 4, socket.inet_aton(peer))
-        initial = struct.pack("!BIB", 0xc0, 1, 8) + bytes(10) + struct.pack("!H", 0x449e) + bytes(1182)
-        rows = self.read(
-            udp(False, 53, resolver, request), udp(True, 53, resolver, response),
-            udp(False, 443, peer, initial), udp(True, 443, peer, initial),
-            udp(False, 443, peer, b"\x40"+bytes(100)), udp(True, 443, peer, b"\x40"+bytes(1000)),
-            udp(False, 443, peer, b"\x40"+bytes(128)),
+        response = (
+            struct.pack("!6H", 9, 0x8180, 1, 1, 0, 0)
+            + question
+            + struct.pack("!HHHIH4s", 0xC00C, 1, 1, 3, 4, socket.inet_aton(peer))
         )
-        self.assertEqual(rows, {
-            (2, MAC, CLIENT, "proto_dns"): (28+len(request), 28+len(response)),
-            (2, MAC, CLIENT, "proto_quic"): (1357, 1228),
-            (2, MAC, CLIENT, "site"): (157, 1029),
-        })
+        initial = (
+            struct.pack("!BIB", 0xC0, 1, 8) + bytes(10) + struct.pack("!H", 0x449E) + bytes(1182)
+        )
+        rows = self.read(
+            udp(False, 53, resolver, request),
+            udp(True, 53, resolver, response),
+            udp(False, 443, peer, initial),
+            udp(True, 443, peer, initial),
+            udp(False, 443, peer, b"\x40" + bytes(100)),
+            udp(True, 443, peer, b"\x40" + bytes(1000)),
+            udp(False, 443, peer, b"\x40" + bytes(128)),
+        )
+        self.assertEqual(
+            rows,
+            {
+                (2, MAC, CLIENT, "proto_dns"): (28 + len(request), 28 + len(response)),
+                (2, MAC, CLIENT, "proto_quic"): (1357, 1228),
+                (2, MAC, CLIENT, "site"): (157, 1029),
+            },
+        )
         self.assertEqual(self.observe.sites, {((2, MAC, CLIENT), "example.org"): [157, 1029]})
         self.clock.return_value += 3
-        self.assertEqual(self.read(udp(True, 443, peer, b"\x40"+bytes(1000))),
-                         {(2, MAC, CLIENT, "proto_quic"): (0, 1029)})
+        self.assertEqual(
+            self.read(udp(True, 443, peer, b"\x40" + bytes(1000))),
+            {(2, MAC, CLIENT, "proto_quic"): (0, 1029)},
+        )
         self.assertFalse(self.observe.sites)
 
     def test_capacity_truncation_stats_and_bad_framing(self):
         f, c, _, a = packet()
         with patch.object(observe, "_MAX_BUCKETS", 1):
             self.read(
-                packet(), packet(vlan=2), (f, c, socket.MSG_CTRUNC, a),
-                (f, [(263, 8, b"")], 0, a), (f[:30], c, 0, a), drops=5,
+                packet(),
+                packet(vlan=2),
+                (f, c, socket.MSG_CTRUNC, a),
+                (f, [(263, 8, b"")], 0, a),
+                (f[:30], c, 0, a),
+                drops=5,
             )
         self.read(drops=3)
         self.assertEqual(self.observe.drops, 10)
         self.assertEqual(self.observe.unsupported, 2)
-        self.assertEqual(self.observe.unsupported_reasons, {"short_vlan_metadata": 1, "short_header": 1})
+        self.assertEqual(
+            self.observe.unsupported_reasons, {"short_vlan_metadata": 1, "short_header": 1}
+        )
         self.assertEqual(self.observe.packets, 1)
         self.observe.close()
         self.observe._sockets[0].close.assert_called_once()

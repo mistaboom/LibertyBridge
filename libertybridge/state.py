@@ -164,7 +164,9 @@ def init():
             columns = {row[1] for row in db.execute("PRAGMA table_info(personal_sites)")}
             for name in ("site_up", "site_down"):
                 if name not in columns:
-                    db.execute(f"ALTER TABLE personal_sites ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
+                    db.execute(
+                        f"ALTER TABLE personal_sites ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0"
+                    )
             db.execute("PRAGMA user_version=9")
         if db.execute("PRAGMA user_version").fetchone()[0] < 10:
             # schema.sql adds manual registrations. Existing browser links stay intact.
@@ -193,13 +195,19 @@ def init():
             columns = {row[1] for row in db.execute("PRAGMA table_info(traffic_state)")}
             for name in ("counter_fault", "counter_gaps"):
                 if name not in columns:
-                    db.execute(f"ALTER TABLE traffic_state ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0")
+                    db.execute(
+                        f"ALTER TABLE traffic_state ADD COLUMN {name} INTEGER NOT NULL DEFAULT 0"
+                    )
             db.execute("PRAGMA user_version=13")
         if db.execute("PRAGMA user_version").fetchone()[0] < 14:
             # schema.sql creates the shared warning settings, reviews and minute totals.
             # Legacy unsupported frame counts have no reliable observation time.
-            if not any(r[1] == "last_unsupported" for r in db.execute("PRAGMA table_info(traffic_state)")):
-                db.execute("ALTER TABLE traffic_state ADD COLUMN last_unsupported INTEGER NOT NULL DEFAULT 0")
+            if not any(
+                r[1] == "last_unsupported" for r in db.execute("PRAGMA table_info(traffic_state)")
+            ):
+                db.execute(
+                    "ALTER TABLE traffic_state ADD COLUMN last_unsupported INTEGER NOT NULL DEFAULT 0"
+                )
             db.execute("PRAGMA user_version=14")
         if db.execute("PRAGMA user_version").fetchone()[0] < 15:
             # The v17 migration handles denials from both sides of v15.

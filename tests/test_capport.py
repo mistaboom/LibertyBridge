@@ -43,8 +43,11 @@ class CapportTests(unittest.TestCase):
         self.client = self.enterContext(TestClient(listener, base_url=URL, follow_redirects=False))
         with state.database(write=True) as db:
             db.execute("INSERT INTO policy VALUES(1,'network','10.1.0.0/24','Test LAN')")
-            db.execute("""UPDATE traffic_state SET mode='quota',requested='quota',
-                          capture=?,controller=?""", (int(time.time()),) * 2)
+            db.execute(
+                """UPDATE traffic_state SET mode='quota',requested='quota',
+                          capture=?,controller=?""",
+                (int(time.time()),) * 2,
+            )
 
     def configure(self, mode="on"):
         with state.database(write=True) as db:
@@ -65,14 +68,19 @@ class CapportTests(unittest.TestCase):
     def test_default_off_then_all_devices_and_direct_listener_only(self):
         self.check(404)
         self.configure()
-        self.check(params={"mac": OTHER, "url": "https://other.example/"}, headers={"X-Device-MAC": OTHER})
+        self.check(
+            params={"mac": OTHER, "url": "https://other.example/"}, headers={"X-Device-MAC": OTHER}
+        )
         self.peer = ("10.1.0.9", 39001)
         self.check()
         self.peer = ("127.0.0.1", 39001)
         self.check(404)
         self.peer = CLIENT
-        for headers in ({"Host": "other.example"}, {"X-Forwarded-For": "10.1.0.9"},
-                        [("Host", HOST), ("Host", HOST)]):
+        for headers in (
+            {"Host": "other.example"},
+            {"X-Forwarded-For": "10.1.0.9"},
+            [("Host", HOST), ("Host", HOST)],
+        ):
             self.check(404, headers=headers)
         self.assertEqual(self.client.get("http://" + HOST + PATH).status_code, 404)
         self.assertEqual(self.client.post(PATH).status_code, 405)
@@ -134,16 +142,25 @@ class CapportTests(unittest.TestCase):
         self.check()
         with state.database(write=True) as db:
             now = state.now()
-            db.execute("INSERT INTO people(id,full_name,name_key) VALUES(1,'Test Crew','test crew')")
-            db.execute("""INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,
+            db.execute(
+                "INSERT INTO people(id,full_name,name_key) VALUES(1,'Test Crew','test crew')"
+            )
+            db.execute(
+                """INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,
                           status,approved_at,quota_mode,custom_bytes)
                           VALUES(1,1,1,'crew','Test Crew','test crew',?,'active',?,'custom',300)""",
-                       (now, now))
+                (now, now),
+            )
             db.execute("INSERT INTO acceptance VALUES(1,1,?,'typed','Test Crew',NULL)", (now,))
-            db.executemany("""INSERT INTO devices(id,account,browser_key,name,last_login)
-                              VALUES(?,1,?,'Phone',?)""", [(1, "first", now), (2, "second", now)])
-            db.executemany("INSERT INTO traffic_links VALUES(?,?,?,?)",
-                           [(1, 7, MAC, CLIENT[0]), (2, 7, OTHER, "10.1.0.9")])
+            db.executemany(
+                """INSERT INTO devices(id,account,browser_key,name,last_login)
+                              VALUES(?,1,?,'Phone',?)""",
+                [(1, "first", now), (2, "second", now)],
+            )
+            db.executemany(
+                "INSERT INTO traffic_links VALUES(?,?,?,?)",
+                [(1, 7, MAC, CLIENT[0]), (2, 7, OTHER, "10.1.0.9")],
+            )
         with patch.object(grants, "eligible_device", wraps=grants.eligible_device) as query:
             self.check(blocked=False)
             self.assertEqual(query.call_count, 1)
@@ -167,7 +184,9 @@ class CapportTests(unittest.TestCase):
         with state.database(write=True) as db:
             count = portal_peers.MAX_PEERS + 1
             portal_peers.record(db, {(CLIENT[0], n): (0, MAC) for n in range(1, count + 1)})
-            self.assertEqual(db.execute("SELECT count(*) FROM portal_peers").fetchone()[0], count - 1)
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM portal_peers").fetchone()[0], count - 1
+            )
             self.assertIsNone(portal_peers.lookup(db, (CLIENT[0], 1)))
             self.assertEqual(portal_peers.lookup(db, (CLIENT[0], count)), (0, MAC, CLIENT[0]))
         self.configure("off")

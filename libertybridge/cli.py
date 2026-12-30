@@ -42,8 +42,10 @@ def backup():
                     "SELECT requested, mode, fault FROM traffic_state WHERE id=1"
                 ).fetchone()
                 restored = "monitor" if requested == mode == "monitor" and not fault else "block"
-                copy.execute("UPDATE traffic_state SET controller=0, capture=0, requested=?, mode=?",
-                             (restored, restored))
+                copy.execute(
+                    "UPDATE traffic_state SET controller=0, capture=0, requested=?, mode=?",
+                    (restored, restored),
+                )
                 # Old releases also use this command before applying migrations.
                 columns = {row[1] for row in copy.execute("PRAGMA table_info(traffic_state)")}
                 resets = {
@@ -58,7 +60,13 @@ def backup():
                         copy.execute(f"UPDATE traffic_state SET {column}=?", (value,))
             if copy.execute("SELECT 1 FROM sqlite_master WHERE name='device_owners'").fetchone():
                 copy.execute("DELETE FROM device_owners WHERE released>=seq")
-            for table in ("device_signouts", "device_conflicts", "recent_usage", "usage_reviews", "password_requests"):
+            for table in (
+                "device_signouts",
+                "device_conflicts",
+                "recent_usage",
+                "usage_reviews",
+                "password_requests",
+            ):
                 if copy.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
                     copy.execute(f"DELETE FROM {table}")
             if copy.execute("SELECT 1 FROM sqlite_master WHERE name='kernel_meter'").fetchone():
@@ -95,7 +103,8 @@ def _bridge_address():
     """Read the live address, including DHCP, without trusting old worker state or a draft."""
     try:
         bridges = [
-            path.parent.name for path in Path("/sys/class/net").glob("*/bridge")
+            path.parent.name
+            for path in Path("/sys/class/net").glob("*/bridge")
             if (path.parent / "ifalias").read_text().strip() == "LibertyBridge"
         ]
         if len(bridges) != 1:
@@ -140,7 +149,9 @@ def repair_management():
     print(f"Workers may resume the requested mode immediately ({traffic.MODES[requested]}).")
     print("Monitor only allows internet access for everyone. IP, DHCP, DNS and TLS stay unchanged.")
     try:
-        confirmation = input("Type the displayed host prefix to confirm or press Enter to cancel > ")
+        confirmation = input(
+            "Type the displayed host prefix to confirm or press Enter to cancel > "
+        )
     except EOFError:
         confirmation = ""
     if confirmation.strip() != prefix:
@@ -151,7 +162,9 @@ def repair_management():
         if review(db) != pending:
             raise ValueError("The address, network policy or requested mode changed. Review again.")
         settings.save(
-            db, state.config(db), "Local console",
+            db,
+            state.config(db),
+            "Local console",
             dict(action="network", label="Management recovery", address=prefix),
         )
     print("Saved the host prefix. Verify both workers, internet mode and routed local networks.")
@@ -162,25 +175,35 @@ def status():
         cfg = state.config(db)
         count = db.execute(
             "SELECT count(*) FROM accounts WHERE patrol=? AND status IN ('pending','active','suspended')",
-            (cfg["patrol"],)
+            (cfg["patrol"],),
         ).fetchone()[0]
         info = traffic.status(db, cfg)
         mode = info["mode"] if info["enabled"] else "preview"
         print(f"LibertyBridge {__version__} | {mode} | monitoring {info['available']}")
         if info["enabled"]:
-            print(f"Requested mode {traffic.MODES[info['requested']]} · "
-                  f"traffic controls {'healthy' if info['healthy'] else 'unconfirmed'}")
+            print(
+                f"Requested mode {traffic.MODES[info['requested']]} · "
+                f"traffic controls {'healthy' if info['healthy'] else 'unconfirmed'}"
+            )
             for worker in ("meter", "controller"):
                 age = info[f"{worker}_age"]
-                print(worker.capitalize(), "heartbeat", f"{age}s ago" if age is not None else "unknown")
+                print(
+                    worker.capitalize(),
+                    "heartbeat",
+                    f"{age}s ago" if age is not None else "unknown",
+                )
             if info["error"]:
                 print(info["error"])
             print(info["grant_message"])
             if info["granted_devices"] is not None:
-                print(f"Permissions · {info['granted_devices']} personal · "
-                      f"{info['granted_infrastructure']} infrastructure")
+                print(
+                    f"Permissions · {info['granted_devices']} personal · "
+                    f"{info['granted_infrastructure']} infrastructure"
+                )
             if info["counter_gaps"]:
-                print(f"Possible forwarding counter gaps {info['counter_gaps']}. Compare provider usage.")
+                print(
+                    f"Possible forwarding counter gaps {info['counter_gaps']}. Compare provider usage."
+                )
             print(f"Capture drops {info['drops']}")
             print(info["unsupported_summary"])
             if info["classification_warning"]:
@@ -216,8 +239,12 @@ def coverage():
     sample = traffic.capture_delta(before, traffic.capture_snapshot())
     total = sample["observed"]
     print(f"Internet sample | {sample['seconds']} seconds | {total} bytes")
-    groups = {"classified": "App or site", "network": "Network",
-              "protocol": "Protocol only", "unidentified": "Unclassified"}
+    groups = {
+        "classified": "App or site",
+        "network": "Network",
+        "protocol": "Protocol only",
+        "unidentified": "Unclassified",
+    }
     for key, label in groups.items():
         amount = sample["coverage"][key]
         share = f"{amount / total:.2%}" if total else "n/a"
