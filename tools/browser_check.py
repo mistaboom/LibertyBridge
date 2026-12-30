@@ -428,8 +428,50 @@ def exercise_accounts(page, password):
     assert "1 account pending approval" in banner.inner_text().lower()
     assert not duplicates.is_visible()
     assert not page.locator('form[action="/admin/test-crew"]').count()
+    # Leave a filtered queue on a phone. An empty view should fill without
+    # touching the page, including when the filter still has keyboard focus.
+    queue = page.context.browser.new_page(
+        storage_state=page.context.storage_state(), viewport={"width": 390, "height": 844}
+    )
+    queue.set_default_timeout(5000)
+    queue.clock.install()
+    queue.goto(page.url)
+    manage = queue.locator('tbody[data-username="browser-check"]')
+    manage.locator("[data-expand]").click()
+    # A real draft pauses updates, but a clean editor hidden by Pending must
+    # not lock the queue. Discard only the hidden edits and keep the filters.
+    manage.locator("[name=mode]").select_option("custom")
+    manage.locator("[name=amount]").fill("3")
+    queue.select_option("select[name=status]", "pending")
+    queue.locator("[data-discard]").click()
+    assert manage.locator("[name=mode]").input_value() == "unlimited"
+    assert not queue.locator("[data-drafts]").is_visible()
+    queue.locator("button[data-sort=username]").click()
+    queue.locator("[data-query]").fill("test")
+    queue.select_option("select[name=quota]", "standard")
+    queue.locator("select[name=quota]").focus()
+    assert not queue.locator("tbody[data-row]:visible").count()
+    with queue.expect_response(lambda r: r.url == page.url) as idle:
+        queue.clock.fast_forward(11000)
+    assert idle.value.status == 204
     with state.database(write=True) as db:
         samples.create(db, state.config(db), "Local console")
+    queue.clock.fast_forward(11000)
+    arrived = queue.locator("tbody[data-username=test_pending]")
+    arrived.wait_for()
+    assert queue.locator("tbody[data-row]:visible").count() == 1
+    assert queue.locator("[data-query]").input_value() == "test"
+    assert queue.locator("select[name=status]").input_value() == "pending"
+    assert queue.locator("select[name=quota]:focus").input_value() == "standard"
+    assert queue.locator("th[aria-sort=ascending] [data-sort=username]").count() == 1
+    arrived.locator("button[data-expand]").click()
+    confirmed = arrived.locator("form[action*=review] [name=verified]")
+    confirmed.check()
+    queue.locator("[data-query]").focus()
+    queue.clock.fast_forward(11000)
+    assert confirmed.is_checked()
+    queue.close()
+    print("PASS  Background account checks, pending filters, sorting and open review")
     page.reload()
     page.evaluate("window.sameDirectory = true")
     page.locator("tbody[data-username=test_pending]").wait_for()
@@ -503,6 +545,11 @@ def exercise_accounts(page, password):
     assert directions == {"ascending", "descending"}
 
     search = page.locator("input[type=search]")
+    number = page.locator("tbody[data-username=applicant]").get_attribute("data-id")
+    search.fill("#" + number)
+    assert usernames() == ["applicant"]
+    search.fill("#" + number + "000")
+    assert not usernames()
     search.fill("straße")
     assert usernames() == ["applicant"]
     assert "SAMPLE STRASSE APPLICANT" in rows.first.inner_text()
@@ -894,7 +941,7 @@ def exercise(browser, url):
         admin.get_by_text("Download ZIP", exact=True).click()
     with zipfile.ZipFile(bundle.value.path()) as archive:
         assert not archive.testzip()
-        assert len([p for p in archive.namelist() if p.endswith(".pdf")]) == 8
+        assert len([p for p in archive.namelist() if p.endswith(".pdf")]) == 6
         assert "patrol.sqlite3" in archive.namelist()
     admin.get_by_text("Verify or delete archive").click()
     assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")

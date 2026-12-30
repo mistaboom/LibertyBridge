@@ -18,13 +18,13 @@ Administrators can open **Administration** from the top bar and return with **My
 
 Start Debian 13 with DHCP on the management interface. A DHCP reservation keeps the HTTPS address stable. LibertyBridge leaves Debian networking in place, including any existing static address and resolver. On the **Network** page, the form shows a saved draft first, then the installed settings when the host supports inspection. Otherwise it starts at DHCP with blank address and DNS fields. This fallback does not create a draft or apply network changes.
 
-New databases use the fictional vessel **Cutter Harbor Star** and an empty service directory. In **Vessel & services**, set the vessel name and add only the links intended for public access. Review **Data plan** and **Agreement** before inviting crew. Software upgrades preserve existing names, links, network drafts, agreement versions and signatures.
+New databases use the fictional vessel **Cutter Harbor Star** and an empty service directory. In **Vessel & services**, set the vessel name and add only the links intended for public access. Review **Data plan** and **Agreement** before inviting crew. Software upgrades preserve vessel names, links, network drafts, agreement versions and signatures for current accounts. See [account removal](#denying-suspending-and-deleting-accounts) for the version 0.20 cleanup.
 
 ## Shared devices and signing out
 
 Before handing over a borrowed device, select **Sign out**. This removes it from **My usage → Your devices** and ends your sessions in all browsers the bridge has matched to that device. You can also select **Remove** from another signed-in device. Your other devices stay connected. Closing a tab or letting the portal session expire leaves the registration in place.
 
-Each account can have multiple devices. Each device has one owner at a time. Several browsers signed in to the same account share one entry, name and pause setting. When someone else signs in, the bridge transfers the registration after verifying the new connection. The former owner's browser sessions on that device end. Both accounts keep their own earlier usage. Approval, agreement, address and allowance checks still apply to the new owner.
+Each account can have multiple devices. Each device has one owner at a time. Several browsers signed in to the same account share one entry, name and pause setting. When another approved user signs in, the bridge transfers the registration after verifying the new connection. A pending request cannot take ownership, claim earlier usage or trigger an ownership warning. A new application on a shared device can interrupt the previous user's connection to protect their allowance. After approval, select **Check status** if the connection needs to be matched again. The former owner's browser sessions on that device end. Both accounts keep their own earlier usage. Approval, agreement, address and allowance checks still apply to the new owner.
 
 In **Enforce quotas**, allow a few seconds for the controller to withdraw internet access. **Monitor only** leaves internet access open after sign-out. Onboard services remain available. If the connection check fails, verify the device list from your own phone or computer and remove any remaining entry before handing the device over.
 
@@ -83,9 +83,14 @@ The rapid-use window includes the current UTC minute and the preceding whole min
 
 Conflict warnings cover registered and manually requested MACs and infrastructure bypasses. They flag simultaneous IPv4 address or VLAN conflicts during one observation interval, a personal sign-in on an infrastructure address, or reassignment of a registered MAC to another account. A shared device, a server with several addresses or a lease change can explain a warning. An identical cloned connection may be indistinguishable. Verify the device and switch or access point before taking action.
 
-**Inbox** shows the previous and new account numbers when the same device appears under another account, even after sign-out. Each verified handoff appears in the audit trail and reopens the warning. A normal handoff on a shared laptop can also trigger it. Compare the account numbers and device with the crew before acting.
+**Inbox** identifies the previous owner and current registrations by full name, username and account number. Follow the account links to check the details. If the owner has changed again, compare the owner at the time with the current registrations. Check the MAC, network, device name and connection status. A normal handoff on a shared laptop can trigger this warning.
 
-**Mark reviewed** clears the incident for all administrators. Other conflict types reappear after more than 15 minutes of quiet. This does not change privileges, registration or billing. The bridge retains at most 512 conflict groups for up to seven days after their last observation, clears them at patrol closure and omits them from snapshots and patrol exports.
+- Choose **Keep current owner** or **Keep current registrations** when the handoff is correct. This clears the warning for everyone.
+- To disconnect a device, expand **Remove device**. When several registrations exist for the same MAC, choose the affected account and network or **All accounts on all networks**. Confirm the removal. A former owner who already lost the registration has nothing left to remove. If the registrations change before confirmation, refresh and review them again.
+- Removal ends matched sessions on that device. Other devices, accounts, monitoring records and earlier charges stay intact. **Monitor only** leaves internet access open. A member can sign in again. Use **Suspend account** to prevent sign-in.
+- **Mark reviewed** clears other incidents and handoffs with no current registration. It leaves access unchanged.
+
+Every verified handoff is audited and reopens the warning. Other conflict types reappear after more than 15 minutes of quiet. The bridge retains at most 512 conflict groups for up to seven days after their last observation, clears them at patrol closure and omits them from snapshots and patrol exports.
 
 ## Captive portal
 
@@ -171,9 +176,11 @@ Schema 13 keeps existing **On for all devices** and **Off** settings. An older s
 
 Schema 14 adds shared [usage warnings](#usage-warning-settings) and the time of the latest new unsupported frame report. Use the portal and worker update together. During a Monitor only update from schemas 11 through 13, an old cumulative frame warning can cause degraded health. The uploader proceeds only if the appliance confirms that exact warning, live workers and the expected network mode. Other failures still require investigation. The updated portal must report healthy status over HTTPS.
 
-Schema 15 removes previously denied requests from the current directory and releases their usernames. Their signed copies and audit records remain available. Existing active and suspended accounts keep their access settings. Closed patrol ZIPs remain unchanged.
+Schema 15 released usernames after denial and retained earlier signatures until schema 17.
 
 Schema 16 preserves verified links, existing usage, signatures, and settings. Install the portal and workers together. Older browser registrations without a verified link can only be grouped once the bridge sees the connection. Check **Your devices** for obsolete entries after upgrading. The bridge retains the last verified owner per network and MAC until patrol closure to detect handoffs and reject delayed requests. Backups omit released ownership records and pending sign-outs.
+
+**Schema 17 (0.20)** applies [permanent removal](#denying-suspending-and-deleting-accounts) to previously denied requests and deleted crew accounts in the open patrol. It drops pending ownership claims and related stale warnings, preserves current accounts and their signatures, and adds an index for looking up device usage. Update the portal and workers together.
 
 For a portal-only update on a configured workstation, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 
@@ -238,23 +245,29 @@ After **End patrol**, administrator credentials and console access continue. The
 
 The **Accounts** link shows the number waiting for approval. Select the banner above the table or **Review requests** on Overview to see only pending requests, oldest first. Choose **Review** to check the request number, signed PDF and possible matches. Verify the ID in person before approving. Approving or denying a request in this view keeps the queue open. **Show all** returns to the full list. The count and banner disappear when the queue is empty.
 
+Leave **Status → Pending** selected during enrollment. While visible, the page checks for changes every 10 seconds and keeps your filters, search, sort order and scroll position. An empty queue fills automatically. An unchanged queue skips usage calculations and page rendering. When approved accounts are visible, balances are checked about once per minute. Close an open review or editor to resume updates. Save any hidden edits or select **Discard hidden edits**. Without JavaScript, use **Review requests** and reload for new arrivals.
+
 **Possible duplicate** marks a pending request whose first and last names match an active account, a suspended account or another pending request this patrol. Both requests in a pending pair are flagged. The count is the number of flagged requests. Select it to [review just those requests](duplicate-review.png). The warning names the matching username and status. **Review** compares the full names and account numbers, including any additional matches. Check the ID before deciding which request to keep. Use **Different person with the same name** only for verified namesakes.
 
 On large rosters the directory loads controls when you open a row. With more than 12 current matches or more than 12 previous identities, use **Compare all matches and review** to open the full comparison for that request. Without JavaScript, the **Review request** and **Manage account** links load the selected row.
 
 Middle names can be omitted or different. Matching also ignores accents, capitalization and word order. A match alone cannot establish identity. Test accounts only match test accounts. Returning crew without a current account remain available for relinking and do not count as duplicates.
 
-Search by name or username, combine the status and allowance filters, or select a column heading to sort. Select it again to reverse the order. Usage combines uploads and downloads for the current billing cycle. **Manage** opens the selected account's allowance, status and recovery options. Signed copies are available in the expanded row. Approvals and allowance changes preserve your filters, search and sort order. When issuing a password setup code, give the code to the verified user before closing the dialog.
+Search by name, username or account number. Enter `#32` for just that number, or `32` to include names and usernames containing those digits. You can combine the status and allowance filters, or select a column heading to sort. Select it again to reverse the order. Usage combines uploads and downloads for the current billing cycle. **Manage** opens the selected account's allowance, status and recovery options. Signed copies are available in the expanded row. Approvals and allowance changes preserve your filters, search and sort order. When issuing a password setup code, give the code to the verified user before closing the dialog.
 
 New crew accounts start on **Standard**. Administrators start each patrol on **Unlimited**. Under **Manage → Allowance**, only **Custom** shows the **Custom GB** field. Choose the allowance and select **Save allowance**. Upgrades keep each account’s saved allowance.
 
 ### Denying, suspending and deleting accounts
 
-- **Deny request** immediately removes a pending login from the roster and frees its username. An applicant who tries again receives a new request number and signs again.
-- **Suspend account** preserves the username, allowance and identity. Choose **Restore account** to let the person sign in again. Use suspension for temporary restrictions.
-- **Manage → Delete account** permanently removes an active or suspended crew login. Enter the exact username and your current administrator password. The username becomes available for a new registration. Administrator-linked accounts have separate access controls under **Administrators**.
+- **Deny request** removes a pending application. Someone who reapplies gets a new request number and signs again.
+- **Manage → Delete account** removes an active or suspended crew account. Enter the exact username and your current administrator password. Administrator-linked accounts have separate controls under **Administrators**.
+- **Suspend account** prevents sign-in while keeping the account, its allowance, usage and signed agreements. Choose **Restore account** to allow sign-in again.
 
-These actions sign out the account, cancel setup codes and release device registrations. In quota mode the controller withdraws access on its next pass. Monitor only still lets devices use the internet. Deleting a login preserves the billing ledger, identity, audit trail and signed agreements. The original account number distinguishes historical records if a username is reused. Find signed PDFs under **Patrol → Current signed agreements** until closure. When a deleted user returns, verify their ID and select their existing identity to carry forward this cycle’s usage. Only select **Different person with the same name** for a verified namesake.
+All three actions end sessions, cancel setup codes and release device registrations. In **Enforce quotas** the controller withdraws the account’s access on its next pass. **Monitor only** still lets devices use the internet.
+
+**Deny and Delete are permanent.** Both free the username and remove the login, application, all its signatures and PDFs, device ownership and associated handoff warnings. An audit entry records the administrator's action without naming the removed member. Monitoring and billing history stay intact. Eligible unassigned traffic can still match a hardware MAC under the usual rules. Previously assigned usage stays counted once. Reusing a username does not transfer another account’s bill.
+
+Upgrading to version 0.20 applies this cleanup to all previously denied requests and previously deleted crew accounts in the open patrol, including accounts that once had approval. A replacement account keeps its own signed agreements. Closed patrol archives, downloaded copies and existing backups are unchanged.
 
 ## Assigning earlier usage
 
@@ -290,7 +303,7 @@ Open **Patrol archives** and download the ZIP to a protected location. Compare i
 
 ## Export current signed agreements
 
-The console export contains one PDF per current signed version and an `index.csv` with acceptance and approval data and SHA-256 hashes. It includes signed records from the open patrol, including denied requests and deleted accounts. Use a private directory on the appliance for a manual export. The archive is **unencrypted**. This example uses a unique output directory and only publishes the ZIP after success.
+The console export contains one PDF per current signed version and an `index.csv` with acceptance and approval data and SHA-256 hashes. It includes the open patrol’s pending, active and suspended accounts with signed agreements. Use a private directory on the appliance for a manual export. The archive is **unencrypted**. This example uses a unique output directory and only publishes the ZIP after success.
 
 ```sh
 (

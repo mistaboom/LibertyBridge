@@ -20,8 +20,8 @@ CREATE TABLE IF NOT EXISTS accounts (
     custom_bytes INTEGER CHECK(custom_bytes>=0),
     UNIQUE(patrol,username), UNIQUE(patrol,person)
 );
--- Live usernames and person slots are reusable. Signed records and device
--- history still belong to their original request number, never its successor.
+-- Legacy removals and anonymous references required by the monitoring ledger.
+-- A new registration can never inherit an old account number.
 CREATE TABLE IF NOT EXISTS account_removals (
     account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
     username TEXT NOT NULL, person INTEGER REFERENCES people,
@@ -74,6 +74,8 @@ CREATE TABLE IF NOT EXISTS usage (
 );
 -- Cycle totals can be read without looking up every ledger row by rowid.
 CREATE INDEX IF NOT EXISTS usage_timeline ON usage(stamp,uploaded,downloaded);
+-- Check device references on removal without scanning every patrol's readings.
+CREATE INDEX IF NOT EXISTS usage_device ON usage(device);
 CREATE TABLE IF NOT EXISTS admin_people (
     username TEXT PRIMARY KEY COLLATE NOCASE REFERENCES administrators(username),
     person INTEGER UNIQUE NOT NULL REFERENCES people

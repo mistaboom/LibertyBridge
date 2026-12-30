@@ -289,6 +289,13 @@ class PortalTests(PortalCase):
         self.post(self.admin,"/admin/address-policy",401,hardware_only="0",previous="1")
         self.post(self.admin,"/admin/address-policy","/admin/network?saved=1",hardware_only="0",previous="1",password=PASSWORD)
         self.assertFalse(self.row("SELECT hardware_only FROM traffic_settings")[0])
+        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="delete", previous="active",
+                  confirm="morgan", removal="erase-agreements", password=PASSWORD)
+        alerts = self.get(self.admin, "/admin/alerts").text
+        self.assertIn("example.org", alerts)
+        self.assertIn("<b>Former member</b>", alerts)
+        self.assertNotIn("morgan", alerts.lower())
+        self.assertNotIn("<small>None</small>", alerts)
 
     def test_data_guides_are_local_and_keep_both_iphone_checks_visible(self):
         page = self.get(self.member, "/tips").text
@@ -722,6 +729,7 @@ class PortalTests(PortalCase):
             REVIEWED,
             id=second,
             action="deny",
+            removal="erase-agreements",
             return_status="pending&extra=1",
         )
         page = self.get(self.admin, queue).text
@@ -775,7 +783,8 @@ class PortalTests(PortalCase):
         self.assertNotIn("Already active as morgan", page)
         self.assertIsNone(self.approve(second, 409))
         self.post(
-            self.admin, "/admin/review", saved, id=second, action="deny", return_status="duplicates"
+            self.admin, "/admin/review", saved, id=second, action="deny",
+            removal="erase-agreements", return_status="duplicates"
         )
         page = self.get(self.admin, queue).text
         self.assertIn("1 account pending approval", page)
@@ -784,13 +793,15 @@ class PortalTests(PortalCase):
 
     def test_denial_removes_credentials_and_sessions(self):
         uid = self.join(self.member, method="drawn", drawn=DRAWING)
-        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="deny")
+        self.post(self.admin, "/admin/review", 409, id=uid, action="deny")
+        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="deny", removal="erase-agreements")
         self.assertIsNone(self.session(self.member))
         self.get(self.member, "/dashboard", "/")
         self.post(self.member, "/login", 401, username="morgan", password=PASSWORD)
-        self.assertIsNone(self.row("SELECT password_hash FROM accounts WHERE id=?", uid)[0])
+        self.assertIsNone(self.row("SELECT * FROM accounts WHERE id=?", uid))
+        self.get(self.admin, f"/record/{uid}/1.pdf", 404)
         self.assertNotIn(f'data-id="{uid}"', self.get(self.admin, "/admin/people").text)
-        self.approve(uid, 409)
+        self.post(self.admin, "/admin/review", 404, id=uid, action="approve", verified="yes")
         again = self.join(self.member)
         self.assertGreater(again, uid)
         self.assertEqual(self.row("SELECT status FROM accounts WHERE id=?", again)[0], "pending")
@@ -803,17 +814,22 @@ class PortalTests(PortalCase):
         form = {"id": uid, "action": "delete", "previous": "active", "confirm": "morgan"}
         self.post(self.member, path, 403, **form)
         self.post(self.admin, path, 403, csrf="invalid", **form)
+        stale = self.post(self.admin, path, 409, password=PASSWORD, **form)
+        self.assertIn("Suspend account", stale.text)
+        self.assertIn("signed agreements", stale.text)
+        form["removal"] = "erase-agreements"
         retry = self.post(self.admin, path, 401, **form).text
         self.assertIn('id="delete-error"', retry)
         self.assertIn('value="morgan"', retry)
         self.assertIsNotNone(self.session(self.member))
         self.post(self.admin, path, REVIEWED, action="suspend", id=uid)
         self.post(self.admin, path, 409, password=PASSWORD, **form)
-        self.post(self.admin, path, REVIEWED, password=PASSWORD, **(form | {"previous": "suspended"}))
-        self.post(self.admin, path, 409, password=PASSWORD, **(form | {"previous": "suspended"}))
-        self.assertNotIn(f'data-id="{uid}"', self.get(self.admin, "/admin/people").text)
-        self.assertIn('id="close-patrol"', self.get(self.admin, "/admin/patrol").text)
         self.assertEqual(self.get(self.admin, f"/record/{uid}/1.pdf").content, pdf)
+        self.post(self.admin, path, REVIEWED, password=PASSWORD, **(form | {"previous": "suspended"}))
+        self.post(self.admin, path, 404, password=PASSWORD, **(form | {"previous": "suspended"}))
+        self.assertNotIn(f'data-id="{uid}"', self.get(self.admin, "/admin/people").text)
+        self.assertNotIn(f'/record/{uid}/', self.get(self.admin, "/admin/patrol").text)
+        self.get(self.admin, f"/record/{uid}/1.pdf", 404)
 
     def linked_crew(self, peer=("192.168.3.12", 2345), mac="00:00:5e:00:53:01", **profile):
         client = self.browser(client=peer)
@@ -879,6 +895,32 @@ class PortalTests(PortalCase):
         self.post(owner, "/device", 404, id=device, action="resume")
         self.post(other, "/device", location, **fields)
         self.assertNotEqual(self.row("SELECT device FROM manual_devices")[0], device)
+
+    def test_manual_device_reused_after_account_deletion_needs_fresh_observation(self):
+        from libertybridge import manual_devices
+
+        owner = self.linked_crew()
+        other = self.linked_crew(
+            ("192.168.3.13", 2346), "00:00:5e:00:53:02",
+            username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers",
+        )
+        link = (4, "00:00:5e:00:53:ab", "192.168.3.20")
+        form = dict(action="add", name="Console", mac=link[1])
+        self.post(owner, "/device", "/dashboard?devices=1#devices", **form)
+        with state.database() as db:
+            watched = manual_devices.watch(db)
+            device = db.execute("SELECT device FROM manual_devices").fetchone()[0]
+        self.post(self.admin, "/admin/review", REVIEWED, id=self.session(owner)["account"],
+                  action="delete", previous="active", confirm="morgan", removal="erase-agreements",
+                  password=PASSWORD)
+        self.post(other, "/device", "/dashboard?devices=1#devices", **form)
+        with state.database(write=True) as db:
+            self.assertEqual(db.execute("SELECT device FROM manual_devices").fetchone()[0], device)
+            policy = traffic.policy(db)
+            fresh = manual_devices.match(db, watched, {link}, *policy)
+            self.assertNotIn(link, traffic.bindings(db, state.config(db), *policy))
+            manual_devices.match(db, fresh, {link}, *policy)
+            self.assertIn(link, traffic.bindings(db, state.config(db), *policy))
 
     def test_manual_device_validation_and_reserved_addresses(self):
         client = self.linked_crew()
@@ -1812,11 +1854,81 @@ class DeviceOwnershipTests(PortalCase):
         applicant = self.browser(self.laptop)
         uid = self.join(applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
         self.observe()
-        self.get(first, "/dashboard", "/")
+        self.get(first, "/dashboard")
         self.assertIn("Pending approval", self.get(applicant, "/dashboard").text)
+        self.observe()
         self.check_access({self.phone: self.member})
+        self.assertEqual(self.row("SELECT device FROM device_owners WHERE mac=?", self.laptop[1])[0],
+                         self.session(first)["device"])
+        self.assertIsNone(self.row("SELECT 1 FROM device_conflicts"))
         self.approve(uid)
+        self.observe()
+        self.get(first, "/dashboard", "/")
         self.check_access({self.phone: self.member, self.laptop: applicant})
+        self.assertEqual(self.row("SELECT new_account FROM device_conflicts WHERE kind='owner'")[0], uid)
+
+    def test_approval_after_observation_expires_needs_a_fresh_status_check(self):
+        applicant = self.browser(self.laptop)
+        uid = self.join(applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.observe()
+        self.assertIsNone(self.row("SELECT 1 FROM device_owners WHERE mac=?", self.laptop[1]))
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_requests SET created=0")
+        self.approve(uid)
+        self.observe()
+        self.check_access({self.phone: self.member})
+        self.get(applicant, "/dashboard")
+        self.observe()
+        self.check_access({self.phone: self.member, self.laptop: applicant})
+
+    def test_check_status_replaces_a_queued_peer_on_a_new_connection(self):
+        applicant = self.browser(self.laptop)
+        uid = self.join(applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.observe()
+        self.approve(uid)
+        # Same browser session and IP, new port and network adapter. The old
+        # endpoint is still recent, so an IP-only retry would link the wrong MAC.
+        adapter = (*self.tablet[:2], self.laptop[2])
+        current = self.browser(adapter)
+        current.cookies.update(applicant.cookies)
+        self.get(current, "/dashboard")
+        self.observe()
+        self.check_access({self.phone: self.member, adapter: current})
+        self.assertIsNone(self.row("SELECT 1 FROM device_owners WHERE mac=?", self.laptop[1]))
+
+    def test_pending_signout_cannot_release_another_account(self):
+        first = self.sign_in("morgan")
+        applicant = self.browser(self.laptop)
+        self.join(applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.post(applicant, "/logout", "/")
+        self.assertIsNone(self.row("SELECT 1 FROM device_signouts"))
+        self.observe()
+        self.check_access({self.phone: self.member, self.laptop: first})
+        self.assertIsNone(self.row("SELECT 1 FROM device_conflicts"))
+
+    def test_denied_application_and_retry_on_same_device_do_not_conflict(self):
+        applicant = self.browser(self.laptop)
+        fields = {"username": "tom", "first_name": "Tom", "last_name": "Rivers", "typed": "Tom Rivers"}
+        uid = self.join(applicant, **fields)
+        self.observe()
+        self.post(self.admin, "/admin/review", REVIEWED, action="deny", id=uid, removal="erase-agreements")
+        self.get(applicant, "/")
+        retry = self.join(applicant, **fields)
+        self.assertGreater(retry, uid)
+        self.observe()
+        self.approve(retry)
+        self.observe()
+        self.check_access({self.phone: self.member, self.laptop: applicant})
+        self.assertIsNone(self.row("SELECT 1 FROM device_conflicts"))
+
+    def test_newer_verified_owner_is_not_disconnected_by_a_pending_retry(self):
+        applicant = self.browser(self.laptop)
+        self.join(applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.observe()
+        owner = self.sign_in("morgan")
+        self.observe()
+        self.check_access({self.phone: self.member, self.laptop: owner})
+        self.assertIsNone(self.row("SELECT 1 FROM device_conflicts"))
 
     def test_administrator_sign_out_keeps_other_management_devices(self):
         self.get(self.admin, "/dashboard")
@@ -1840,7 +1952,8 @@ class DeviceOwnershipTests(PortalCase):
             db.execute("UPDATE sessions SET expires=0 WHERE session_hash=?", (original["session_hash"],))
         self.get(returning, "/")
         intervening = self.browser(self.laptop)
-        self.join(intervening, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.approve(self.join(intervening, username="tom", first_name="Tom",
+                               last_name="Rivers", typed="Tom Rivers"))
         self.sign_in("morgan", returning)
         self.get(intervening, "/dashboard", "/")
         self.check_access({self.phone: self.member, self.laptop: returning})
@@ -1849,7 +1962,8 @@ class DeviceOwnershipTests(PortalCase):
 
     def test_delayed_browser_cannot_undo_a_newer_login_even_after_a_refresh(self):
         older = self.browser(self.laptop)
-        self.join(older, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.approve(self.join(older, username="tom", first_name="Tom",
+                               last_name="Rivers", typed="Tom Rivers"))
         endpoint, attachment = self.peers.popitem()
         newer = self.sign_in("morgan")
         with state.database(write=True) as db:
@@ -1863,7 +1977,8 @@ class DeviceOwnershipTests(PortalCase):
 
     def test_old_signout_observed_after_new_login_cannot_disconnect_the_new_owner(self):
         first = self.browser(self.laptop)
-        self.join(first, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.approve(self.join(first, username="tom", first_name="Tom",
+                               last_name="Rivers", typed="Tom Rivers"))
         self.post(first, "/logout", "/")
         endpoint, attachment = self.peers.popitem()
         newer = self.sign_in("morgan")
@@ -1900,7 +2015,8 @@ class DeviceOwnershipTests(PortalCase):
     def test_reused_ip_does_not_merge_unrelated_devices_or_end_their_sessions(self):
         laptop = self.sign_in("morgan")
         other = self.browser((*self.tablet[:2], self.laptop[2]))
-        self.join(other, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers")
+        self.approve(self.join(other, username="tom", first_name="Tom",
+                               last_name="Rivers", typed="Tom Rivers"))
         self.observe()
         self.assertIsNotNone(self.session(laptop))
         self.assertIsNone(self.row("SELECT 1 FROM device_conflicts WHERE kind='owner'"))

@@ -40,7 +40,7 @@ class DirectoryTests(unittest.TestCase):
             session=dict(operator="tester", csrf="form"),
         )
         return web.admin_page(
-            self.db, SimpleNamespace(query_params=query), context, "admin/people"
+            self.db, SimpleNamespace(query_params=query, headers={}), context, "admin/people"
         ).body.decode()
 
     def test_directory_matches_one_account_queries_at_every_allowance(self):

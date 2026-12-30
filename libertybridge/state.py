@@ -202,9 +202,7 @@ def init():
                 db.execute("ALTER TABLE traffic_state ADD COLUMN last_unsupported INTEGER NOT NULL DEFAULT 0")
             db.execute("PRAGMA user_version=14")
         if db.execute("PRAGMA user_version").fetchone()[0] < 15:
-            from . import accounts
-
-            accounts.migrate_denials(db)
+            # The v17 migration handles denials from both sides of v15.
             db.execute("PRAGMA user_version=15")
         if db.execute("PRAGMA user_version").fetchone()[0] < 16:
             columns = {row[1] for row in db.execute("PRAGMA table_info(device_conflicts)")}
@@ -218,6 +216,11 @@ def init():
             db.execute("""INSERT OR IGNORE INTO device_owners(vlan,mac,device,seq)
                           SELECT vlan,mac,device,seq FROM traffic_links JOIN device_signins USING(device)""")
             db.execute("PRAGMA user_version=16")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 17:
+            from . import account_removal
+
+            account_removal.migrate(db)
+            db.execute("PRAGMA user_version=17")
         if legacy:
             from .patrols import migrate_archives
 

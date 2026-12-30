@@ -24,7 +24,8 @@ def remove(db, device):
     db.execute("""INSERT OR REPLACE INTO device_signouts
                   SELECT r.device,r.address,r.port,r.created,s.seq,(SELECT max(seq) FROM device_signins)
                   FROM traffic_requests r JOIN device_signins s USING(device)
-                  WHERE r.device=? AND NOT EXISTS (
+                  JOIN devices d ON d.id=r.device JOIN accounts a ON a.id=d.account
+                  WHERE r.device=? AND a.status='active' AND NOT EXISTS (
                       SELECT 1 FROM device_owners WHERE device=r.device AND released<seq)""",
                (device,))
     _revoke(db, device)
@@ -35,6 +36,17 @@ def _owner(db, vlan, mac):
         """SELECT o.*,d.account FROM device_owners o JOIN devices d ON d.id=o.device
            WHERE o.vlan=? AND o.mac=?""", (vlan, mac)
     ).fetchone()
+
+
+def pending(db, request, vlan, mac):
+    """Withhold a shared device's grant without transferring its ownership."""
+    owner = _owner(db, vlan, mac)
+    if owner and request["seq"] <= owner["seq"]:
+        return False
+    # A pending application cannot consume the prior owner's allowance.
+    # Keep their registration and sessions so they can rematch after denial.
+    db.execute("DELETE FROM traffic_links WHERE vlan=? AND mac=?", (vlan, mac))
+    return True
 
 
 def _remember(db, device, vlan, mac, seq, released):

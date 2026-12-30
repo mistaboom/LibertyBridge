@@ -54,12 +54,13 @@ def register(db, account, browser, address, form):
 
 def watch(db):
     """Watch only requested MACs. Snapshot the registration before each poll."""
-    return {mac: (vlan, device) for mac, vlan, device in db.execute(
-        "SELECT mac,vlan,device FROM manual_devices"
+    # A device ID can be reused after deletion. Account IDs never repeat.
+    return {mac: (vlan, device, account) for mac, vlan, device, account in db.execute(
+        "SELECT m.mac,m.vlan,m.device,d.account FROM manual_devices m JOIN devices d ON d.id=m.device"
     )}
 
 
-def match(db, previous, attachments, networks, bypass):
+def match(db, previous, attachments, networks, bypass, *, pending=()):
     """Resolve LAN ingress after accounting and direct browser matches.
 
     A new owner must wait for a new observation. One registration can follow
@@ -69,9 +70,10 @@ def match(db, previous, attachments, networks, bypass):
     addresses = defaultdict(set)
     seen = Counter()
     for vlan, mac, address in attachments:
-        if mac not in current or current[mac] != previous.get(mac) or mac in bypass:
+        if (mac not in current or current[mac] != previous.get(mac)
+                or mac in bypass or (vlan, mac) in pending):
             continue
-        scope, device = current[mac]
+        scope, device, _ = current[mac]
         ip = ip_address(address)
         if vlan != scope or ip.version != 4 or not traffic.client_address(address, networks):
             continue

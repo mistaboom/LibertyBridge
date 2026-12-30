@@ -7,6 +7,7 @@ import time
 from dataclasses import dataclass
 from decimal import Decimal
 
+from . import account_removal
 from .agreements import render_pdf, validate_signature
 from .billing import GB, TB
 from .identity import (
@@ -309,37 +310,6 @@ def request_matches(members):
     return result
 
 
-def _revoke_access(db, uid):
-    """Sign out all clients and release pending and confirmed network registrations."""
-    db.execute("DELETE FROM password_setup WHERE account=?", (uid,))
-    db.execute("DELETE FROM sessions WHERE account=?", (uid,))
-    db.execute("UPDATE sessions SET device=NULL WHERE device IN (SELECT id FROM devices WHERE account=?)", (uid,))
-    db.execute("DELETE FROM traffic_requests WHERE device IN (SELECT id FROM devices WHERE account=?)", (uid,))
-    # The revocation trigger also releases manual devices and traffic links.
-    db.execute("UPDATE devices SET revoked=1 WHERE account=?", (uid,))
-
-
-def _remove(db, uid, reason, stamp):
-    """Delete the login while preserving immutable receipt and ledger references."""
-    _revoke_access(db, uid)
-    db.execute("DELETE FROM usage_reviews WHERE account=?", (uid,))
-    db.execute("""INSERT INTO account_removals(account,username,person,reason,removed_at)
-                  SELECT id,username,person,?,? FROM accounts WHERE id=?""", (reason, stamp, uid))
-    # ':' is outside the registration alphabet. No future account can match
-    # these historical keys or inherit access through an old browser cookie.
-    db.execute("UPDATE devices SET browser_key='removed:'||id WHERE account=?", (uid,))
-    db.execute("""UPDATE accounts SET status='archived',username='removed:'||id,
-                  person=NULL,password_hash=NULL WHERE id=?""", (uid,))
-
-
-def migrate_denials(db):
-    """Release names held by old denials without inventing a date or changing closed patrols."""
-    denied = db.execute("""SELECT id FROM accounts WHERE patrol=(SELECT patrol FROM settings)
-                           AND administrator IS NULL AND status='denied'""").fetchall()
-    for row in denied:
-        _remove(db, row["id"], "denied", None)
-
-
 def review(db, cfg, operator, f):
     a = db.execute(
         "SELECT * FROM accounts WHERE id=? AND patrol=?", (f.get("id"), cfg["patrol"])
@@ -386,7 +356,9 @@ def review(db, cfg, operator, f):
             check(state in ("active", "suspended") and state == f.get("previous"),
                   "Account state changed. Refresh this page.", 409)
             check(f.get("confirm") == a["username"], "Type the exact username to confirm deletion.")
-        _remove(db, uid, "denied" if action == "deny" else "deleted", now())
+        account_removal.erase(db, uid)
+        audit(db, operator, "Denied crew request" if action == "deny" else "Deleted crew account")
+        return
     elif action in ("suspend", "restore"):
         previous, after = {
             "suspend": ("active", "suspended"),
@@ -395,7 +367,7 @@ def review(db, cfg, operator, f):
         check(state == previous, "Account state changed. Refresh this page.", 409)
         db.execute("UPDATE accounts SET status=? WHERE id=?", (after, uid))
         if action == "suspend":
-            _revoke_access(db, uid)
+            account_removal.revoke_access(db, uid)
     elif action == "quota":
         check(state in ("active", "suspended"), "Select an approved account.")
         mode = f.get("mode")

@@ -156,7 +156,7 @@ def _observe_ports(ports, stop):
                     return
                 networks, bypass = traffic.policy(db)
                 ports.validate(networks)
-                traffic.match_peers(db, source.peers(), networks, bypass)
+                pending = traffic.match_peers(db, source.peers(), networks, bypass)
                 # Discovery evidence is optional. Never roll back service
                 # labels or authenticated links if its temporary cache fails.
                 db.execute("SAVEPOINT discovery")
@@ -168,7 +168,7 @@ def _observe_ports(ports, stop):
                 finally:
                     db.execute("RELEASE discovery")
                 inbox.observe(db, source.attachments, watch_macs, networks)
-                watched = manual_devices.match(db, watched, source.attachments, networks, bypass)
+                watched = manual_devices.match(db, watched, source.attachments, networks, bypass, pending=pending)
                 watch_macs = inbox.watch_macs(db, watched, bypass)
                 owners = traffic.bindings(db, fresh, networks, bypass)
                 cfg = fresh

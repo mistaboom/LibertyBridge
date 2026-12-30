@@ -165,6 +165,28 @@ class AccountingTests(unittest.TestCase):
             self.assertCountEqual(traffic.allowed(db, cfg, *self.policy), [browser, console])
             self.assertEqual(traffic.policy(db), self.policy)
 
+    def test_pending_registration_withholds_manual_grant_without_revoking_registration(self):
+        from libertybridge import accounts
+
+        console = (7, "00:00:5e:00:53:4a", "10.0.0.71")
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            self.add_manual(db, console[1])
+            watched = manual_devices.watch(db)
+            manual_devices.match(db, watched, {console}, *self.policy)
+            self.assertIn(console, traffic.allowed(db, cfg, *self.policy))
+            applicant = accounts.insert_pending(db, cfg, {
+                "username": "new", "first_name": "Alex", "last_name": "Example",
+            }, None)
+            device = accounts.bind_browser(db, applicant["id"], "browser", "Tablet")
+            client = (console[2], 12345)
+            traffic.queue_peer(db, device, client)
+            pending = traffic.match_peers(db, {client: console[:2]}, *self.policy)
+            manual_devices.match(db, watched, {console}, *self.policy, pending=pending)
+            self.assertEqual(list(traffic.allowed(db, cfg, *self.policy)), [DEVICE])
+            self.assertEqual(manual_devices.watch(db), watched)
+            self.assertIsNone(db.execute("SELECT 1 FROM device_conflicts").fetchone())
+
     def test_manual_dhcp_and_browser_precedence(self):
         mac = "00:00:00:00:00:4a"
         old, new = (7, mac, "10.0.0.3"), (7, mac, "10.0.0.4")
@@ -214,7 +236,7 @@ class AccountingTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 16)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 17)
             self.assertEqual(db.execute("SELECT * FROM acceptance").fetchone(), receipt)
             self.assertEqual(list(traffic.allowed(db, state.config(db), *self.policy)), [DEVICE])
             self.assertFalse(manual_devices.watch(db))
@@ -522,7 +544,7 @@ class AccountingTests(unittest.TestCase):
         state.init()
         with state.database(write=True) as db:
             cfg = state.config(db)
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 16)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 17)
             self.assertEqual(attribution.usage_month(db, cfg, 1)[0].key, "example.org")
             live_meter.record(db, cfg, {(*DEVICE, "site"): (3, 5)}, *self.policy, self.owners)
             live_meter.sites(db, cfg, {(DEVICE, "example.org"): (3, 5)}, self.owners)

@@ -237,21 +237,24 @@ def queue_peer(db, device, client, *, authenticated=True):
 
 
 def match_peers(db, peers, networks, bypass):
-    """A direct HTTPS flow must have been seen on the client-facing interface."""
+    """Match direct HTTPS flows and return links waiting on account approval."""
     now = int(time.time())
     for table in ("traffic_requests", "device_signouts"):
         db.execute(f"DELETE FROM {table} WHERE created NOT BETWEEN ? AND ?", (now-PEER_SECONDS, now))
     db.execute("""DELETE FROM traffic_links WHERE device IN
                   (SELECT id FROM devices WHERE revoked=1)""")
     rows = db.execute(
-        """SELECT r.device,r.address,r.port,d.account,coalesce(s.seq,0) AS seq,NULL AS released
-           FROM traffic_requests r JOIN devices d ON d.id=r.device
-           LEFT JOIN device_signins s ON s.device=r.device WHERE d.revoked=0
+        """SELECT r.device,r.address,r.port,d.account,a.status,coalesce(s.seq,0) AS seq,NULL AS released
+           FROM traffic_requests r JOIN devices d ON d.id=r.device JOIN accounts a ON a.id=d.account
+           LEFT JOIN device_signins s ON s.device=r.device
+           WHERE d.revoked=0 AND a.status IN ('pending','active')
            UNION ALL
-           SELECT r.device,r.address,r.port,d.account,r.seq,r.released
-           FROM device_signouts r JOIN devices d ON d.id=r.device
+           SELECT r.device,r.address,r.port,d.account,a.status,r.seq,r.released
+           FROM device_signouts r JOIN devices d ON d.id=r.device JOIN accounts a ON a.id=d.account
+           WHERE a.status='active'
            ORDER BY seq"""
     ).fetchall()
+    pending = set()
     for row in rows:
         address = row["address"]
         peer = peers.get((address, row["port"]))
@@ -260,6 +263,12 @@ def match_peers(db, peers, networks, bypass):
         vlan, mac = peer
         mac = canonical_mac(mac).lower()
         if not 0 <= vlan <= 4094:
+            continue
+        if row["status"] == "pending":
+            # Keep only the short-lived authenticated endpoint. Approval can
+            # match it while still fresh; later, Check status queues a new one.
+            if device_ownership.pending(db, row, vlan, mac):
+                pending.add((vlan, mac))
             continue
         table = "traffic_requests" if row["released"] is None else "device_signouts"
         # An earlier match in this transaction may have revoked this request.
@@ -273,6 +282,7 @@ def match_peers(db, peers, networks, bypass):
         from . import unassigned
 
         unassigned.linked(db, device, vlan, mac)
+    return pending
 
 
 def bindings(db, cfg, networks, bypass, *, attachment=None):

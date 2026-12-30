@@ -1,7 +1,7 @@
 """Shared administrator inbox. Current work is derived from its source of truth.
 
-Observing or reviewing an event cannot change a grant, bypass, registration,
-balance or account status.
+Observation and acknowledgment leave access unchanged. An explicit removal
+can revoke current registrations, never historical usage or network policy.
 """
 
 import logging
@@ -10,7 +10,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from . import state, traffic, usage_warnings
+from . import device_ownership, state, traffic, usage_warnings
 from .identity import check
 
 LOG = logging.getLogger("libertybridge.inbox")
@@ -112,13 +112,70 @@ def owner_change(db, vlan, mac, previous, current, *, late=False):
     state.audit(db, "bridge", f"{event} from account #{previous} to account #{current}")
 
 
+def _registrations(db):
+    """Group current registrations by MAC, including other VLANs and manual entries.
+
+    An IP change can displace a traffic link while the registration still
+    exists. A released owner is historical and cannot be selected for removal.
+    """
+    grouped = defaultdict(list)
+    for row in db.execute(
+        """WITH registrations AS (
+              SELECT device,vlan,mac FROM device_owners WHERE released<seq
+              UNION SELECT device,vlan,mac FROM traffic_links
+              UNION SELECT device,vlan,mac FROM manual_devices)
+           SELECT r.mac,r.vlan,r.device,d.account,d.name,d.paused,s.seq,
+                  a.full_name,a.username,l.device IS NOT NULL AS linked
+           FROM registrations r JOIN devices d ON d.id=r.device
+           JOIN accounts a ON a.id=d.account
+           LEFT JOIN device_signins s ON s.device=r.device
+           LEFT JOIN traffic_links l USING(device,vlan,mac)
+           WHERE d.revoked=0 AND a.status='active' AND a.patrol=(SELECT patrol FROM settings)
+           ORDER BY r.mac,r.vlan,r.device"""
+    ):
+        grouped[row["mac"]].append(row)
+    return grouped
+
+
+def _snapshot(conflict, registrations):
+    # A re-login, replacement or move to another VLAN invalidates the whole
+    # choice, including "all". Never use the form to choose a MAC or network.
+    return state.digest(str((conflict["id"], conflict["first_seen"], conflict["mac"],
+                             [tuple(row) for row in registrations])))
+
+
 def review(db, operator, form):
+    """Recheck the event and any removal targets under the caller's write lock."""
+    stale = "This conflict changed or was already reviewed. Refresh the inbox."
+    action = form.get("action", "review")
+    check(action in ("review", "keep", "remove"), "Choose a conflict action.")
+    targets = []
+    if action != "review":
+        event = db.execute(
+            """SELECT * FROM device_conflicts WHERE id=? AND first_seen=? AND reviewed=0
+               AND kind='owner' AND last_seen>=?""",
+            (form.get("id"), form.get("first_seen"),
+             (datetime.fromisoformat(state.now()) - RETENTION).isoformat()),
+        ).fetchone()
+        check(event, stale, 409)
+        registrations = _registrations(db)[event["mac"]]
+        check(registrations and form.get("snapshot") == _snapshot(event, registrations), stale, 409)
+        if action == "remove":
+            target = form.get("target")
+            targets = [r for r in registrations if target in ("all", str(r["device"]))]
+            check(targets, "Choose a current registration or all accounts.")
+            check(form.get("confirm") == "yes", "Confirm removal of the selected device registrations.")
     changed = db.execute(
         """UPDATE device_conflicts SET reviewed=1
            WHERE id=? AND first_seen=? AND reviewed=0""", (form.get("id"), form.get("first_seen"))
     )
-    check(changed.rowcount == 1, "This conflict changed or was already reviewed. Refresh the inbox.", 409)
-    state.audit(db, operator, "Reviewed a device conflict")
+    check(changed.rowcount == 1, stale, 409)
+    for target in targets:
+        device_ownership.remove(db, target["device"])
+        state.audit(db, operator, f"Removed device #{target['device']} from account #{target['account']} "
+                    "after a device conflict")
+    if not targets:
+        state.audit(db, operator, "Reviewed a device conflict")
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,18 +208,22 @@ def _conflicts(db, cfg, info, pending, members):
            ON p.category='infrastructure' AND p.address=upper(c.mac)
            WHERE c.reviewed=0 AND c.last_seen>=? ORDER BY c.last_seen DESC, c.id DESC""",
         ((cfg["as_of"] - RETENTION).isoformat(),),
-    )
+    ).fetchall()
+    if not rows:
+        return
+    people = {member["id"]: member for member in members}
+    active = _registrations(db)
     issues = []
     for row in rows:
-        reason = REASONS[row["kind"]]
-        if row["kind"] == "owner" and row["previous_account"] is not None:
-            reason += f" Latest change from account #{row['previous_account']} to account #{row['new_account']}."
-        issues.append(dict(row, reason=reason))
-    if issues:
-        return Notice(f"{len(issues)} device conflict{'s' if len(issues) != 1 else ''}",
-                      "Check the network and registration before acting. Shared adapters, servers and "
-                      "address changes can produce these warnings. Review leaves access unchanged.",
-                      "/admin/network", "Review network", conflicts=tuple(issues))
+        registrations = active[row["mac"]]
+        current = next((r for r in registrations if r["vlan"] == row["vlan"]), None)
+        issues.append(dict(row, reason=REASONS[row["kind"]], private=traffic.local_address(row["mac"]),
+                           previous=people.get(row["previous_account"]), latest=people.get(row["new_account"]),
+                           current=current, registrations=registrations, snapshot=_snapshot(row, registrations)))
+    return Notice(f"{len(issues)} device conflict{'s' if len(issues) != 1 else ''}",
+                  "Shared adapters and address changes can trigger warnings. Check the current "
+                  "registrations before removing a device.",
+                  "/admin/network", "Review network", conflicts=tuple(issues))
 
 
 def _usage(db, cfg, members):

@@ -23,6 +23,7 @@
     </div>
     <div>
       {% if event.username %}<b>{{event.full_name|admin_name}}</b><small>{{event.username}} · {{event.name}} · #{{event.account}}</small>
+      {% elif event.account is not none %}<b>Former member</b>
       {% else %}<b>Unassigned</b><small>{{event.address}}</small>{% endif %}
     </div>
     <div><b>{{event.downloaded|volume}} down</b><small>{{{'tls':'TLS server name','http':'HTTP host','udp':'DNS + QUIC estimate'}[event.evidence]}}</small></div>

@@ -10,6 +10,11 @@ function cloneRowControls(panel) {
     const content = document.getElementById(link.dataset.rowTemplate).content.cloneNode(true);
     for (const input of content.querySelectorAll('[data-row-value]')) {
         input.value = data[input.dataset.rowValue] ?? '';
+        // A discard must reset to this account's values, never the template's.
+        if (input.options) {
+            const selected = input.value;
+            for (const option of input.options) option.defaultSelected = option.value === selected;
+        } else input.defaultValue = input.value;
     }
     for (const label of content.querySelectorAll('[data-row-text]')) {
         label.textContent = data[label.dataset.rowText];
@@ -33,8 +38,17 @@ function showRowControls(panel) {
     form.noValidate = false;
 }
 
+function editedField(input) {
+    if (input.type === 'checkbox') return input.checked !== input.defaultChecked;
+    if (input.options) {
+        const initial = [...input.options].find(option => option.defaultSelected) || input.options[0];
+        return input.value !== initial.value;
+    }
+    return input.validity.badInput || input.value !== input.defaultValue;
+}
+
 // Each tbody keeps a record and its forms together through sorting and filtering.
-function setupTable(root, previous) {
+function setupTable(root, previous, background = false) {
     const tools = root.querySelector('.table-tools');
     if (!tools.hidden) return;
     const table = root.querySelector('table');
@@ -42,12 +56,34 @@ function setupTable(root, previous) {
     const search = tools.querySelector('[data-query]');
     const filters = Array.from(tools.querySelectorAll('[data-filter]'));
     const fields = root.dataset.searchFields.split(' ');
+    const searchId = root.hasAttribute('data-search-id');
     const searchText = new Map(rows.map(row => [
         row, fields.map(field => row.dataset[field]).join(' ').toUpperCase()
     ]));
     const count = root.querySelector('[data-count]');
     const reset = root.querySelector('[data-reset]');
     const empty = root.querySelector('[data-empty]');
+    const drafts = root.querySelector('[data-drafts]');
+    const hiddenDrafts = '[data-row][hidden] [data-draft], .expanded[hidden] [data-draft]';
+    function checkDrafts() {
+        if (drafts) drafts.hidden = !table.querySelector(hiddenDrafts);
+    }
+    if (drafts) {
+        table.addEventListener('input', event => {
+            const form = event.target.form;
+            if (!form) return;
+            const fields = form.querySelectorAll('input:not([type=hidden]),select');
+            form.toggleAttribute('data-draft', [...fields].some(editedField));
+        });
+        drafts.querySelector('[data-discard]').onclick = () => {
+            for (const form of table.querySelectorAll(hiddenDrafts)) {
+                form.reset();
+                form.querySelector('[data-row-value=quota]')?.dispatchEvent(new Event('change'));
+                form.removeAttribute('data-draft');
+            }
+            checkDrafts();
+        };
+    }
 
     // Carry over the view only. Row contents and form values come from the server.
     const expanded = new Map();
@@ -74,7 +110,8 @@ function setupTable(root, previous) {
         let visible = 0;
         for (const row of rows) {
             const text = searchText.get(row);
-            const hidden = !terms.every(term => text.includes(term)) ||
+            const hidden = !terms.every(term => text.includes(term) ||
+                (searchId && (term === row.dataset.id || term === '#' + row.dataset.id))) ||
                 !criteria.every(([key, value]) => row.dataset[key] === value);
             if (hidden !== row.hidden) row.hidden = hidden;
             if (!hidden) visible++;
@@ -87,6 +124,7 @@ function setupTable(root, previous) {
             empty.textContent = message || empty.dataset.default;
         }
         reset.hidden = !terms.length && !selected.length;
+        checkDrafts();
     }
 
     function sortRows(button, direction) {
@@ -121,7 +159,7 @@ function setupTable(root, previous) {
     for (const button of table.querySelectorAll('[data-expand]')) {
         const panel = document.getElementById(button.getAttribute('aria-controls'));
         const row = panel.closest('tbody');
-        panel.hidden = row.hidden || !(expanded.has(panel.id) || row.hasAttribute('data-expanded'));
+        panel.hidden = row.hidden || !(expanded.has(panel.id) || (!background && row.hasAttribute('data-expanded')));
         if (!panel.hidden) {
             showRowControls(panel);
             const details = panel.querySelector('details');
@@ -137,6 +175,7 @@ function setupTable(root, previous) {
         if (panel.hidden) showRowControls(panel);
         panel.hidden = !panel.hidden;
         button.setAttribute('aria-expanded', String(!panel.hidden));
+        checkDrafts();
     });
     for (const button of table.querySelectorAll('[data-sort]')) {
         button.disabled = false;
@@ -163,9 +202,20 @@ function setupTable(root, previous) {
 
 document.querySelectorAll('[data-table]').forEach(root => setupTable(root));
 document.addEventListener('lb:updated', event => {
-    const {previous, current} = event.detail;
+    const {previous, current, focused, background} = event.detail;
     const root = current.querySelector('[data-table]');
     if (!root) return;
     const newFilter = event.detail.switching && !root.querySelector('[data-expanded]');
-    setupTable(root, newFilter ? null : previous.querySelector('[data-table]'));
+    setupTable(root, newFilter ? null : previous.querySelector('[data-table]'), background);
+    if (!focused) return;
+    if (focused.matches('[data-query]')) {
+        const search = root.querySelector('[data-query]');
+        search.focus({preventScroll: true});
+        search.setSelectionRange(focused.selectionStart, focused.selectionEnd);
+    } else {
+        const selector = focused.matches('[data-filter]') ? `[data-filter][name="${focused.name}"]` :
+            focused.matches('[data-sort]') ? `[data-sort="${focused.dataset.sort}"]` :
+            `[data-expand][aria-controls="${focused.getAttribute('aria-controls')}"]`;
+        root.querySelector(selector)?.focus({preventScroll: true});
+    }
 });

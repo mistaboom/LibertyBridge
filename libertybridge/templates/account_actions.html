@@ -35,7 +35,8 @@
 {% for p in a.prior %}<option value="{{p.id}}" {% if p.username %}disabled{% endif %}>Identity #{{p.id}} · {{p.full_name|admin_name}} · {{'Suspended as '~p.username if p.status=='suspended' else 'Already active as '~p.username if p.username else 'Returning crew'}}</option>{% endfor %}
 <option value="new">Different person with the same name</option></select></label>{% endif %}
 {% if a.signed %}<label class="check"><input required type="checkbox" name="verified" value="yes">{{"I reviewed this simulated request." if a.is_sample else "I checked the name on the ID and verified the request number in person."}}</label>{% else %}<small>Needs an updated signature.</small>{% endif %}
-<small>Denying this request removes the login and frees the username <b data-row-text="username">{{a.username}}</b>.</small>
+<input type="hidden" name="removal" value="erase-agreements">
+<small>Denying this request permanently deletes the application and its signed agreements, and frees the username <b data-row-text="username">{{a.username}}</b>. Monitoring history stays on file.</small>
 <div class="actions">{% if a.signed %}<button name="action" value="approve">Approve</button>{% endif %}<button name="action" value="deny" class="link warning" formnovalidate>Deny request</button></div></form>
 {% endmacro %}
 
@@ -61,7 +62,8 @@
   <form class="stack" method="post" action="/admin/review" data-saved="Crew account deleted" data-clear-password>
     {{action("delete")}}{{account_id(a)}}
     <input type="hidden" name="previous" value="{{a.status}}" data-row-value="status">
-    <p>Deleting this account permanently removes the login and signs out its devices. Signed receipts and billing history stay on file. Only suspension is reversible.</p>
+    <input type="hidden" name="removal" value="erase-agreements">
+    <p class="warning">This permanently deletes the account, its signed agreements and device registrations. Monitoring history stays on file. To deny access and keep the account and agreements, use <strong>Suspend account</strong> instead.</p>
     <div class="grid">
       <label>Type <b data-row-text="username">{{a.username}}</b> exactly to confirm
         <input name="confirm" autocomplete="off" autocapitalize="none" spellcheck="false"

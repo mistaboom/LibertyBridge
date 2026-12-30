@@ -27,7 +27,7 @@ For an offline installation, bring the trusted installer, `libertybridge.json` a
 
 ## Update behavior
 
-An upgrade retains the database, previous signatures, service directory, vessel and plan settings, local TLS files and host network configuration. The updater takes a verified local database snapshot before replacing the application. The web portal restarts briefly.
+An upgrade retains the database, current accounts and their signatures, service directory, vessel and plan settings, local TLS files and host network configuration. **Version 0.20** permanently removes agreements and profiles for previously denied and deleted crew in the open patrol. [Review the removal rules](operations.md#denying-suspending-and-deleting-accounts) before updating. The updater takes a verified local database snapshot before replacing the application. The web portal restarts briefly.
 
 | Installation or confirmed mode | Expected impact |
 | --- | --- |

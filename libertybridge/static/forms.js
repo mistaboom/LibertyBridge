@@ -77,6 +77,33 @@
         dialog.showModal();
     }
 
+    // A filter may keep focus for the whole shift. Don't let that stop a queue
+    // from updating, but leave open reviews, edits and confirmations alone.
+    function busy(region) {
+        if (!region) return false;
+        const active = document.activeElement;
+        return region.querySelector("[aria-busy], :active, [data-draft]") ||
+            [...region.querySelectorAll(".form-result")].some(result => !result.closest("[hidden]")) ||
+            region.querySelector(region.dataset.directoryRevision ?
+                "[data-row]:not([hidden]) [data-expand][aria-expanded=true]" : "details[open]") ||
+            (region.contains(active) && !active.matches("[data-filter], [data-query], [data-sort], [data-expand]"));
+    }
+
+    let lastBalances = Date.now();
+    function pollHeaders(region) {
+        const headers = {};
+        if (region.dataset.directoryRevision) {
+            headers["X-Directory-Revision"] = region.dataset.directoryRevision;
+            // Only check balances once per minute, and only for visible accounts
+            // with usage. Waiting applicants have no personal traffic to check.
+            if (Date.now() - lastBalances >= 60000 &&
+                region.querySelector('[data-row]:not([hidden]):not([data-status="pending"])')) {
+                headers["X-Balance-Revision"] = region.dataset.balanceRevision;
+            }
+        }
+        return headers;
+    }
+
     // Only replace named regions from a fresh, same-origin GET. Leave drafts in
     // other panels alone and give complex controls a chance to restore their state.
     async function refresh(form, target, signal, background = false) {
@@ -85,22 +112,24 @@
             location.assign(target);
             return;
         }
-        const response = await fetch(target, {signal, mode: "same-origin", cache: "no-store"});
+        const headers = background ? pollHeaders(region) : {};
+        const response = await fetch(target, {signal, mode: "same-origin", cache: "no-store", headers});
         if (response.redirected) {
             if (!background) location.assign(response.url);
             return;
         }
         if (!response.ok) throw Error("Refresh failed");
+        if (headers["X-Balance-Revision"]) lastBalances = Date.now();
+        if (response.status === 204) return;
         const doc = new DOMParser().parseFromString(await response.text(), "text/html");
         const switching = form.hasAttribute("data-switch");
         const replacements = region.dataset.refresh.split(" ").map(id => ({
-            switching,
+            switching, background,
             previous: document.getElementById(id), current: doc.getElementById(id)
         }));
         // A newer save can finish before an older background response arrives.
         if (background && (!region.isConnected || saving || document.hidden ||
-            replacements.some(({previous}) => previous?.contains(document.activeElement) ||
-                previous?.querySelector(".form-result, [aria-busy], :active")))) return;
+            replacements.some(({previous}) => busy(previous)))) return;
         if (doc.querySelector("[name=csrf]")?.value !== document.querySelector("[name=csrf]")?.value ||
             replacements.some(({previous, current}) => !previous || !current)) {
             // A changed session or agreement can replace the dashboard itself.
@@ -111,14 +140,21 @@
         const anchor = form.closest("[id]") || region;
         const top = anchor.getBoundingClientRect().top;
         const hadFocus = form.contains(document.activeElement);
+        const scroll = window.scrollY;
         for (const detail of replacements) {
             const {previous, current} = detail;
             if (background && previous.isEqualNode(current)) continue;
             if (previous.matches("details[open]")) current.open = true;
+            if (background && previous.contains(document.activeElement)) {
+                detail.focused = document.activeElement;
+            }
             previous.replaceWith(current);
             document.dispatchEvent(new CustomEvent("lb:updated", {detail}));
         }
-        if (background) return;
+        if (background) {
+            if (window.scrollY !== scroll) window.scrollTo(0, scroll);
+            return;
+        }
         if (switching) history.replaceState(null, "", target);
         document.querySelector("[data-saved-banner]")?.remove();
         if (form.isConnected && form.hasAttribute("data-reset-on-save")) form.reset();
@@ -140,12 +176,14 @@
         refresh(region, new URL(location.href), undefined, true).catch(() => {});
     });
 
-    // Shared queues can change in another administrator's session. Refresh
-    // only the named read-only regions, never the settings draft alongside.
-    if (document.querySelector("[data-poll]")) {
+    // Poll only named regions. Recheck for drafts when the response arrives.
+    const interval = document.querySelector("[data-poll]")?.dataset.poll;
+    if (interval !== undefined) {
+        let polling = false;
         setInterval(async () => {
             const region = document.querySelector("[data-poll]");
-            if (document.hidden || saving || !region) return;
+            if (document.hidden || saving || polling || !region || busy(region)) return;
+            polling = true;
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), 8000);
             try {
@@ -154,8 +192,9 @@
                 // Keep the last view and the manual refresh link until the next poll.
             } finally {
                 clearTimeout(timer);
+                polling = false;
             }
-        }, 15000);
+        }, Number(interval) || 15000);
     }
 
     function clearPasswords(region) {

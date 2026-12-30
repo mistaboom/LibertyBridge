@@ -398,6 +398,19 @@ def request_update(db, operator, form, info):
     state.audit(db, operator, f"Requested LibertyBridge {version} installation ({mode})")
 
 
+def directory_revision(db, cfg, members):
+    """Detect roster, allowance and signature changes without scanning usage or reading PDFs."""
+    signed = [tuple(row) for row in db.execute(
+        """SELECT account,version FROM acceptance JOIN crew_accounts ON id=account
+           WHERE patrol=? ORDER BY account,version""", (cfg["patrol"],)
+    )]
+    return digest(repr((cfg["patrol"], cfg["start"], cfg["plan"], cfg["terms"]["version"], members, signed)))
+
+
+def balance_revision(usage):
+    return digest(repr(sorted((uid, used) for uid, used in usage.items() if used)))
+
+
 def admin_page(db, req, ctx, path):
     section = path.removeprefix("admin/") if path != "admin" else "overview"
     check(section in ADMIN_PAGES, "Page not found.", 404)
@@ -449,12 +462,20 @@ def admin_page(db, req, ctx, path):
     ]
     pending = [a for a in members if a["status"] == "pending"]
     if section == "people":
+        revision = directory_revision(db, cfg, members)
+        if req.headers.get("x-directory-revision") == revision:
+            # Most polls, including the Pending queue, need no ledger reads.
+            balances = req.headers.get("x-balance-revision")
+            if not balances or balances == balance_revision(accounts.cycle_usage(db, cfg)):
+                return Response(status_code=204)
         matches = accounts.directory_details(db, cfg, members)
         # Review links also work without client-side filtering.
         reviewing = review_filter(req.query_params.get("status"))
         ctx.update(
             reviewing=reviewing,
             matches=matches,
+            directory_revision=revision,
+            balance_revision=balance_revision({a["id"]: a["balance"]["used"] for a in members}),
             expanded_account=ctx.get("delete_id", req.query_params.get("account", "")),
         )
         if reviewing:
@@ -566,10 +587,13 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                 traffic.queue_peer(db, device, req.client)
         ctx.update(session=s, user=a)
     if path == "dashboard" and not post and CREW_HOST and a and s["device"] and ctx["traffic"]["available"]:
-        # A session from before commissioning may never have been observed.
+        # A newly approved browser may check status from a different connection.
+        # Never let a queued request for an older endpoint block a fresh match.
         if not db.execute("""SELECT 1 FROM traffic_links WHERE device=? AND address=?
-                             UNION ALL SELECT 1 FROM traffic_requests WHERE device=? AND created>?""",
-                          (s["device"], req.client.host, s["device"], time.time()-traffic.PEER_SECONDS)).fetchone():
+                             UNION ALL SELECT 1 FROM traffic_requests
+                             WHERE device=? AND address=? AND port=? AND created>?""",
+                          (s["device"], req.client.host, s["device"], req.client.host,
+                           req.client.port, time.time()-traffic.PEER_SECONDS)).fetchone():
             if readonly:
                 raise NeedsWrite
             traffic.queue_peer(db, s["device"], req.client, authenticated=False)
@@ -640,6 +664,8 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                 if inline(req):
                     raise
                 ctx.update(status_code=exc.status, review_error=exc.message)
+                if form.get("action") == "remove" and exc.status == 400:
+                    ctx.update(remove_conflict=form.get("id"), remove_target=form.get("target"))
                 return admin_page(db, req, ctx, "admin/inbox")
             return redirect("/admin/inbox?saved=1")
         if path == "admin/updates":
@@ -738,6 +764,10 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
         if path == "admin/review":
             deleting = form.get("action") == "delete"
             try:
+                if form.get("action") in ("deny", "delete"):
+                    # Old open forms promised that signed agreements would be retained.
+                    check(form.get("removal") == "erase-agreements",
+                          "Removal now deletes signed agreements. Reload Accounts before continuing.", 409)
                 if deleting:
                     verify_operator(db, op, form)
                 accounts.review(db, cfg, op, form)

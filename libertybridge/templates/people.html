@@ -4,7 +4,8 @@
 {% set duplicates_only = reviewing == 'duplicates' %}
 {% set shown = matches|length if duplicates_only else pending|length if reviewing else members|length %}
 {% set no_matches = "No pending requests match another current account." %}
-<div id="directory-region" data-refresh="directory-region admin-tabs">
+<div id="directory-region" data-refresh="directory-region admin-tabs" data-poll="10000"
+     data-directory-revision="{{directory_revision}}" data-balance-revision="{{balance_revision}}">
 {% if pending %}
 <a data-switch class="pending-banner" href="/admin/people?status=pending">
   <strong>{{pending|length}} account{{'' if pending|length == 1 else 's'}} pending approval</strong>
@@ -12,7 +13,7 @@
 </a>
 {% endif %}
 
-<section class="panel directory" data-table data-search-fields="name username" aria-label="Current patrol accounts">
+<section class="panel directory" data-table data-search-fields="name username" data-search-id aria-label="Current patrol accounts">
   {# Another administrator may have removed the account while this form was open. #}
   {% if delete_error is defined %}
     {% set target = members|selectattr('id', 'equalto', delete_id|int)|first %}
@@ -21,7 +22,7 @@
     {% endif %}
   {% endif %}
   <div class="table-tools" hidden>
-    {{search("Search accounts", "Name or username")}}
+    {{search("Search accounts", "Name, username or #number")}}
     <label>Status
       <select name="status" data-filter autocomplete="off">
         <option value="">All statuses</option>
@@ -48,6 +49,10 @@
     </a>
     {% endif %}
     <a href="/admin/people" data-reset data-switch {% if not reviewing %}hidden{% endif %}>Show all</a>
+  </div>
+  <div class="line" data-drafts hidden>
+    <small role="status">Updates paused for unsaved changes in hidden rows.</small>
+    <button type="button" class="link" data-discard>Discard hidden edits</button>
   </div>
   <table class="data-table" aria-label="Accounts">
     <thead><tr>

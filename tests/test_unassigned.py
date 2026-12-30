@@ -130,8 +130,10 @@ class UnassignedTests(unittest.TestCase):
         self.links()
         self.settle()
         self.assertEqual(self.report().crew, 0)
+        self.assertIsNone(self.db.execute("SELECT account FROM unassigned_devices").fetchone()[0])
         self.db.execute("UPDATE accounts SET status='active' WHERE id=1")
         self.db.execute("DELETE FROM acceptance WHERE account=1")
+        traffic.match_peers(self.db, {(IP, 54321): (7, MAC)}, *traffic.policy(self.db))
         self.settle()
         self.assertEqual(self.report().crew, 0)
         self.db.execute("INSERT INTO acceptance VALUES(1,1,?,'typed','Test User 1',NULL)",

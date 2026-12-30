@@ -165,7 +165,9 @@ summary{display:list-item;cursor:pointer;color:var(--sea);padding:6px 0}
  .service-row>.actions button{font-size:14px}
 }
 
-.archive-detail{flex-basis:100%;min-width:0}.archive-detail form{max-width:36rem}.archive-detail code{overflow-wrap:anywhere}.row[hidden]{display:none}
+.archive-detail,.conflict-resolution{flex-basis:100%;min-width:0}
+.archive-detail form,.conflict-resolution form{max-width:36rem}
+.archive-detail code{overflow-wrap:anywhere}.row[hidden]{display:none}
 
 .pending-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px;border:1px solid var(--line);background:var(--soft);padding:15px 21px;border-radius:14px}
 .pending-banner strong{color:var(--ink)}
