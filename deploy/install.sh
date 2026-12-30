@@ -53,6 +53,26 @@ if getent passwd libertybridge >/dev/null; then
 else
     /usr/sbin/useradd --system --user-group --home-dir /var/lib/libertybridge --no-create-home --shell /usr/sbin/nologin libertybridge
 fi
+# Allow both portal services to submit public list URLs without giving the
+# downloader access to their private state or changing existing unit files.
+queue=/var/lib/libertybridge-policy-requests
+if [[ -L $queue || ( -e $queue && ! -d $queue ) ]]; then
+    echo "Review the policy request directory before installation." >&2
+    exit 1
+fi
+queue_files=()
+for item in libertybridge-catalog.path libertybridge{,-crew}.service.d/policy-requests.conf; do
+    dest=/etc/systemd/system/$item
+    if [[ -L ${dest%/*} || -L $dest ]] || { [[ -e $dest ]] && ! cmp -s "deploy/${item##*/}" "$dest"; }; then
+        echo "Review the customized policy unit: $item" >&2
+        exit 1
+    fi
+    if [[ ! -e $dest ]]; then queue_files+=("$dest"); fi
+done
+if [[ ! -d $queue ]]; then install -d -m 0750 -o libertybridge -g libertybridge "$queue"; fi
+for dest in "${queue_files[@]}"; do
+    install -D -m 0644 "deploy/${dest##*/}" "$dest"
+done
 release=$(mktemp -d "$base/release.XXXXXXXX")
 chmod 0755 "$release"
 for file in libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql libertybridge/templates/*.html libertybridge/static/*; do
@@ -72,6 +92,12 @@ if ! "$app_only"; then
     systemctl daemon-reload
     systemctl enable --now libertybridge-network.socket
     systemctl enable libertybridge.service libertybridge-backup.timer
+elif (( ${#queue_files[@]} )); then
+    systemctl daemon-reload
+    if [[ -f /etc/libertybridge-ports/lan-enabled ]] && systemctl is-enabled --quiet libertybridge-catalog.timer; then
+        systemctl enable --now libertybridge-catalog.path
+        systemctl start --no-block libertybridge-catalog.service
+    fi
 fi
 systemctl restart libertybridge.service
 for _ in {1..30}; do

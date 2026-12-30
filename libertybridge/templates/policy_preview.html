@@ -1,0 +1,29 @@
+{% from "feedback.html" import feedback %}
+{% macro domains(value) -%}
+  {{'{:,}'.format(value) if value is not none else '—'}}
+{%- endmacro %}
+<div data-policy-coverage>
+  {% if policy_error %}
+    {% call feedback('Check this policy', 'policy-error') %}{{policy_error}}{% endcall %}
+  {% elif coverage %}
+    <div class="line">
+      {% if coverage.count is none %}<strong>Coverage unavailable</strong>
+      {% else %}<strong>{{domains(coverage.count)}} {{'domain' if coverage.count==1 else 'domains'}} with this rule</strong>{% endif %}
+      <small>Any list · {{domains(coverage.any)}} &nbsp; All lists · {{domains(coverage.all)}}</small>
+    </div>
+    {% if coverage.message %}<small>{{coverage.message}}</small>{% endif %}
+    {% for source in coverage.sources %}
+      <div class="line policy-source"{% if source.count is none and not source.failed %} data-pending{% endif %}>
+        <span>{{source.name}}</span>
+        <small>
+          {% if source.failed %}<strong class="warning">Update failed</strong> · {% endif %}
+          {% if source.updated %}Updated {{source.updated|date(plan.zone)}} · {% endif %}
+          {% if source.count is not none %}{{domains(source.count)}} domain{{'' if source.count==1 else 's'}}
+          {% else %}Count unavailable{% endif %}
+        </small>
+      </div>
+    {% endfor %}
+  {% else %}
+    <small>Choose a list, paste a public list URL or enter domains to preview coverage.</small>
+  {% endif %}
+</div>

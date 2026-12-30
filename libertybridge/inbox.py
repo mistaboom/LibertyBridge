@@ -248,7 +248,7 @@ def _policy(db, cfg, info, pending, members):
     message = (f"Showing the latest {POLICY_BATCH}. " if size > POLICY_BATCH else "")
     message += ("Downloads are grouped in 15-minute windows. Background apps and embedded content "
                 "can trigger alerts. A match cannot establish what someone viewed. "
-                "Review clears the alert for everyone. New activity reopens it.")
+                "Marking it reviewed clears the alert for all administrators. New activity reopens it.")
     return Notice(title, message, "/admin/alerts?history=1#policy-history", "View history",
                   policy=tuple(events[:POLICY_BATCH]))
 

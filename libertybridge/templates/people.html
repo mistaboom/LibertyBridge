@@ -1,14 +1,10 @@
 {% from "feedback.html" import feedback %}
 {% from "identity.html" import identity_fields, confirm_operator, password_fields %}
 {% from "account_actions.html" import account_actions, controls, deletion_feedback with context %}
-{% from "table.html" import search, column, expand, details %}
+{% from "table.html" import directory_heading, search, column, expand, details %}
 {% set profile = profile|default({}) %}
-<div class="accounts-heading">
-  <h1>{{heading}}</h1>
-  <details id="manual-account"{% if name_error is defined or add_error is defined %} open{% endif %}>
-    <summary class="button" aria-label="Add account"><span aria-hidden="true">+</span> Account</summary>
+{% call directory_heading(heading, "Account", "manual-account", name_error is defined or add_error is defined) %}
     {# With scripts off, the server validates only the selected role's fields. #}
-    <div class="panel stack">
       <form method="post" action="/admin/setup" class="stack" data-add-account novalidate
             data-refresh="directory-region admin-tabs" data-reset-on-save data-clear-password>
         {{action("add")}}
@@ -28,9 +24,7 @@
         {% endif %}
         <div class="actions"><button>Add account</button></div>
       </form>
-    </div>
-  </details>
-</div>
+{% endcall %}
 {% set duplicates_only = reviewing == 'duplicates' %}
 {% set shown = matches|length if duplicates_only else pending|length if reviewing else members|length %}
 {% set no_matches = "No pending requests match another current account." %}

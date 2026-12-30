@@ -223,6 +223,7 @@ else
     /usr/sbin/useradd --system --gid libertybridge --no-create-home --home-dir /var/lib/libertybridge-catalog --shell /usr/sbin/nologin libertybridge-catalog
 fi
 units=(libertybridge-monitor.service libertybridge-controller.service libertybridge-catalog.timer)
+cmp deploy/libertybridge-catalog.path /etc/systemd/system/libertybridge-catalog.path
 for file in "${units[@]}" libertybridge-catalog.service; do
     install -m 0644 "deploy/$file" /etc/systemd/system/
 done
@@ -232,9 +233,9 @@ wait_for_worker libertybridge-monitor.service capture
 systemctl restart libertybridge-controller.service
 wait_for_worker libertybridge-controller.service controller monitor
 verify_mode monitor
-systemctl enable "${units[@]}"
+systemctl enable "${units[@]}" libertybridge-catalog.path
 # On first commissioning the boot block needs a working, enabled controller
 # to lift it. Never arm it on the strength of an unverified network list.
 install_ports_hook
-systemctl start libertybridge-catalog.timer
+systemctl start libertybridge-catalog.timer libertybridge-catalog.path
 systemctl start --no-block libertybridge-catalog.service

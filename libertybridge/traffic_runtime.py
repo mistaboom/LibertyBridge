@@ -101,7 +101,7 @@ def observe(ports, stop):
 
 
 def _observe_ports(ports, stop):
-    from . import catalog, inbox
+    from . import inbox, policies, policy_index
 
     with state.database() as db:
         cfg = state.config(db)
@@ -111,7 +111,9 @@ def _observe_ports(ports, stop):
         owners = traffic.bindings(db, cfg, networks, bypass)
         watched = manual_devices.watch(db)
         watch_macs = inbox.watch_macs(db, watched, bypass)
-    index = catalog.Index()
+        configured = policies.read(db)
+        revision = policies.revision(db)
+    index = policy_index.Index(configured)
     next_check = time.monotonic() + 60
     source = Observer(ports.lan, ports.address, router=ports.router,
                       local_macs=(*ports.macs, ports.bridge_mac), buffered=True,
@@ -120,9 +122,6 @@ def _observe_ports(ports, stop):
     LOG.info("Metering started. Policy matches stay in the restricted local event log.")
     try:
         while not stop.is_set():
-            if time.monotonic() >= next_check:
-                index.refresh()
-                next_check = time.monotonic() + 60
             delay = _poll_delay(datetime.now(UTC), datetime.fromisoformat(cfg["end"]), checkpoint)
             source.watch_macs = watch_macs
             intervals = source.poll_billing(networks, delay)
@@ -172,6 +171,15 @@ def _observe_ports(ports, stop):
                 watch_macs = inbox.watch_macs(db, watched, bypass)
                 owners = traffic.bindings(db, fresh, networks, bypass)
                 cfg = fresh
+                current = policies.revision(db)
+                reload_lists = current != revision or time.monotonic() >= next_check
+                if reload_lists:
+                    configured = policies.read(db)
+            if reload_lists:
+                # Keep file checks and index loading outside the meter commit.
+                index.refresh(configured)
+                revision = current
+                next_check = time.monotonic() + 60
             last_drops, last_bad = source.drops, source.unsupported
             for interval in intervals:
                 for up, down in interval.readings.values():

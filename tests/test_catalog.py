@@ -8,12 +8,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from libertybridge import catalog, catalog_update as updater, policy_data
+from libertybridge import catalog, policy_data, policy_domains, policy_feeds
+from libertybridge import catalog_update as updater
 
 
 class CatalogTests(unittest.TestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(policy_feeds, "REQUEST", self.directory / "feeds.json"))
         self.path = self.directory / catalog.INDEX
         self.now = datetime.now(UTC)
         self.enterContext(patch.object(policy_data, "COUNTS", {"adult": 10, "gambling": 10}))
@@ -35,6 +37,11 @@ class CatalogTests(unittest.TestCase):
         index.refresh()
         self.assertEqual(index.match(b"cdn.a0.test"), ("adult", "a0.test"))
         self.assertEqual(index.match(b"swa.test"), ("unknown", ""))
+        # A single-list match remains available to less restrictive policies.
+        individual = policy_feeds.read(updater.LIVE["sw_a"], self.directory)
+        self.assertIn(policy_domains._digest(b"swa.test"), bytes(individual["data"]))
+        self.assertEqual(individual["updated"], self.now.isoformat())
+        self.assertFalse(individual["failed"])
         self.assertEqual(index.match(b"g1.test"), ("gambling", "g1.test"))
         fetch = Mock()
         self.assertTrue(updater.update(self.directory, fetch, self.now + timedelta(days=6)))

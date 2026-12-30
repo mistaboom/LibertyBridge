@@ -1,5 +1,6 @@
 """Exercise shared policy alerts with two independent administrators."""
 
+import json
 import re
 from unittest.mock import patch
 
@@ -24,8 +25,8 @@ class PolicyInboxTests(PortalCase):
             traffic.queue_peer(db, self.session(self.member)["device"], endpoint)
             traffic.match_peers(db, {endpoint: CLIENT[:2]}, *traffic.policy(db))
 
-    def activity(self, category, *, assigned=True):
-        site = category + ".test"
+    def activity(self, category, *, assigned=True, site=None):
+        site = site or category + ".test"
         with state.database(write=True) as db:
             cfg = state.config(db)
             owners = traffic.bindings(db, cfg, *traffic.policy(db)) if assigned else {}
@@ -34,7 +35,51 @@ class PolicyInboxTests(PortalCase):
 
     def review_form(self, page):
         fields = page.split('name="kind" value="policy">', 1)[1].split("</form>", 1)[0]
-        return dict(re.findall(r'name="(id|token)" value="([^"]+)"', fields), kind="policy")
+        return dict(re.findall(r'name="(id|token|confirm)" value="([^"]+)"', fields), kind="policy")
+
+    def test_custom_matches_share_one_alert_with_two_step_review_and_optional_note(self):
+        category = json.dumps([dict(name="Bets & games", lists=["Sports list", "Manual domains"], total=3),
+                               dict(name="Gaming", lists=["Curated"], total=1)])
+        self.activity(category, site="example.test")
+        page = self.get(self.admin, INBOX).text
+        self.assertEqual(page.count('name="kind" value="policy"'), 1)
+        self.assertIn("Bets &amp; games", page)
+        self.assertIn("2 of 3 lists matched · Sports list, Manual domains", page)
+        self.assertIn("Gaming", page)
+        self.assertIn("1 of 1 list matched · Curated", page)
+        self.assertIn(f'/admin/people?account={self.uid}#user-{self.uid}"><b>MORGAN STONE</b></a>', page)
+        self.assertIn(">Review</summary>", page)
+        self.assertIn(">Cancel</a>", page)
+        self.assertIn(">Mark reviewed for all admins</button>", page)
+        self.assertIn('maxlength="500"', page)
+        form = self.review_form(page)
+        self.assertEqual(form.pop("confirm"), "yes")
+        retry = self.post(self.admin, REVIEW, 400, **form, note="A <draft> note").text
+        self.assertIn('id="review-error"', retry)
+        self.assertIn("A &lt;draft&gt; note</textarea>", retry)
+        self.assertRegex(retry, r"<details[^>]* open>\s*<summary[^>]*>Review</summary>")
+        form["confirm"] = "yes"
+        retry = self.post(self.admin, REVIEW, 400, **form, note="x" * 501).text
+        self.assertIn("up to 500 characters", retry)
+        self.assertIn("x" * 501 + "</textarea>", retry)
+        self.assertIn("example.test", self.get(self.admin, INBOX).text)
+        note = "A <private> note"
+        self.post(self.admin, REVIEW, INBOX + "?saved=1", **form, note=note)
+        self.assertNotIn("example.test", self.get(self.admin, INBOX).text)
+        history = self.get(self.admin, HISTORY).text
+        self.assertIn("Reviewed by operator-test", history)
+        self.assertIn("A &lt;private&gt; note", history)
+        self.assertIn("Sports list", history)
+        self.assertNotIn(note, history)
+        self.assertNotIn("private&gt; note", self.get(self.member, "/dashboard").text)
+        self.activity(category, site="example.test")
+        reopened = self.get(self.admin, INBOX).text
+        self.assertIn("New activity since review", reopened)
+        self.assertIn("A &lt;private&gt; note", reopened)
+        self.post(self.admin, REVIEW, INBOX + "?saved=1", **self.review_form(reopened))
+        history = self.get(self.admin, HISTORY).text
+        self.assertEqual(history.count("Reviewed by operator-test"), 2)
+        self.assertIn("A &lt;private&gt; note", history)
 
     def test_shared_review_preserves_history_and_reopens_on_fresh_activity(self):
         with state.database(write=True) as db:

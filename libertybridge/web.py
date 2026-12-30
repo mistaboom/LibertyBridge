@@ -1,6 +1,7 @@
 """Local recovery and direct HTTPS portal. Neither listener forwards network traffic."""
 
 import asyncio
+import logging
 import os
 import re
 import secrets
@@ -43,7 +44,9 @@ from . import (
     manual_devices,
     pace,
     patrols,
+    policies,
     policy_events,
+    policy_index,
     portal_settings,
     reset_requests,
     settings,
@@ -65,6 +68,14 @@ from .state import HERE, digest
 @asynccontextmanager
 async def lifespan(app):
     state.init()
+    if not CREW_HOST and os.environ.get("LB_ENABLE_NETWORK") == "1":
+        # A restored database may refer to a different set of public feeds.
+        # Keep the portal usable even if the independent updater is offline.
+        with state.database(write=True) as db:
+            try:
+                policies.request(policies.read(db))
+            except Problem:
+                logging.getLogger(__name__).warning("Cannot synchronize policy list requests.")
     # Queue writes before taking a worker thread. Otherwise a burst of requests
     # can occupy every worker waiting on the same database lock.
     yield {
@@ -439,9 +450,17 @@ def admin_page(db, req, ctx, path):
         draft = terms.with_notice(current)
         ctx.update(offer_notice=current != draft,
                    draft_terms=draft if req.query_params.get("notice") == "1" else current)
-    if section == "inbox" and "warning_form" not in ctx:
-        ctx["warning_form"] = usage_warnings.read(db).form()
     if section == "alerts":
+        ctx.setdefault("warning_form", usage_warnings.read(db).form())
+        items = policies.read(db)
+        ctx.update(known=policies.KNOWN, policies=items, new_policy=policies.blank())
+        ctx.setdefault("policy_form", policies.blank())
+        ctx.setdefault("policy_delete", False)
+        ctx.setdefault("policy_open", False)
+        ctx.setdefault("policy_error", "")
+        ctx.setdefault("domain", "")
+        ctx.setdefault("test_error", "")
+        ctx.setdefault("test_results", [])
         ctx["catalog"] = catalog.status()
         ctx["alerts"] = policy_events.recent(db, cfg, limit=250)
         ctx["show_history"] = req.query_params.get("history") == "1"
@@ -509,9 +528,7 @@ def admin_page(db, req, ctx, path):
             "SELECT 1 FROM accounts WHERE patrol=? LIMIT 1", (cfg["patrol"],)
         ).fetchone() is not None
         ctx.update(archives=patrols.catalog(db), receipts=patrols.receipts(db, cfg["patrol"]))
-    return page(
-        "admin",
-        **ctx,
+    ctx.update(
         members=members,
         pending=pending,
         notices=inbox.notices(db, cfg, ctx["traffic"], len(pending), members),
@@ -525,6 +542,51 @@ def admin_page(db, req, ctx, path):
         policy=db.execute("SELECT * FROM policy ORDER BY category,id").fetchall(),
         saved=req.query_params.get("saved") == "1",
     )
+    if section == "alerts":
+        # All database rows are materialized. A large list merge must never
+        # hold a SQLite lock that delays the meter or controller.
+        if not db.total_changes:
+            db.commit()
+        for item in ctx["policies"]:
+            item["coverage"] = policy_index.Rule(item).coverage()
+    return page("admin", **ctx)
+
+
+def policy_action(db, req, operator, form, ctx):
+    action = form.get("action")
+    if action == "test":
+        ctx["domain"] = form.get("domain", "").strip()
+        try:
+            ctx["test_results"] = policy_index.test(policies.read(db), ctx["domain"])
+        except Problem as exc:
+            ctx.update(status_code=exc.status, test_error=exc.message)
+        return admin_page(db, req, ctx, "admin/alerts")
+    preview = action in ("preview", "fetch")
+    draft = policies.draft(form)
+    error = ""
+    try:
+        if not preview:
+            policies.change(db, operator, form)
+            return redirect("/admin/alerts?saved=1")
+        item = policies.validate(form, preview=True)
+        if action == "fetch" and item["urls"]:
+            queued = policies.request(policies.read(db), item["urls"].splitlines())
+            check(queued, "The list updater is unavailable on this installation. You can still save the policy.")
+        db.commit()  # Preview never writes application state.
+        draft["coverage"] = policy_index.Rule(item).coverage()
+    except Problem as exc:
+        if inline(req):
+            raise
+        ctx["status_code"] = exc.status
+        error = exc.message
+    if preview and req.headers.get("x-policy-preview") == "1":
+        return page("policy_preview", coverage=draft["coverage"], policy_error=error,
+                    plan=ctx["plan"], status_code=ctx.get("status_code", 200))
+    if action == "delete":
+        draft = next((p for p in policies.read(db) if p["id"] == draft["id"]), draft)
+        ctx["policy_delete"] = True
+    ctx.update(policy_open=True, policy_form=draft, policy_error=error)
+    return admin_page(db, req, ctx, "admin/alerts")
 
 
 def retry_name(db, req, ctx, form, error):
@@ -665,7 +727,9 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             return admin_page(db, req, ctx, path)
         if path in {"admin/traffic-mode", "admin/address-policy"}:
             verify_operator(db, op, form)
-        if path == "admin/inbox/settings":
+        if path == "admin/alerts":
+            return policy_action(db, req, op, form, ctx)
+        if path == "admin/alerts/usage":
             try:
                 usage_warnings.save(db, op, form)
             except Problem as exc:
@@ -674,8 +738,8 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                 draft = {key: form.get(key, "") for key in usage_warnings.read(db).form()}
                 ctx.update(status_code=exc.status, warning_error=exc.message,
                            warning_stale=exc.status == 409, warning_form=draft)
-                return admin_page(db, req, ctx, "admin/inbox")
-            return redirect("/admin/inbox?saved=1")
+                return admin_page(db, req, ctx, "admin/alerts")
+            return redirect("/admin/alerts?saved=1#warning-settings")
         if path == "admin/inbox/review":
             try:
                 if form.get("kind") == "policy":
@@ -688,6 +752,8 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                 if inline(req):
                     raise
                 ctx.update(status_code=exc.status, review_error=exc.message)
+                if form.get("kind") == "policy" and exc.status == 400:
+                    ctx.update(policy_retry=form.get("id"), policy_note=form.get("note", ""))
                 if form.get("action") == "remove" and exc.status == 400:
                     ctx.update(remove_conflict=form.get("id"), remove_target=form.get("target"))
                 return admin_page(db, req, ctx, "admin/inbox")

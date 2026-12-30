@@ -179,13 +179,14 @@ summary{display:list-item;cursor:pointer;color:var(--sea);padding:6px 0}
 .pending-banner>span{font-size:14px}
 .pending-banner:hover{background:var(--soft);text-decoration:none}
 .pending-banner:hover>span{text-decoration:underline}
-.accounts-heading{display:flow-root;margin-bottom:20px}
-.accounts-heading h1{float:left;line-height:var(--control-height);margin:0}
-.accounts-heading summary{display:flex;width:max-content;margin-left:auto}
-.accounts-heading summary::-webkit-details-marker{display:none}
-.accounts-heading summary span{font-size:20px;line-height:1}
-.accounts-heading [open] summary span{transform:rotate(45deg)}
-.accounts-heading .panel{clear:both}
+.panel+.pending-banner{margin-top:var(--panel-gap)}
+.directory-heading{display:flow-root;margin-bottom:20px}
+.directory-heading h1{float:left;line-height:var(--control-height);margin:0}
+.directory-heading>details>summary{display:flex;width:max-content;margin-left:auto}
+.directory-heading>details>summary::-webkit-details-marker{display:none}
+.directory-heading>details>summary span{font-size:20px;line-height:1}
+.directory-heading>details[open]>summary span{transform:rotate(45deg)}
+.directory-heading .panel{clear:both}
 
 /* Search, filters and sortable column headings */
 .table-tools{display:flex;flex-wrap:wrap;align-items:end;gap:16px}
@@ -422,4 +423,34 @@ form[aria-busy] button,[aria-busy].button{cursor:progress;opacity:.65}
  .admin-controls{order:1;width:100%;padding-bottom:12px}
  .admin-controls .button{flex:1;padding-inline:8px}
  .admin-controls+nav{margin-left:auto}
+}
+
+/* Policy editors share the Accounts table and its compact records. */
+.policy-summary>th{width:30%}
+.policy-summary small{font-size:12px;font-weight:500}
+[data-status=disabled] .policy-summary .tag{color:var(--muted);background:var(--mist)}
+.policy-editor>.pair .check{align-self:center;flex:none;margin-top:26px}
+.policy-editor fieldset.stack{gap:12px}
+.policy-editor fieldset.stack>legend{margin-bottom:4px}
+.policy-editor label+small{margin-top:5px}
+.policy-editor .grid>.check{align-self:start}
+.policy-coverage{border-block:1px solid var(--line);padding-block:14px}
+.policy-coverage h3{font-size:16px}
+.policy-coverage button{min-height:40px;padding:8px 12px;font-size:14px}
+[data-policy-preview]{margin-top:10px;font-size:14px}
+[data-policy-coverage]>small{margin-top:4px}
+.policy-source{border-top:1px solid var(--line);margin-top:10px;padding-top:10px}
+.policy-source small{font-variant-numeric:tabular-nums}
+@media(max-width:980px){
+ .policy-summary>th{width:auto}
+ .policy-summary .state{grid-column:2;grid-row:1;text-align:right}
+ .policy-summary .record-controls{grid-row:3 / span 2}
+ .policy-summary :is(.policy-rule,.numeric){grid-column:1;text-align:left}
+ .policy-summary .policy-lists::before{content:"Lists · ";color:var(--muted)}
+ .policy-summary .policy-domains::before{content:"Domains · ";color:var(--muted)}
+}
+@media(max-width:500px){
+ .policy-editor>.pair{align-items:start;flex-direction:column}
+ .policy-editor>.pair>label{width:100%;flex:none}
+ .policy-editor>.pair .check{margin-top:0}
 }

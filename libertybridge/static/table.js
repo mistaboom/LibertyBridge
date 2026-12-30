@@ -99,7 +99,7 @@ function setupTable(root, previous, background = false) {
         table.addEventListener('input', event => {
             const form = event.target.form;
             if (!form) return;
-            const fields = form.querySelectorAll('input:not([type=hidden]),select');
+            const fields = form.querySelectorAll('input:not([type=hidden]),select,textarea');
             form.toggleAttribute('data-draft', [...fields].some(editedField));
         });
         drafts.querySelector('[data-discard]').onclick = () => {
@@ -198,6 +198,8 @@ function setupTable(root, previous, background = false) {
         button.setAttribute('aria-expanded', String(!panel.hidden));
         button.hidden = false;
     }
+    // Refreshed tables may retain drafts in collapsed editors.
+    checkDrafts();
     table.addEventListener('click', event => {
         const button = event.target.closest('[data-expand]');
         if (!button) return;

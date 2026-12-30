@@ -22,6 +22,7 @@ PRODUCT = re.compile(
     r"|templates/[\w-]+\.html|static/[\w-]+\.(?:js|css|svg))"
     r"|deploy/(?:apply-release\.sh|enable-monitor\.sh|install(?:-updater)?\.sh|setup\.sh"
     r"|libertybridge|bridge/ports|tls/configure-lan\.sh|release-signing\.pub"
+    r"|libertybridge-catalog\.path|policy-requests\.conf"
     r"|libertybridge(?:-[a-z-]+@?)?\.(?:service|socket|timer))",
     re.ASCII,
 )
@@ -91,6 +92,7 @@ def build(output, tag):
         release.stage(stage, fields, key, output)
         for required in ("deploy/setup.sh", "deploy/apply-release.sh", "deploy/install-updater.sh",
                          "libertybridge/schema.sql", "libertybridge/update_service.py",
+                         "deploy/libertybridge-catalog.path", "deploy/policy-requests.conf",
                          "deploy/libertybridge-update.socket", "deploy/libertybridge-update@.service"):
             if not (stage / required).is_file():
                 raise ValueError("Missing release input.")

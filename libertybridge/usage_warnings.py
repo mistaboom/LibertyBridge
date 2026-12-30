@@ -31,7 +31,7 @@ def read(db):
 def save(db, operator, form):
     current = read(db)
     check(form.get("previous") == str(current.revision),
-          "Another administrator changed these settings. Reload the inbox before editing.", 409)
+          "Another administrator changed these settings. Reload the policy settings before editing.", 409)
     check(all(field in form for field in ("percent", "rapid_gb", "minutes")),
           "Check the allowance, data amount and time window.")
     percent, amount, minutes = (form[key].strip() for key in ("percent", "rapid_gb", "minutes"))

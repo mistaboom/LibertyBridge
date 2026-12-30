@@ -206,6 +206,18 @@
         if (event.target.matches("details:not([open])")) clearPasswords(event.target);
     }, true);
 
+    document.addEventListener("click", event => {
+        const cancel = event.target.closest("a[data-cancel-review]");
+        if (!cancel) return;
+        event.preventDefault();
+        const panel = cancel.closest("details");
+        const form = panel.querySelector("form");
+        clearResult(form);
+        form.reset();
+        panel.open = false;
+        panel.querySelector("summary").focus();
+    });
+
     function edited(event) {
         const form = event.target.form;
         if (!form) return;

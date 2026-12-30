@@ -232,6 +232,12 @@ def init():
                           WHERE patrol=(SELECT patrol FROM settings) AND status='active'
                           AND administrator IN (SELECT username FROM administrators WHERE enabled=0)""")
             db.execute("PRAGMA user_version=18")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 19:
+            from . import policies, policy_events
+
+            policies.initialize(db)
+            policy_events.initialize(db)
+            db.execute("PRAGMA user_version=19")
         if legacy:
             from .patrols import migrate_archives
 

@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh LibertyBridge lists when a policy requests new sources
+ConditionPathExists=/etc/libertybridge-ports/lan-enabled
+
+[Path]
+PathChanged=/var/lib/libertybridge-policy-requests/feeds.json
+
+[Install]
+WantedBy=multi-user.target

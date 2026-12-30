@@ -1,0 +1,91 @@
+{% from "feedback.html" import feedback %}
+
+{% macro policy_key(policy) -%}
+  {{csrf()}}
+  <input type="hidden" name="id" value="{{policy.id}}">
+  <input type="hidden" name="revision" value="{{policy.revision}}">
+{%- endmacro %}
+
+{% macro editor(policy, retry=false) %}
+  {% set draft = policy_form if retry and not policy_delete else policy %}
+  {% set stale = retry and draft.revision != policy.revision %}
+  {% set anchor = 'edit-policy-' ~ policy.id if policy.id else 'new-policy' %}
+  <form class="stack policy-editor" method="post" action="/admin/alerts#{{anchor}}" data-policy-editor
+        data-refresh="policy-directory admin-tabs" data-saved="Policy saved"{% if not policy.id %} data-reset-on-save{% endif %}>
+    {{policy_key(draft)}}
+    <div class="pair">
+      <label>Policy name
+        <input name="name" value="{{draft.name}}" maxlength="60" required>
+      </label>
+      <label class="check"><input type="checkbox" name="enabled" value="yes"{% if draft.enabled %} checked{% endif %}>Enabled</label>
+    </div>
+    <fieldset class="stack">
+      <legend>Blocklists</legend>
+      <small>Choose up to eight lists. Each URL counts as one list. All manual domains form a single list.</small>
+      <div class="grid">
+        {% for source in known %}
+          <label class="check"><input type="checkbox" name="known_{{source.key}}" value="yes"
+            {% if source.key in draft.known %}checked{% endif %}>{{source.name}}</label>
+        {% endfor %}
+      </div>
+      <div>
+        <label>Public list URLs
+          <textarea rows="2" name="urls" spellcheck="false" autocapitalize="none" autocomplete="off"
+                    placeholder="One HTTPS URL per line">{{draft.urls}}</textarea>
+        </label>
+        <small>Use plain domains, hosts files or simple <code>||domain^</code> rules. Leave out credentials, query strings and fragments.</small>
+      </div>
+      <div class="grid">
+        {% for key, label in (('manual', 'Manual domains'), ('exceptions', 'Exceptions')) %}
+          <label>{{label}}
+            <textarea rows="3" name="{{key}}" spellcheck="false" autocapitalize="none"
+                      placeholder="One domain per line">{{draft[key]}}</textarea>
+          </label>
+        {% endfor %}
+      </div>
+      <small>Enter up to 500 registrable domains per field. Exceptions override every list in this policy.</small>
+    </fieldset>
+    <div class="pair">
+      <label>Match rule
+        <select name="rule">
+          {% for key, label in (('all', 'All lists'), ('any', 'Any list'), ('minimum', 'At least a set number of lists')) %}
+            <option value="{{key}}"{% if key==draft.rule %} selected{% endif %}>{{label}}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="policy-minimum">Minimum lists
+        <input type="number" name="minimum" min="1" max="8" value="{{draft.minimum}}">
+      </label>
+    </div>
+    <div class="policy-coverage">
+      <div class="line">
+        <h3>Domain coverage</h3>
+        <button class="secondary" name="action" value="fetch" formnovalidate>Check lists</button>
+      </div>
+      <div data-policy-preview aria-live="polite">
+        {% with coverage=draft.coverage, policy_error=policy_error if retry and not policy_delete else '' %}
+          {% include "policy_preview.html" %}
+        {% endwith %}
+      </div>
+    </div>
+    <small>Preview uses local data. Check lists or save to request new lists. Enabled policies send alerts to the shared Inbox and leave internet access unchanged.</small>
+    <div class="actions">
+      {% if stale %}<a href="/admin/alerts">Reload policies</a>
+      {% else %}<button name="action" value="save">{{'Save changes' if policy.id else 'Save policy'}}</button>{% endif %}
+    </div>
+  </form>
+  {% if policy.id %}
+    <details{% if retry and policy_delete %} open{% endif %}>
+      <summary class="warning">Delete policy</summary>
+      <form class="stack" method="post" action="/admin/alerts#{{anchor}}" data-saved="Policy deleted">
+        {{policy_key(policy)}}
+        <small>Deleting this policy stops future alerts. Existing alerts stay in history until they expire.</small>
+        <label class="check"><input type="checkbox" name="confirm" value="yes" required>Delete {{policy.name}}</label>
+        <div class="actions"><button class="danger" name="action" value="delete">Delete policy</button></div>
+      </form>
+      {% if retry and policy_delete %}
+        {% call feedback('Check policy deletion', 'delete-error') %}{{policy_error}}{% endcall %}
+      {% endif %}
+    </details>
+  {% endif %}
+{% endmacro %}

@@ -1,3 +1,13 @@
+{% macro directory_heading(title, item, target, opened=false) %}
+<div class="directory-heading">
+  <h1>{{title}}</h1>
+  <details id="{{target}}"{% if opened %} open{% endif %}>
+    <summary class="button" aria-label="Add {{item|lower}}"><span aria-hidden="true">+</span> {{item}}</summary>
+    <div class="panel stack">{{caller()}}</div>
+  </details>
+</div>
+{% endmacro %}
+
 {% macro search(label, placeholder) %}
 <label>{{label}}
   <input type="search" data-query placeholder="{{placeholder}}" autocomplete="off">

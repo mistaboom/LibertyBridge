@@ -23,7 +23,7 @@ umask 022
 export PATH=/tmp/bin:/usr/bin:/bin
 mkdir -p /tmp/bin /etc/libertybridge-ports /etc/libertybridge-crew/current /etc/systemd/system /usr/local/sbin /opt/libertybridge local
 cp -r /source/{deploy,libertybridge} .
-cp deploy/*.service /etc/systemd/system/
+cp deploy/*.service deploy/libertybridge-catalog.path /etc/systemd/system/
 chmod 0644 /etc/systemd/system/*.service
 mkdir -p /etc/network/if-pre-up.d
 ports_hook=/etc/network/if-pre-up.d/libertybridge
@@ -369,5 +369,7 @@ reset_state monitor
 bash deploy/enable-monitor.sh
 test -f /etc/libertybridge-ports/guard-enabled
 grep -q '^enable .*libertybridge-controller.service' /tmp/actions
+grep -q '^enable .*libertybridge-catalog.path' /tmp/actions
+grep -q '^start libertybridge-catalog.timer libertybridge-catalog.path' /tmp/actions
 echo "PASS  Commissioning arms the startup guard only after both workers report"
 LAB

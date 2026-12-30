@@ -219,7 +219,7 @@ class UpgradeTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 18)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 19)
             self.assertIsNone(accounts.login_record(db, cfg, CREW))
             self.assertEqual(db.execute("SELECT count(*) FROM account_removals").fetchone()[0], 0)
             self.assertFalse(db.execute("SELECT 1 FROM acceptance").fetchone())

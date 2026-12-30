@@ -1,6 +1,6 @@
 # LibertyBridge
 
-LibertyBridge 0.21 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
+LibertyBridge 0.22 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
 
 [Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Stress tests](docs/performance.md) · [Inline deployment plan](docs/inline.md)
 
@@ -38,7 +38,7 @@ For SSH recovery, pass `user@host` to `bash tools/open-preview.sh` or save the d
 - **Overview** compares recorded vessel usage with even pace across the ISP plan. Hover, tap, use the arrow keys or expand **Daily figures**. **Live traffic this cycle** includes aggregate estimates and an hourly CSV. See [how attribution works](docs/monitoring.md#reading-the-dashboard).
 - The bridge [automatically assigns earlier usage](docs/operations.md#assigning-earlier-usage) when an eligible device matches the same VLAN and apparent hardware MAC. Earlier traffic from private MACs or devices with conflicting owners stays **Unassigned**. The vessel total stays the same.
 - **[Inbox](docs/operations.md#administrator-inbox)** groups pending applications, crew password reset requests, policy alerts, device conflicts, traffic worker issues and allowance warnings. For a device handoff, compare the owners and keep the registration or remove the device from one or all current registrations.
-- Review [policy alerts](docs/monitoring.md#policy-alerts) for downloads associated with listed adult or gambling domains in **Inbox**. Find the catalog and history under **Settings → Policy alerts**. These estimates require human review. A separate weekly job refreshes the [domain catalog](docs/domain-sources.md) automatically.
+- Open **Settings → Policy alerts** to [create a policy](docs/operations.md#policy-alerts), edit the Adult and Gambling defaults, test a domain or change usage warnings. Review [matching downloads](docs/monitoring.md#policy-alerts) in **Inbox**. The appliance refreshes [domain lists](docs/domain-sources.md) automatically.
 - **Network → Infrastructure bypass list** maintains labeled server and container MACs. Management IP and DNS changes remain separate.
 - **Appliance health** shows the provider clock, synchronization status, latest snapshot, disk space and database usage.
 

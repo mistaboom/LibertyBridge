@@ -1,5 +1,13 @@
 {% from 'sections.html' import disclosure %}
+{% from "feedback.html" import feedback %}
+{% from "table.html" import directory_heading, search, column, expand, details %}
+{% from "policy_editor.html" import editor with context %}
 {% from "policy_alert.html" import policy_alert with context %}
+{% set adding = policy_open and not policy_form.id and not policy_delete %}
+{% call directory_heading(heading, "Policy", "new-policy", adding) %}
+  {{editor(new_policy, adding)}}
+{% endcall %}
+
 {% set issue = traffic.enabled and (catalog.failed or catalog.overdue) %}
 {% if issue %}
   <p class="notice" role="status">
@@ -7,20 +15,49 @@
     {% else %}Policy catalog update overdue. Check the catalog timer and internet connection.{% endif %}
   </p>
 {% endif %}
+{% include "policy_directory.html" %}
+{% include "warning_settings.html" %}
+
+{% call disclosure('Test a domain', id='policy-test', opened=domain or test_error or test_results) %}
+  <p>Check saved policies on this appliance without visiting the site or generating an alert.</p>
+  <form method="post" action="/admin/alerts#policy-test" class="actions" data-policy-test>
+    {{action('test')}}
+    <label>Domain<input name="domain" required value="{{domain}}" spellcheck="false" autocapitalize="none" autocomplete="off"></label>
+    <button class="secondary">Test domain</button>
+  </form>
+  <div id="policy-test-results" aria-live="polite">
+    {% if test_error %}
+      {% call feedback('Check the domain', 'domain-error') %}{{test_error}}{% endcall %}
+    {% elif domain %}
+      <strong>Results for {{domain}}</strong>
+      {% for result in test_results %}
+        <div class="row">
+          <div>
+            <b>{{result.name}}</b>{% if not result.enabled %} · Disabled{% endif %}
+            <small>{{result.lists|length}} of {{result.total}} list{{'s' if result.total != 1 else ''}} matched{% if result.lists %} · {{result.lists|join(', ')}}{% endif %}</small>
+            {% if result.message %}<small>{{result.message}}</small>{% endif %}
+          </div>
+          <span class="tag">{{'Excluded' if result.excluded else 'Match' if result.matched else 'No match'}}</span>
+        </div>
+      {% else %}
+        <p>No policies to test.</p>
+      {% endfor %}
+    {% endif %}
+  </div>
+{% endcall %}
+
 <a class="pending-banner" href="/admin/inbox">
   <strong>Review policy alerts in the shared inbox</strong>
   <span>Open Inbox <span aria-hidden="true">→</span></span>
 </a>
 
 {% call disclosure('How alerts work', id='alert-details') %}
-  <p>A single connection must download at least 64 KiB from a listed adult or gambling domain. DNS lookups and handshakes alone cannot trigger alerts.</p>
+  <p>A single connection must download at least 64 KiB from a domain that matches an enabled policy. DNS lookups and handshakes alone cannot trigger alerts.</p>
   <p>TLS and HTTP use visible server names. A DNS match with a two-way QUIC transfer is less certain. Encrypted names, VPNs and shared hosts can hide traffic. Local addresses may be shared.</p>
   <small>Up to 250 groups appear here. Alerts expire after 30 days or at patrol end, whichever comes first.</small>
 {% endcall %}
 
 {% call disclosure('Policy catalog', id='policy-catalog', meta='Update needed' if issue else '') %}
-  <div class="line">Adult domains <b>{{"{:,}".format(catalog.counts.adult)}}</b></div>
-  <div class="line">Gambling domains <b>{{"{:,}".format(catalog.counts.gambling)}}</b></div>
   <small>
     {% if catalog.source == 'online' %}Last successful refresh {{catalog.updated|date(plan.zone)}}
     {% elif catalog.source == 'seed' %}Imported {{catalog.updated|date(plan.zone)}}

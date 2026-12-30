@@ -1,0 +1,37 @@
+{% from "feedback.html" import feedback %}
+{% from "sections.html" import disclosure %}
+{% set near = warning_form.percent ~ '% of allowance' if warning_form.percent else 'Near limit off' %}
+{% set rapid = warning_form.rapid_gb ~ ' GB in ' ~ warning_form.minutes ~ ' min' if warning_form.rapid_gb else 'Rapid use off' %}
+{% call disclosure('Usage warning settings', id='warning-settings',
+                   meta='Check your changes' if warning_error is defined else near ~ ' · ' ~ rapid,
+                   opened=warning_error is defined, refresh='warning-settings admin-tabs') %}
+  <p>These settings change the shared inbox only. Allowances and internet access stay the same.</p>
+  <form class="stack" method="post" action="/admin/alerts/usage" data-saved="Usage warning settings saved">
+    {{csrf()}}
+    <input type="hidden" name="previous" value="{{warning_form.previous}}"{% if warning_stale|default(false) %} disabled{% endif %}>
+    <div class="grid stats">
+      <label>Near limit (% of allowance)
+        <input type="number" inputmode="numeric" name="percent" min="1" max="99" step="1"
+               value="{{warning_form.percent}}" placeholder="Off" aria-describedby="warning-help">
+      </label>
+      <label>Rapid use (GB)
+        <input type="number" inputmode="decimal" name="rapid_gb" min="0.001" max="10000" step="0.001"
+               value="{{warning_form.rapid_gb}}" placeholder="Off" aria-describedby="warning-help">
+      </label>
+      <label>Time window (minutes)
+        <input type="number" inputmode="numeric" name="minutes" min="1" max="1440" step="1"
+               value="{{warning_form.minutes}}" required aria-describedby="warning-help">
+      </label>
+    </div>
+    <small id="warning-help">Choose 1–99% and 0.001–10,000 GB in 1–1,440 minutes. Leave the percentage or GB blank to turn off that warning. Reaching the allowance always triggers a separate warning.</small>
+    <p>Rapid use counts uploads and downloads for each active account, including unlimited accounts. The window includes the current minute and resets each patrol and billing cycle.</p>
+    {% if warning_stale|default(false) %}
+      <a href="/admin/alerts#warning-settings">Reload saved settings</a>
+    {% else %}
+      <button>Save warning settings</button>
+    {% endif %}
+  </form>
+  {% if warning_error is defined %}
+    {% call feedback('Check usage warning settings', 'warning-error') %}{{warning_error}}{% endcall %}
+  {% endif %}
+{% endcall %}

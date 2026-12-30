@@ -58,7 +58,8 @@ if [[ $mode == legacy-check ]]; then
 fi
 echo "Verified onboard HTTPS. Current mode is $mode."
 # Copy only application files, never the checkout, local configuration or data.
-files=(deploy/install.sh libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql
+files=(deploy/install.sh deploy/libertybridge-catalog.path deploy/policy-requests.conf
+    libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql
     libertybridge/templates/*.html libertybridge/static/*.{css,js,svg})
 if [[ $release != portal ]]; then
     files+=(deploy/enable-monitor.sh deploy/bridge/ports deploy/libertybridge{,-crew,-monitor,-controller,-redirect}.service)

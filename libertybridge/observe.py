@@ -388,7 +388,7 @@ class Observer:
     def download(self, name, evidence):
         if self._policy_match:
             category, site = self._policy_match(name)
-            if category in ("adult", "gambling"):
+            if category != "unknown" and site:
                 return Download(category, site, evidence)
         domain = domain_names.registrable(name)
         return Download("unknown", domain, evidence) if domain else None
@@ -406,7 +406,11 @@ class Observer:
                 self.diagnostics["missed_events"] += 1
         # Ordinary sites get the same datagram length as the ledger, and only
         # after the packet has passed all accounting checks.
-        return item.category if sensitive else item
+        # A custom policy name and its sources belong only in the alert history.
+        # Never interpolate the snapshot into accounting, CSV or patrol archives.
+        if not sensitive:
+            return item
+        return item.category if item.category in ("adult", "gambling") else "policy"
 
     def _inspect_dns(self, protocol, device, peer, frame, start, end, down, now):
         if protocol not in (6, 17) or start + 8 > end:

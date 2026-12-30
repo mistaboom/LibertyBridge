@@ -5,6 +5,7 @@ Discard DNS questions and attempts. A transfer cannot establish intent.
 """
 
 import hmac
+import json
 import re
 import secrets
 from collections import defaultdict
@@ -13,7 +14,7 @@ from ipaddress import ip_address
 from itertools import chain, islice
 
 from . import policy_domains, state, traffic
-from .identity import check
+from .identity import check, text
 from .network import canonical_mac
 
 _WINDOW = 15 * 60
@@ -28,25 +29,35 @@ def initialize(db):
     db.execute("""CREATE TABLE IF NOT EXISTS policy_event_scope (
         id INTEGER PRIMARY KEY CHECK(id=1), patrol INTEGER NOT NULL, secret BLOB NOT NULL
     )""")
+    # SQLite cannot drop the old two-category check in place. Preserve the
+    # original row IDs, fingerprints and review progress through the rebuild.
+    columns = {row[1] for row in db.execute("PRAGMA table_info(policy_events)")}
+    rebuild = bool(columns) and not {"reviewed_count", "reviews"} <= columns
+    if rebuild:
+        db.execute("ALTER TABLE policy_events RENAME TO previous_policy_events")
     db.execute("""CREATE TABLE IF NOT EXISTS policy_events (
         id INTEGER PRIMARY KEY, fingerprint BLOB UNIQUE NOT NULL,
         first TEXT NOT NULL, last TEXT NOT NULL, count INTEGER NOT NULL CHECK(count>0),
-        category TEXT NOT NULL CHECK(category IN ('adult','gambling')),
+        category TEXT NOT NULL CHECK(length(category)>0),
         evidence TEXT NOT NULL CHECK(evidence IN ('tls','http','udp')),
         downloaded INTEGER NOT NULL CHECK(typeof(downloaded)='integer' AND downloaded>0),
         site TEXT NOT NULL, vlan INTEGER NOT NULL CHECK(vlan BETWEEN 0 AND 4094), address TEXT,
         account INTEGER REFERENCES accounts ON DELETE CASCADE,
         device INTEGER REFERENCES devices ON DELETE CASCADE,
+        reviewed_count INTEGER NOT NULL DEFAULT 0 CHECK(reviewed_count BETWEEN 0 AND count),
+        reviews TEXT NOT NULL DEFAULT '[]',
         CHECK((account IS NULL AND device IS NULL AND address IS NOT NULL) OR
               (account IS NOT NULL AND device IS NOT NULL AND address IS NULL))
     )""")
+    if rebuild:
+        fields = "id,fingerprint,first,last,count,category,evidence,downloaded,site,vlan,address,account,device"
+        for name in ("reviewed_count", "reviews"):
+            if name in columns:
+                fields += "," + name
+        db.execute(f"INSERT INTO policy_events({fields}) SELECT {fields} FROM previous_policy_events")
+        db.execute("DROP TABLE previous_policy_events")
     db.execute("CREATE INDEX IF NOT EXISTS policy_first ON policy_events(first)")
     db.execute("CREATE INDEX IF NOT EXISTS policy_latest ON policy_events(last)")
-    if not any(row[1] == "reviewed_count" for row in db.execute("PRAGMA table_info(policy_events)")):
-        # The count advances even when multiple intervals share a timestamp.
-        # Keeping the review on the group gives it exactly the same lifetime.
-        db.execute("""ALTER TABLE policy_events ADD COLUMN reviewed_count INTEGER NOT NULL
-                      DEFAULT 0 CHECK(reviewed_count BETWEEN 0 AND count)""")
     db.execute("""CREATE INDEX IF NOT EXISTS policy_pending ON policy_events(last)
                   WHERE reviewed_count<count""")
 
@@ -57,6 +68,34 @@ def clear(db):
     db.execute("DELETE FROM policy_event_scope")
 
 
+def matches(category):
+    """Decode the policy names and matched list labels seen at transfer time."""
+    if category in ("adult", "gambling"):
+        return [dict(name=category.title(), lists=[], total=0)]
+    from .policies import MAX_LISTS, MAX_NAME, MAX_POLICIES, MAX_SOURCE_NAME
+
+    def label(value, limit):
+        return isinstance(value, str) and 0 < len(value) <= limit and value.isprintable() and bool(value.strip())
+
+    if not isinstance(category, str) or not category.startswith("["):
+        return []
+    try:
+        items = json.loads(category)
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(items, list) or not 1 <= len(items) <= MAX_POLICIES:
+        return []
+    for item in items:
+        if not isinstance(item, dict) or item.keys() != {"name", "lists", "total"}:
+            return []
+        sources, total = item["lists"], item["total"]
+        if (not label(item["name"], MAX_NAME) or not isinstance(sources, list)
+                or type(total) is not int or not 1 <= len(sources) <= total <= MAX_LISTS
+                or not all(label(source, MAX_SOURCE_NAME) for source in sources)):
+            return []
+    return items
+
+
 def _validated(event, networks, match):
     """Keep only exact catalog entries. Discard invalid observations before SQL."""
     if not isinstance(event, (tuple, list)) or len(event) != 5:
@@ -64,7 +103,7 @@ def _validated(event, networks, match):
     attachment, category, evidence, site, downloaded = event
     if (not isinstance(attachment, (tuple, list)) or len(attachment) != 3
             or type(downloaded) is not int or not 0 < downloaded < 2**63
-            or category not in ("adult", "gambling") or evidence not in ("tls", "http", "udp")
+            or not isinstance(category, str) or evidence not in ("tls", "http", "udp")
             or not isinstance(site, str) or len(site) > 253 or not _SITE.fullmatch(site)):
         return
     vlan, mac, address = attachment
@@ -77,7 +116,7 @@ def _validated(event, networks, match):
         ip = ip_address(address)
         if not any(ip in net for net in networks):
             return
-        if match(site.encode("ascii")) != (category, site):
+        if match(site.encode("ascii")) != (category, site) or not matches(category):
             return
     except (ValueError, ImportError, IndexError):
         # The optional catalog may be missing or invalid after an interrupted
@@ -143,7 +182,7 @@ def record(db, cfg, events, owners, *, policy_match=None):
         # The grouping digest includes the evidence and time slot. No MAC or
         # reusable identifier for an unresolved device leaves this transaction.
         key = f"{bucket}/{vlan}/{mac}/{address}/{account}/{device}/{category}/{evidence}/{site}"
-        fingerprint = hmac.digest(secret, key.encode("ascii"), "sha256")[:16]
+        fingerprint = hmac.digest(secret, key.encode("utf-8"), "sha256")[:16]
         changed = db.execute(
             """INSERT INTO policy_events(fingerprint,first,last,count,category,evidence,
                                         downloaded,site,vlan,address,account,device)
@@ -183,7 +222,7 @@ def recent(db, cfg, limit=100, *, pending=False):
     unreviewed = "AND e.reviewed_count<e.count" if pending else ""
     rows = db.execute(
         f"""SELECT e.id,e.fingerprint,e.first,e.last,e.count,e.category,e.evidence,e.downloaded,e.site,e.vlan,e.address,
-                  e.account,e.device,a.record_username AS username,a.full_name,d.name
+                  e.account,e.device,a.record_username AS username,a.full_name,d.name,e.reviewed_count,e.reviews
            FROM policy_events e
            LEFT JOIN account_records a ON a.id=e.account AND a.patrol=?1
            LEFT JOIN devices d ON d.id=e.device AND d.account=a.id
@@ -195,6 +234,8 @@ def recent(db, cfg, limit=100, *, pending=False):
     for row in rows:
         event = dict(row)
         del event["fingerprint"]
+        event["matches"] = matches(row["category"])
+        event["reviews"] = json.loads(row["reviews"])
         if pending:
             event["token"] = _token(row, row["count"])
         events.append(event)
@@ -204,7 +245,7 @@ def recent(db, cfg, limit=100, *, pending=False):
 def review(db, cfg, operator, form):
     """Acknowledge only observations the administrator saw, even on an active download."""
     row = db.execute(
-        """SELECT id,fingerprint,reviewed_count,count FROM policy_events
+        """SELECT id,fingerprint,reviewed_count,count,reviews FROM policy_events
            WHERE id=? AND first>=? AND EXISTS (SELECT 1 FROM policy_event_scope WHERE patrol=?)""",
         (form.get("id"), _lower(cfg), cfg["patrol"]),
     ).fetchone()
@@ -214,6 +255,13 @@ def review(db, cfg, operator, form):
     check(row and re.fullmatch(r"[1-9][0-9]{0,18}", seen), stale, 409)
     count = int(seen)
     check(row["reviewed_count"] < count <= row["count"] and token == _token(row, count), stale, 409)
-    db.execute("UPDATE policy_events SET reviewed_count=? WHERE id=?", (count, row["id"]))
+    check(form.get("confirm") == "yes", "Confirm the review for all administrators.")
+    note = text(form.get("note"), "review note", 500, optional=True)
+    # Review details expire with the evidence, including when a backup clears
+    # the group. Later activity can reopen it without replacing earlier notes.
+    reviews = json.loads(row["reviews"])
+    reviews.append(dict(operator=operator, at=cfg["as_of"].astimezone(UTC).isoformat(), note=note, count=count))
+    db.execute("UPDATE policy_events SET reviewed_count=?,reviews=? WHERE id=?",
+               (count, json.dumps(reviews, ensure_ascii=False), row["id"]))
     # The audit trail outlives the evidence. Do not copy identifying details.
     state.audit(db, operator, "Reviewed a policy alert")

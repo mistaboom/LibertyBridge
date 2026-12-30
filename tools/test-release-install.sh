@@ -39,6 +39,14 @@ cat >/usr/sbin/runuser <<'FAKE'
 shift 3
 exec "$@"
 FAKE
+# A single-ID user namespace cannot chown files to the simulated service user.
+cat >/usr/local/sbin/install <<'FAKE'
+#!/bin/bash
+if [[ $* == '-d -m 0750 -o libertybridge -g libertybridge /var/lib/libertybridge-policy-requests' ]]; then
+    exec /usr/bin/install -d -m 0750 "${!#}"
+fi
+exec /usr/bin/install "$@"
+FAKE
 cat >/usr/local/sbin/apt-get <<'FAKE'
 #!/bin/bash
 echo "$*" >>/tmp/packages
@@ -94,6 +102,11 @@ if grep -Eq '^User=' "$updater"; then exit 2; fi
 grep -qx 'NoNewPrivileges=yes' "$updater"
 test ! -e /etc/libertybridge-ports
 test ! -e /etc/libertybridge-crew
+test "$(stat -c %a /var/lib/libertybridge-policy-requests)" = 750
+for unit in libertybridge{,-crew}.service; do
+    cmp deploy/policy-requests.conf "/etc/systemd/system/$unit.d/policy-requests.conf"
+done
+cmp deploy/libertybridge-catalog.path /etc/systemd/system/libertybridge-catalog.path
 if grep -E 'monitor|controller|crew|redirect' /tmp/actions; then exit 2; fi
 sha256sum -c /tmp/network
 echo 'PASS  A clean Debian setup installs the portal and updater without changing networking'

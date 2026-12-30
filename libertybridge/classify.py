@@ -166,6 +166,7 @@ _DELIVERY = {
 _NETWORKS = dict(_DELIVERY.values()) | providers.LABELS
 LABELS.update(_NETWORKS)
 LABELS.update(protocols.LABELS)
+LABELS["policy"] = "Policy-domain estimate"
 LABELS["site"] = "Other identified sites"
 LABELS["unknown"] = "Unclassified"
 

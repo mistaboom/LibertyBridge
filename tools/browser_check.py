@@ -13,7 +13,18 @@ from unittest.mock import patch
 import uvicorn
 from playwright.sync_api import sync_playwright
 
-from libertybridge import admins, inbox, recent_usage, samples, state, updates, web
+from libertybridge import (
+    admins,
+    inbox,
+    policies,
+    policy_events,
+    policy_index,
+    recent_usage,
+    samples,
+    state,
+    updates,
+    web,
+)
 
 LAB_NETWORK = ip_network('10.0.0.0/24')
 
@@ -218,10 +229,56 @@ def exercise_updates(page, password):
     print("PASS  Admin update check, maintenance confirmation, progress and interruption feedback")
 
 
+def exercise_policies(page):
+    page.set_viewport_size({"width": 320, "height": 740})
+    editor = page.locator("#new-policy")
+    editor.locator("summary").click()
+    editor.locator("[name=name]").fill("Example policy")
+    editor.locator("[name=manual]").fill("example.org")
+    editor.locator("[data-policy-preview]").get_by_text("1 domain with this rule").wait_for()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    editor.get_by_role("button", name="Save policy").click()
+    page.locator(".policy-summary").filter(has_text="Example policy").wait_for()
+    page.locator("#policy-test summary").click()
+    page.locator("#policy-test [name=domain]").fill("cdn.example.org")
+    page.locator("#policy-test button").click()
+    page.locator("#policy-test-results").get_by_text("Match", exact=True).wait_for()
+    with state.database(write=True) as db:
+        db.execute("INSERT INTO policy(category,address,label) VALUES('network','192.0.2.0/24','Lab')")
+        index = policy_index.Index(policies.read(db))
+        category, domain = index.match(b"cdn.example.org")
+        event = ((0, "00:00:5e:00:53:01", "192.0.2.3"), category, "tls", domain, 70000)
+        assert policy_events.record(db, state.config(db), [event], {}, policy_match=index.match)
+    url = page.url
+    page.goto(url.replace("/alerts", "/inbox"))
+    alert = page.locator(".transfer-row").filter(has_text="Example policy")
+    confirm = alert.get_by_role("button", name="Mark reviewed for all admins")
+    assert not confirm.is_visible()
+    alert.locator("summary").click()
+    alert.locator("[name=note]").fill("Discard this draft")
+    alert.get_by_text("Cancel", exact=True).click()
+    assert not confirm.is_visible()
+    alert.locator("summary").click()
+    assert not alert.locator("[name=note]").input_value()
+    alert.locator("[name=note]").fill("Checked in the lab")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    confirm.click()
+    alert.wait_for(state="detached")
+    page.goto(url + "?history=1")
+    page.locator("#policy-history").get_by_text("Checked in the lab").wait_for()
+    page.set_viewport_size({"width": 1340, "height": 880})
+    print("PASS  Create and test a policy, cancel a review and acknowledge an alert with a note")
+
+
 def exercise_inbox(page):
     page.set_viewport_size({"width": 320, "height": 740})
     assert page.locator("#inbox").get_by_text("Review requests", exact=False).count() == 1
-    panel = page.locator("#warning-settings")
+    assert not page.locator("#warning-settings").count()
+    settings = page.context.browser.new_page(storage_state=page.context.storage_state())
+    settings.set_default_timeout(6000)
+    settings.set_viewport_size({"width": 320, "height": 740})
+    settings.goto(page.url.replace("/inbox", "/alerts"))
+    panel = settings.locator("#warning-settings")
     assert not panel.evaluate("node => node.open")
     panel.locator("summary").click()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
@@ -238,7 +295,7 @@ def exercise_inbox(page):
     # Another tab keeps its own revision, including when JavaScript is unavailable.
     basic = page.context.browser.new_page(java_script_enabled=False, storage_state=page.context.storage_state())
     basic.set_default_timeout(5000)
-    basic.goto(page.url)
+    basic.goto(settings.url)
     fallback = basic.locator("#warning-settings")
     fallback.locator("summary").click()
     fallback.locator("[name=percent]").fill("95")
@@ -247,6 +304,8 @@ def exercise_inbox(page):
         recent_usage.record(db, state.config(db), {person: (65_000_000, 70_000_000)})
     save = panel.get_by_role("button", name="Save warning settings")
     save.click()
+    settings.locator("#saved-message").filter(has_text="Usage warning settings saved").wait_for()
+    page.reload()
     review = page.locator('#inbox form:has([value="rapid"]) button')
     review.wait_for()
     assert "135.00 MB used" in page.locator("#inbox").inner_text()
@@ -255,15 +314,14 @@ def exercise_inbox(page):
     other = page.context.browser.new_page(storage_state=page.context.storage_state())
     other.clock.install()
     other.goto(page.url)
-    other.locator("#warning-settings summary").click()
-    other.locator("[name=minutes]").fill("35")
+    panel.locator("[name=minutes]").fill("35")
     other_warning = other.locator('#inbox [value="rapid"]')
     assert other_warning.count() == 1
     review.click()
     review.wait_for(state="detached")
     other.clock.fast_forward(16000)
     other_warning.wait_for(state="detached", timeout=5000)
-    assert other.locator("[name=minutes]").input_value() == "35"
+    assert panel.locator("[name=minutes]").input_value() == "35"
     other.close()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
@@ -287,6 +345,7 @@ def exercise_inbox(page):
     panel.get_by_text("Reload page").click()
     panel.locator("summary").click()
     assert not rapid.input_value() and not panel.locator("[name=percent]").input_value()
+    settings.close()
     page.set_viewport_size({"width": 1340, "height": 880})
     print("PASS  Shared inbox reviews, drafts, stale edits and script-free warning settings")
 
@@ -943,6 +1002,8 @@ def exercise(browser, url):
             admin.set_viewport_size({"width": 1340, "height": 880})
         if section == "network":
             exercise_network(admin, password)
+        if section == "alerts":
+            exercise_policies(admin)
         if section == "inbox":
             exercise_inbox(admin)
         if section == "site":

@@ -649,13 +649,15 @@ class PortalTests(PortalCase):
             db.execute("INSERT INTO usage VALUES(?,?,?,?,?)", (person, device, state.now(), 2 * GB, 5 * GB))
             recent_usage.record(db, state.config(db), {person: (GB, GB)})
         form = {"previous": "1", "percent": "70", "minutes": "35", "rapid_gb": "2"}
-        self.post(self.member, path + "/settings", 403, **form)
-        self.post(other, path + "/settings", 403, csrf="invalid", **form)
-        invalid = self.post(self.admin, path + "/settings", 400, **(form | {"percent": "100"})).text
+        self.assertNotIn('id="warning-settings"', self.get(self.admin, path).text)
+        self.assertIn('id="warning-settings"', self.get(self.admin, "/admin/alerts").text)
+        self.post(self.member, "/admin/alerts/usage", 403, **form)
+        self.post(other, "/admin/alerts/usage", 403, csrf="invalid", **form)
+        invalid = self.post(self.admin, "/admin/alerts/usage", 400, **(form | {"percent": "100"})).text
         self.assertIn('id="warning-error"', invalid)
         self.assertIn('value="35"', invalid)
-        self.post(self.admin, path + "/settings", saved, **form)
-        self.assertIn("Reload saved settings", self.post(other, path + "/settings", 409, **form).text)
+        self.post(self.admin, "/admin/alerts/usage", "/admin/alerts?saved=1#warning-settings", **form)
+        self.assertIn("Reload saved settings", self.post(other, "/admin/alerts/usage", 409, **form).text)
         page = self.get(other, path).text
         self.assertIn("1 account nearing allowance", page)
         self.assertIn("Rapid use · 1 account", page)
