@@ -541,11 +541,12 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
         and ctx["traffic"]["available"]
     ):
         # A newly approved browser may check status from a different connection.
-        # Never let a queued request for an older endpoint block a fresh match.
+        # Neither an older endpoint nor a pre-approval request substitutes
+        # for this visit, even if the browser reused the same connection.
         if not db.execute(
             """SELECT 1 FROM traffic_links WHERE device=? AND address=?
                              UNION ALL SELECT 1 FROM traffic_requests
-                             WHERE device=? AND address=? AND port=? AND created>?""",
+                             WHERE device=? AND address=? AND port=? AND created>? AND pending=?""",
             (
                 s["device"],
                 req.client.host,
@@ -553,6 +554,7 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                 req.client.host,
                 req.client.port,
                 time.time() - traffic.PEER_SECONDS,
+                a["status"] == "pending",
             ),
         ).fetchone():
             if readonly:

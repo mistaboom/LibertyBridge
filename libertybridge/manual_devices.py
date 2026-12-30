@@ -1,8 +1,6 @@
 """Crew registrations for devices that cannot open the HTTPS portal."""
 
 import secrets
-from collections import Counter, defaultdict
-from ipaddress import ip_address
 
 from . import device_ownership, state, traffic, unassigned
 from .identity import Problem, check, text
@@ -81,26 +79,11 @@ def match(db, previous, attachments, networks, bypass, *, pending=()):
     DHCP changes within its VLAN, but cannot replace any other device's link.
     """
     current = watch(db)
-    addresses = defaultdict(set)
-    seen = Counter()
-    for vlan, mac, address in attachments:
-        if (
-            mac not in current
-            or current[mac] != previous.get(mac)
-            or mac in bypass
-            or (vlan, mac) in pending
-        ):
-            continue
-        scope, device, _ = current[mac]
-        ip = ip_address(address)
-        if vlan != scope or ip.version != 4 or not traffic.client_address(address, networks):
-            continue
-        addresses[device].add((vlan, mac, address))
-        seen[vlan, address] += 1
-
-    for device, matches in addresses.items():
-        vlan, mac, address = next(iter(matches))
-        if len(matches) != 1 or seen[vlan, address] != 1:
+    for mac, address in traffic.observed_devices(
+        previous, current, attachments, networks, bypass, pending
+    ):
+        vlan, device, _ = current[mac]
+        if address is None:
             db.execute("DELETE FROM traffic_links WHERE device=?", (device,))
             continue
         db.execute("DELETE FROM traffic_links WHERE device=? AND address<>?", (device, address))

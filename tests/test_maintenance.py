@@ -85,6 +85,31 @@ class MaintenanceTests(unittest.TestCase):
             for name in names
         ]
 
+    def test_v21_upgrade_preserves_links_without_guessing_registration_addresses(self):
+        link = (4, "00:00:5e:00:53:01", "10.0.0.10")
+        with state.database(write=True) as db:
+            uid, (linked, waiting) = self.crew_devices(db, "Laptop", "Tablet")
+            client = (link[2], 41000)
+            traffic.queue_peer(db, linked, client)
+            traffic.match_peers(db, {client: link[:2]}, *traffic.policy(db))
+            traffic.queue_peer(db, waiting, ("10.0.0.11", 41001))
+            db.execute("DROP TRIGGER forget_approval_device")
+            db.execute("DROP TABLE approval_devices")
+            db.execute("ALTER TABLE traffic_requests DROP COLUMN pending")
+            db.execute("PRAGMA user_version=21")
+        cli.backup()
+        state.init()
+        state.init()
+        with state.database(write=True) as db:
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 22)
+            self.assertTrue(accounts.signed(db, uid, 1))
+            self.assertEqual(db.execute("SELECT pending FROM traffic_requests").fetchone()[0], 1)
+            self.assertIsNone(db.execute("SELECT 1 FROM approval_devices").fetchone())
+            self.assertEqual(
+                list(traffic.allowed(db, state.config(db), *traffic.policy(db))), [link]
+            )
+            self.assertIsNone(db.execute("PRAGMA foreign_key_check").fetchone())
+
     def test_v15_upgrade_preserves_sessions_and_seeds_only_verified_owners(self):
         link = (4, "00:00:5e:00:53:01", "10.0.0.10")
         with state.database(write=True) as db:
@@ -113,7 +138,7 @@ class MaintenanceTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 21)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 22)
             self.assertEqual([web.session(db, token) for token in tokens], sessions)
             self.assertEqual(
                 list(traffic.allowed(db, state.config(db), *traffic.policy(db))), [link]
@@ -192,7 +217,7 @@ class MaintenanceTests(unittest.TestCase):
         cli.backup()  # A pre-migration backup must still work.
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 21)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 22)
             self.assertEqual(portal_settings.read(db), portal_settings.Settings())
             self.assertEqual(db.execute("SELECT mode FROM traffic_state").fetchone()[0], "quota")
             self.assertEqual(

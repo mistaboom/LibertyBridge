@@ -61,7 +61,7 @@ class RemovalTests(unittest.TestCase):
             "INSERT INTO traffic_links VALUES(?,0,'00:00:5e:00:53:01','192.0.2.9')", (device,)
         )
         self.db.execute("INSERT INTO manual_devices VALUES(?,0,'00:00:5e:00:53:01')", (device,))
-        self.db.execute("INSERT INTO traffic_requests VALUES(?,'192.0.2.9',123,1000)", (device,))
+        self.db.execute("INSERT INTO traffic_requests VALUES(?,'192.0.2.9',123,1000,0)", (device,))
         self.db.execute("INSERT INTO sessions VALUES('test','test',?,?,NULL,0)", (self.uid, device))
         self.db.execute("INSERT INTO password_setup VALUES(?,'test',1000)", (self.uid,))
         self.db.execute("INSERT INTO usage_reviews VALUES(?,'near','example',123)", (self.uid,))
@@ -320,7 +320,7 @@ class UpgradeTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 21)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 22)
             self.assertIsNone(accounts.login_record(db, cfg, CREW))
             self.assertEqual(db.execute("SELECT count(*) FROM account_removals").fetchone()[0], 0)
             self.assertFalse(db.execute("SELECT 1 FROM acceptance").fetchone())

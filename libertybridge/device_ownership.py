@@ -58,6 +58,11 @@ def pending(db, request, vlan, mac):
 
 
 def _remember(db, device, vlan, mac, seq, released):
+    # A later owner or release wins even if the account is subsequently erased.
+    db.execute(
+        "DELETE FROM approval_devices WHERE device=? OR (vlan=? AND mac=? AND seq<=?)",
+        (device, vlan, mac, seq),
+    )
     # A browser can move to another adapter. Address reuse by a different
     # MAC must never be sufficient to revoke that other device's sessions.
     db.execute(

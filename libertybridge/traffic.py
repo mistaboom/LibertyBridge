@@ -5,6 +5,7 @@ identifies a registration. An observation on the LAN supplies its attachment.
 """
 
 import time
+from collections import defaultdict
 from datetime import UTC, datetime
 from ipaddress import ip_address, ip_network
 
@@ -276,6 +277,36 @@ def client_address(address, networks):
     return is_lan(address) or any(ip_address(address) in net for net in networks)
 
 
+def observed_devices(previous, current, attachments, networks, bypass, pending):
+    """Resolve watched MACs to one unambiguous LAN address on the expected VLAN.
+
+    The same registration must be waiting at both ends of an observation.
+    Return None on conflict so a manual link can also withdraw its old IP.
+    """
+    if not previous or not current:
+        return
+    addresses = defaultdict(set)
+    owners = defaultdict(set)
+    for vlan, mac, address in attachments:
+        if ip_address(address).version != 4 or not client_address(address, networks):
+            continue
+        owners[vlan, address].add(mac)
+        if (
+            mac in current
+            and current[mac] == previous.get(mac)
+            and mac not in bypass
+            and (vlan, mac) not in pending
+        ):
+            addresses[mac].add((vlan, address))
+
+    for mac, seen in addresses.items():
+        vlan, address = next(iter(seen))
+        if len(seen) == 1 and vlan != current[mac][0]:
+            continue
+        unique = len(seen) == 1 and len(owners[vlan, address]) == 1
+        yield mac, address if unique else None
+
+
 def queue_peer(db, device, client, *, authenticated=True):
     """Called after real authentication. Never take a MAC or IP from a form or proxy."""
     if not device or not client:
@@ -290,17 +321,22 @@ def queue_peer(db, device, client, *, authenticated=True):
     if ip.version != 4 or ip.is_loopback or not ip.is_private:
         return
     queued = db.execute(
-        """INSERT OR REPLACE INTO traffic_requests(device,address,port,created)
-           SELECT d.id,?,?,? FROM devices d JOIN accounts a ON a.id=d.account
+        """INSERT OR REPLACE INTO traffic_requests(device,address,port,created,pending)
+           SELECT d.id,?,?,?,a.status='pending' FROM devices d JOIN accounts a ON a.id=d.account
            WHERE d.id=? AND d.revoked=0 AND a.is_sample=0 AND a.status IN ('active','pending')""",
         (str(ip), port, int(time.time()), device),
     )
-    if queued.rowcount and authenticated:
-        device_ownership.signed_in(db, device)
+    if queued.rowcount:
+        # A new endpoint supersedes any earlier registration on this browser.
+        db.execute("DELETE FROM approval_devices WHERE device=?", (device,))
+        if authenticated:
+            device_ownership.signed_in(db, device)
 
 
 def match_peers(db, peers, networks, bypass):
     """Match direct HTTPS flows and return links waiting on account approval."""
+    from . import approval_devices
+
     now = int(time.time())
     for table in ("traffic_requests", "device_signouts"):
         db.execute(
@@ -309,17 +345,21 @@ def match_peers(db, peers, networks, bypass):
     db.execute("""DELETE FROM traffic_links WHERE device IN
                   (SELECT id FROM devices WHERE revoked=1)""")
     rows = db.execute(
-        """SELECT r.device,r.address,r.port,d.account,a.status,coalesce(s.seq,0) AS seq,NULL AS released
+        """SELECT r.device,r.address,r.port,d.account,a.status,coalesce(s.seq,0) AS seq,
+                  NULL AS released,r.pending
            FROM traffic_requests r JOIN devices d ON d.id=r.device JOIN accounts a ON a.id=d.account
            LEFT JOIN device_signins s ON s.device=r.device
            WHERE d.revoked=0 AND a.status IN ('pending','active')
            UNION ALL
-           SELECT r.device,r.address,r.port,d.account,a.status,r.seq,r.released
+           SELECT r.device,r.address,r.port,d.account,a.status,r.seq,r.released,0
            FROM device_signouts r JOIN devices d ON d.id=r.device JOIN accounts a ON a.id=d.account
            WHERE a.status='active'
            ORDER BY seq"""
     ).fetchall()
-    pending = set()
+    # Two applicants may be approved between observer polls, before either
+    # registration has a saved MAC. Check the whole batch before linking one.
+    applicants = defaultdict(set)
+    observed = []
     for row in rows:
         address = row["address"]
         peer = peers.get((address, row["port"]))
@@ -329,26 +369,41 @@ def match_peers(db, peers, networks, bypass):
         mac = canonical_mac(mac).lower()
         if not 0 <= vlan <= 4094:
             continue
+        observed.append((row, vlan, mac, address))
+        if row["pending"]:
+            applicants[mac].add(row["account"])
+
+    pending = set()
+    for row, vlan, mac, address in observed:
         if row["status"] == "pending":
-            # Keep only the short-lived authenticated endpoint. Approval can
-            # match it while still fresh; later, Check status queues a new one.
             if device_ownership.pending(db, row, vlan, mac):
                 pending.add((vlan, mac))
+                approval_devices.remember(db, row, vlan, mac, bypass)
             continue
         table = "traffic_requests" if row["released"] is None else "device_signouts"
         # An earlier match in this transaction may have revoked this request.
         if not db.execute(f"DELETE FROM {table} WHERE device=?", (row["device"],)).rowcount:
             continue
-        device = device_ownership.match(db, row, vlan, mac, bypass)
-        if device is None:
+        # Approval may have happened even before the first observer poll.
+        if row["pending"] and (
+            len(applicants[mac]) != 1
+            or not approval_devices.fresh(db, row, vlan, mac, address, bypass)
+        ):
             continue
+        link_browser(db, row, vlan, mac, address, bypass)
+    return pending
+
+
+def link_browser(db, request, vlan, mac, address, bypass):
+    """Use the same ownership, handoff and accounting rules for either match."""
+    from . import unassigned
+
+    device = device_ownership.match(db, request, vlan, mac, bypass)
+    if device is not None:
         db.execute(
             "INSERT OR REPLACE INTO traffic_links VALUES(?,?,?,?)", (device, vlan, mac, address)
         )
-        from . import unassigned
-
         unassigned.linked(db, device, vlan, mac)
-    return pending
 
 
 def bindings(db, cfg, networks, bypass, *, attachment=None):

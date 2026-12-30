@@ -14,6 +14,7 @@ from pathlib import Path
 from threading import Event
 
 from . import (
+    approval_devices,
     kernel_meter,
     live_meter,
     manual_devices,
@@ -118,7 +119,8 @@ def _observe_ports(ports, stop):
         ports.validate(networks)
         owners = traffic.bindings(db, cfg, networks, bypass)
         watched = manual_devices.watch(db)
-        watch_macs = inbox.watch_macs(db, watched, bypass)
+        approved = approval_devices.watch(db)
+        watch_macs = inbox.watch_macs(db, watched, bypass).union(approved)
         configured = policies.read(db)
         revision = policies.revision(db)
     index = policy_index.Index(configured)
@@ -198,7 +200,10 @@ def _observe_ports(ports, stop):
                 watched = manual_devices.match(
                     db, watched, source.attachments, networks, bypass, pending=pending
                 )
-                watch_macs = inbox.watch_macs(db, watched, bypass)
+                approved = approval_devices.match(
+                    db, approved, source.attachments, networks, bypass, pending=pending, cfg=fresh
+                )
+                watch_macs = inbox.watch_macs(db, watched, bypass).union(approved)
                 owners = traffic.bindings(db, fresh, networks, bypass)
                 cfg = fresh
                 current = policies.revision(db)

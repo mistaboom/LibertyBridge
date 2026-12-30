@@ -1993,7 +1993,7 @@ class PortalTests(PortalCase):
         self.get(self.member, "/admin", "/")
 
 
-class DeviceOwnershipTests(PortalCase):
+class DeviceOwnershipCase(PortalCase):
     """Independent HTTPS browsers, with LAN observations supplied by the test."""
 
     host = "192.168.3.2"
@@ -2064,6 +2064,8 @@ class DeviceOwnershipTests(PortalCase):
         self.assertIn(f"Downloads <b>{state.volume(downloaded)}</b>", page)
         return page
 
+
+class DeviceOwnershipTests(DeviceOwnershipCase):
     def test_sign_out_ends_every_browser_on_only_the_shared_device(self):
         first = self.sign_in("morgan")
         device = self.session(first)["device"]
@@ -2178,7 +2180,7 @@ class DeviceOwnershipTests(PortalCase):
             self.row("SELECT new_account FROM device_conflicts WHERE kind='owner'")[0], uid
         )
 
-    def test_approval_after_observation_expires_needs_a_fresh_status_check(self):
+    def test_check_status_still_works_before_new_lan_traffic_after_delayed_approval(self):
         applicant = self.browser(self.laptop)
         uid = self.join(
             applicant, username="tom", first_name="Tom", last_name="Rivers", typed="Tom Rivers"

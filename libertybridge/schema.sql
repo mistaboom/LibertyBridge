@@ -148,8 +148,21 @@ CREATE TABLE IF NOT EXISTS recent_usage (
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS traffic_requests (
     device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
-    address TEXT NOT NULL, port INTEGER NOT NULL, created INTEGER NOT NULL
+    address TEXT NOT NULL, port INTEGER NOT NULL, created INTEGER NOT NULL,
+    pending INTEGER NOT NULL DEFAULT 0
 );
+-- The observer can remember a registration across approval. This holds no
+-- IP address and conveys neither ownership nor internet access.
+CREATE TABLE IF NOT EXISTS approval_devices (
+    device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
+    seq INTEGER NOT NULL, vlan INTEGER NOT NULL, mac TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS approval_attachment ON approval_devices(mac,vlan);
+CREATE TRIGGER IF NOT EXISTS forget_approval_device
+AFTER UPDATE OF revoked ON devices WHEN NEW.revoked=1
+BEGIN
+    DELETE FROM approval_devices WHERE device=NEW.id;
+END;
 CREATE TABLE IF NOT EXISTS traffic_links (
     device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
     vlan INTEGER NOT NULL, mac TEXT NOT NULL, address TEXT NOT NULL,

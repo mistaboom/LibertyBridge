@@ -254,6 +254,17 @@ def init():
         if db.execute("PRAGMA user_version").fetchone()[0] < 21:
             # schema.sql adds warning history. Earlier reviews have no recorded amounts.
             db.execute("PRAGMA user_version=21")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 22:
+            # An old in-flight request has no reliable record of the approval
+            # state at sign-in. Apply the hardware-only check conservatively.
+            if not any(
+                r[1] == "pending" for r in db.execute("PRAGMA table_info(traffic_requests)")
+            ):
+                db.execute(
+                    "ALTER TABLE traffic_requests ADD COLUMN pending INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execute("UPDATE traffic_requests SET pending=1")
+            db.execute("PRAGMA user_version=22")
         if legacy:
             from .patrols import migrate_archives
 

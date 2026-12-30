@@ -61,6 +61,7 @@ def backup():
             if copy.execute("SELECT 1 FROM sqlite_master WHERE name='device_owners'").fetchone():
                 copy.execute("DELETE FROM device_owners WHERE released>=seq")
             for table in (
+                "approval_devices",
                 "device_signouts",
                 "device_conflicts",
                 "recent_usage",
