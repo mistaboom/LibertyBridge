@@ -109,7 +109,8 @@ class RemovalTests(unittest.TestCase):
     def test_last_deletion_keeps_patrol_measurements_without_personal_data(self):
         person = self.approved()
         self.db.execute("INSERT INTO service_usage SELECT person,device,stamp,'steam',20,30 FROM usage")
-        self.db.execute("""INSERT INTO policy_events
+        self.db.execute("""INSERT INTO policy_events(id,fingerprint,first,last,count,category,evidence,
+                                                     downloaded,site,vlan,address,account,device)
                            SELECT 1,x'01',stamp,stamp,1,'adult','tls',100000,'example.org',0,NULL,?,device
                            FROM usage""", (self.uid,))
         self.act("delete")
@@ -218,7 +219,7 @@ class UpgradeTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 17)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 18)
             self.assertIsNone(accounts.login_record(db, cfg, CREW))
             self.assertEqual(db.execute("SELECT count(*) FROM account_removals").fetchone()[0], 0)
             self.assertFalse(db.execute("SELECT 1 FROM acceptance").fetchone())

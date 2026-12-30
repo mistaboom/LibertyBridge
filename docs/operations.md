@@ -10,9 +10,9 @@ Administrators can open **Administration** from the top bar and return with **My
 
 | Group | Pages |
 | --- | --- |
-| Activity | Overview, Policy alerts |
-| People | Accounts, Administrators, Patrol |
-| Settings | Data plan, Network, Vessel & services, Agreement |
+| Activity | Overview, Inbox |
+| People | Accounts, Patrol |
+| Settings | Data plan, Network, Vessel & services, Agreement, Policy alerts |
 
 ## First installation
 
@@ -64,6 +64,18 @@ Check the management address before narrowing **Unmetered networks**. Add a cove
 Open **Administration → Inbox** to see current issues. The badge counts groups. Every administrator shares the same queue. An open inbox checks for changes every 15 seconds when visible and idle. Use **Refresh** for an immediate check or when JavaScript is unavailable. One combined approval item opens the queue for individual ID checks and decisions. Approving or denying the last request clears the group for everyone. Bridge faults stay visible until the workers report a healthy confirmed state. **Check bridge** links to the problem.
 
 **Monitor only** records usage while allowing internet access without sign-in. LibertyBridge does not enforce allowances in this mode. A historical unsupported frame count stays visible under **Live traffic this cycle**. Older versions did not record the last report time. New unsupported copies trigger a five-minute advisory there. See [monitoring](monitoring.md) for the distinction between service estimates and forwarded byte counts.
+
+#### Password reset requests
+
+Crew can choose **Set or reset password → Request a password reset** on the sign-in page and enter their username. The public reply is the same for an unknown username. Pending and active crew can have one open request each. A request leaves the password and access unchanged.
+
+In **Inbox**, check the person's ID and username in person before using **Help with password setup → Issue one-time setup code**. Give the ten-minute code directly to the verified applicant. Anyone can enter a username, so use **Dismiss request** if the person did not request help. Issuing a code here or through **Accounts** clears the request for everyone. On their device the applicant enters the username, code and new password. This signs out previous sessions and revokes previous device registrations. Administrator passwords stay separate from crew recovery.
+
+#### Policy alerts
+
+Review downloads associated with listed adult and gambling domains in **Inbox**. The most recent 25 unreviewed groups appear first. **Mark reviewed** clears the activity you saw for everyone. New observations reopen the alert, even within the same 15-minute group. Review leaves access and usage unchanged. A match alone cannot establish what a person viewed.
+
+**View history** opens **Settings → Policy alerts → Recent downloads**, including reviewed groups. The same page shows the catalog status and [how the monitor identifies transfers](monitoring.md#policy-alerts).
 
 #### Usage warning settings
 
@@ -182,6 +194,8 @@ Schema 16 preserves verified links, existing usage, signatures, and settings. In
 
 **Schema 17 (0.20)** applies [permanent removal](#denying-suspending-and-deleting-accounts) to previously denied requests and deleted crew accounts in the open patrol. It drops pending ownership claims and related stale warnings, preserves current accounts and their signatures, and adds an index for looking up device usage. Update the portal and workers together.
 
+**Schema 18 (0.21)** adds shared policy reviews, crew reset requests and signing names for corrected profiles. Existing retained policy events enter the Inbox for review. Existing administrator privileges, signatures, allowances and usage carry over. A previously disabled administrator appears as suspended. An earlier personal-only suspension is labeled separately so an operator can still recover management access.
+
 For a portal-only update on a configured workstation, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 
 For a **portal and monitor update** on an already commissioned bridge, coordinate a maintenance window in **Monitor only**. Keep a separate backup before a schema change. Leave the internet mode unchanged until the command finishes. From the workstation, run
@@ -253,15 +267,25 @@ On large rosters the directory loads controls when you open a row. With more tha
 
 Middle names can be omitted or different. Matching also ignores accents, capitalization and word order. A match alone cannot establish identity. Test accounts only match test accounts. Returning crew without a current account remain available for relinking and do not count as duplicates.
 
-Search by name, username or account number. Enter `#32` for just that number, or `32` to include names and usernames containing those digits. You can combine the status and allowance filters, or select a column heading to sort. Select it again to reverse the order. Usage combines uploads and downloads for the current billing cycle. **Manage** opens the selected account's allowance, status and recovery options. Signed copies are available in the expanded row. Approvals and allowance changes preserve your filters, search and sort order. When issuing a password setup code, give the code to the verified user before closing the dialog.
+Search by name, username or account number. Enter `#32` for just that number, or `32` to include names and usernames containing those digits. You can combine the status, role and allowance filters, or select a column heading to sort. Select it again to reverse the order. Usage combines uploads and downloads for the current billing cycle. **Manage** opens the selected account's allowance, status and recovery options. Signed copies are available in the expanded row. Approvals and allowance changes preserve your filters, search and sort order. When issuing a password setup code, give the code to the verified user before closing the dialog.
 
 New crew accounts start on **Standard**. Administrators start each patrol on **Unlimited**. Under **Manage → Allowance**, only **Custom** shows the **Custom GB** field. Choose the allowance and select **Save allowance**. Upgrades keep each account’s saved allowance.
+
+### Managing accounts and administrator access
+
+Choose **+ Account** next to **Accounts**. For crew, check ID and issue a setup code. Approval still requires a signed agreement and in-person verification. For a new administrator, check **Administrator**, set the initial password and enter your current administrator password. Direct creation grants management access immediately. The administrator signs the agreement before personal internet use.
+
+Expand **Manage** to correct the first, middle or last name, choose an allowance or change the **Administrator** checkbox. Select **Save changes** once. The username stays fixed. Corrections update the profile and future signatures. Previously signed copies and their index entries keep the original signing name. A red **Review the new terms** panel appears above the balance when another signature is needed.
+
+Only approved accounts can change roles. Enter your own administrator password to confirm. Changing roles signs the person out and keeps their login, current allowance, usage and signed agreements. Removing the role returns the person to ordinary crew membership. Suspended accounts stay suspended. To change your own administrator password, expand your row and select **Change my password**. Replacing your password ends your sessions on every device.
 
 ### Denying, suspending and deleting accounts
 
 - **Deny request** removes a pending application. Someone who reapplies gets a new request number and signs again.
-- **Manage → Delete account** removes an active or suspended crew account. Enter the exact username and your current administrator password. Administrator-linked accounts have separate controls under **Administrators**.
+- **Manage → Delete account** removes an active or suspended account. Enter the exact username and your current administrator password. For an administrator, this also removes management access across patrols.
 - **Suspend account** prevents sign-in while keeping the account, its allowance, usage and signed agreements. Choose **Restore account** to allow sign-in again.
+
+Suspending or restoring another administrator requires your current password and affects both personal and management access. You cannot demote, suspend or delete yourself.
 
 All three actions end sessions, cancel setup codes and release device registrations. In **Enforce quotas** the controller withdraws the account’s access on its next pass. **Monitor only** still lets devices use the internet.
 
@@ -285,7 +309,7 @@ Each transfer moves bytes from **Unassigned** to **Crew** and counts toward the 
 
 The web portal no longer creates, switches to or clears test accounts. It also omits the policy simulator and sample charts. Upgrading preserves existing records. Simulated accounts are marked in the directory and any saved readings still contribute to the billing graph. Before live enrollment, review those records and take a backup. If you intend to remove all marked test accounts from the current patrol, use `sudo /usr/local/sbin/libertybridge remove-test-crew` at the console. Keep synthetic trials in an isolated lab.
 
-All accounts sign in through the main portal. The dashboard is the landing page. **Administration** in the top bar opens the console for enabled administrators. **My usage** returns to the dashboard without a new sign-in. Ordinary accounts receive an access-denied message from the server if they try to enter the console. Public registration can only create ordinary accounts. The first LAN sign-in or personal dashboard visit per patrol links the administrator to a personal account with an unlimited allowance. The agreement is required for personal internet use. Change the allowance under Accounts. Administrator password changes end all their sessions. Disabling an administrator revokes personal devices too. After upgrading, sign in again if you previously used a crew-only session with an administrator username.
+All accounts sign in through the main portal. The dashboard is the landing page. **Administration** in the top bar opens the console for enabled administrators. **My usage** returns to the dashboard without a new sign-in. Ordinary accounts receive an access-denied message from the server if they try to enter the console. Public registration can only create ordinary accounts. Accounts lists administrators even before their first sign-in each patrol. Each administrator starts a new patrol with an unlimited allowance. The agreement is required for personal internet use. Change the allowance under Accounts. Administrator password changes end all their sessions. Disabling an administrator revokes personal devices too. After upgrading, sign in again if you previously used a crew-only session with an administrator username.
 
 ## Patrol archives
 
@@ -325,4 +349,4 @@ For manual maintenance, run the tests, make a private snapshot and retain a sepa
 
 On a commissioned bridge, first follow [the maintenance procedure](monitoring.md#installation-and-recovery). Stop both traffic workers and the catalog timer. Check for an active catalog update and let it finish. Wait for any active software update to finish. Stop the portal with `sudo systemctl disable --now libertybridge-tls.timer libertybridge-crew.service libertybridge.service libertybridge-backup.timer libertybridge-network.socket libertybridge-update.socket`. To resume this configured installation run `sudo systemctl enable --now libertybridge-tls.timer libertybridge-network.socket libertybridge-update.socket libertybridge.service libertybridge-crew.service libertybridge-backup.timer`. Data stays in place. Use the [LAN setup command](tls.md) on a new installation. On an inline bridge, run the commissioning step again to restore the workers and timer.
 
-The portal uses twelve-hour crew web sessions and four-hour administrator sessions. Each portal process has 35 shared slots per rolling minute for failed or in-progress sign-ins, registrations and protected actions. Successful sign-ins, registrations and setup-code redemptions release their slots after commit. Most password-confirmed administrative changes still count for the full minute. New registrations also have a separate ceiling of 180 submissions per minute, including successes. This accommodates an initial 140-person enrollment with room for retries. A burst of errors can delay other users for up to a minute. Review [the load tests](performance.md) when sizing another installation. Administrator accounts survive crew patrol changes. Use the Administrators page to disable former operators.
+The portal uses twelve-hour crew web sessions and four-hour administrator sessions. Each portal process has 35 shared slots per rolling minute for failed or in-progress sign-ins, registrations and protected actions. Successful sign-ins, registrations and setup-code redemptions release their slots after commit. Most password-confirmed administrative changes still count for the full minute. New registrations also have a separate ceiling of 180 submissions per minute, including successes. This accommodates an initial 140-person enrollment with room for retries. A burst of errors can delay other users for up to a minute. Review [the load tests](performance.md) when sizing another installation. Administrator accounts survive crew patrol changes. Use **Accounts** to suspend former operators. The public reset request form has a separate limit of 35 attempts per minute per portal process.

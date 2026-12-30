@@ -15,10 +15,10 @@ from . import __version__, state
 from .agreements import render_pdf
 
 _RECORDS = """
-    SELECT a.patrol, s.account, s.version, t.vessel, a.record_username AS username, a.full_name,
+    SELECT a.patrol, s.account, s.version, t.vessel, a.record_username AS username, s.signed_name AS full_name,
            a.record_status AS account_status, s.accepted_at, s.method,
            a.approved_at, a.approved_by, s.signature, s.document, t.body
-      FROM acceptance AS s
+      FROM signed_agreements AS s
       JOIN account_records AS a ON a.id = s.account
       JOIN terms AS t ON t.version = s.version
 """

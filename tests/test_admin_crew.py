@@ -92,9 +92,9 @@ class AdminCrewTests(unittest.TestCase):
         updated = self.login()
         self.assertEqual(updated["id"], user["id"])
         self.assertEqual(updated["quota_mode"], "custom")
-        accounts.review(self.db, self.cfg, self.operator, dict(id=user["id"], action="suspend"))
         with self.assertRaises(identity.Problem):
-            self.login()
+            accounts.review(self.db, self.cfg, self.operator, dict(id=user["id"], action="suspend"))
+        self.assertEqual(self.login()["status"], "active")
         self.assertEqual(admins.authenticate(self.db, self.form), self.operator)
 
     def test_person_and_billing_history_span_patrols_but_acceptance_does_not(self):

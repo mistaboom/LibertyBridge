@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from libertybridge import __version__, admins, live_meter, samples, state, traffic, web
+from libertybridge import __version__, account_editor, admins, live_meter, samples, state, traffic, web
 from libertybridge.billing import GB, TB, Plan
 
 ORIGIN = "http://127.0.0.1:8787"
@@ -132,6 +132,9 @@ class PortalCase(unittest.TestCase):
     def join(self, client, **fields):
         self.post(client, "/join", "/dashboard", **(APPLICATION | fields))
         return self.session(client)["account"]
+
+    def revision(self, uid):
+        return account_editor.revision(self.row("SELECT * FROM accounts WHERE id=?", uid))
 
     def approve(self, uid, expected=REVIEWED, **fields):
         self.post(
@@ -383,6 +386,8 @@ class PortalTests(PortalCase):
         self.assertIsNone(self.session(self.member))
 
     def test_dashboard_can_read_while_a_writer_is_preparing(self):
+        # First open creates any missing administrator patrol memberships.
+        self.get(self.admin, "/admin/people")
         uid = self.join(self.member)
         self.approve(uid)
         with state.database(write=True) as db:
@@ -415,7 +420,8 @@ class PortalTests(PortalCase):
             "/agreement",
             "/patrol",
             "/site",
-            "/administrators",
+            "/inbox",
+            "/alerts",
         ):
             self.get(self.admin, "/admin" + section)
         self.post(self.admin, "/logout", "/")
@@ -481,7 +487,8 @@ class PortalTests(PortalCase):
             uid,
         )
         self.assertEqual(tuple(row), (name, name, name))
-        self.assertIn("TEST OPERATOR", self.get(self.admin, "/admin/administrators").text)
+        self.get(self.admin, "/admin/administrators", "/admin/people")
+        self.assertIn("TEST OPERATOR", self.get(self.admin, "/admin/people").text)
         self.assertIn("Sign as Test Operator", self.get(self.admin, "/dashboard").text)
 
     def test_invalid_name_retains_only_identity_fields_for_all_registration_forms(self):
@@ -489,8 +496,8 @@ class PortalTests(PortalCase):
         for client, path, extra, panel in (
             (self.member, "/join", {}, None),
             (self.admin, "/admin/setup", dict(action="add", verified="yes"), "manual-account"),
-            (self.admin, "/admin/administrators",
-             dict(action="create", current_password=PASSWORD), "add-administrator"),
+            (self.admin, "/admin/setup",
+             dict(action="add", administrator="yes", current_password=PASSWORD), "manual-account"),
         ):
             with self.subTest(path=path):
                 form = fields | extra
@@ -558,18 +565,19 @@ class PortalTests(PortalCase):
         self.assertEqual(self.row("SELECT count(*) FROM acceptance WHERE account=?", uid)[0], 2)
 
     def test_signed_pending_request_shows_enabled_admin_names_only(self):
-        url = "/admin/administrators"
+        url = "/admin/setup"
         secondary = dict(
             username="extra-reviewer",
             first_name="Robin",
             middle_name="Kai",
             last_name="Example",
-            action="create",
+            action="add",
+            administrator="yes",
             password=PASSWORD,
             confirm=PASSWORD,
             current_password=PASSWORD,
         )
-        self.post(self.admin, url, url + "?saved=1", **secondary)
+        self.post(self.admin, url, REVIEWED, **secondary)
         self.assertNotIn("Robin Kai Example", self.get(self.member, "/join").text)
         uid = self.join(self.member)
         pending = self.get(self.member, "/dashboard").text
@@ -578,14 +586,9 @@ class PortalTests(PortalCase):
         self.assertIn("Robin Kai Example", pending)
         self.assertNotIn(self.admin_login["username"], pending)
         self.assertNotIn(secondary["username"], pending)
-        self.post(
-            self.admin,
-            url,
-            url + "?saved=1",
-            action="disable",
-            username=secondary["username"],
-            current_password=PASSWORD,
-        )
+        second = self.row("SELECT id FROM crew_accounts WHERE administrator=?", secondary["username"])[0]
+        self.post(self.admin, "/admin/review", REVIEWED, action="suspend", id=second,
+                  revision=self.revision(second), current_password=PASSWORD)
         pending = self.get(self.member, "/dashboard").text
         self.assertNotIn("Robin Kai Example", pending)
         self.assertIn("Test Operator", pending)
@@ -630,8 +633,8 @@ class PortalTests(PortalCase):
 
         path = "/admin/inbox"
         saved = path + "?saved=1"
-        url = "/admin/administrators"
-        self.post(self.admin, url, url + "?saved=1", action="create", username="second-reviewer",
+        url = "/admin/setup"
+        self.post(self.admin, url, REVIEWED, action="add", administrator="yes", username="second-reviewer",
                   first_name="Taylor", last_name="Example", password=PASSWORD, confirm=PASSWORD,
                   current_password=PASSWORD)
         other = self.browser()
@@ -1316,14 +1319,15 @@ class PortalTests(PortalCase):
         self.post(self.admin, "/admin/setup", 409, verified="yes", **fields)
 
     def test_administrators_persist_and_revocation_ends_sessions(self):
-        url = "/admin/administrators"
-        success = url + "?saved=1"
+        url = "/admin/setup"
+        success = REVIEWED
         secondary = dict(
             username="second",
             first_name="Alex",
             middle_name="Sam",
             last_name="Reed",
-            action="create",
+            action="add",
+            administrator="yes",
             password=PASSWORD,
             confirm=PASSWORD,
             current_password=PASSWORD,
@@ -1332,7 +1336,7 @@ class PortalTests(PortalCase):
         self.post(self.admin, url, 401, **dict(secondary, current_password="bad"))
         self.post(self.admin, url, success, **secondary)
         self.post(self.admin, url, 409, **secondary)
-        self.assertIn("ALEX SAM REED", self.get(self.admin, url).text)
+        self.assertIn("ALEX SAM REED", self.get(self.admin, "/admin/people").text)
         with state.database(write=True) as db:
             with self.assertRaises(web.Problem):
                 admins.bootstrap(db, dict(secondary, username="nope"))
@@ -1348,15 +1352,15 @@ class PortalTests(PortalCase):
             confirm="END PATROL",
         )
         self.get(second, "/admin")
-        self.post(second, url, 409, action="disable", username="second", current_password=PASSWORD)
-        self.post(
-            self.admin, url, success, action="disable", username="second", current_password=PASSWORD
-        )
+        self.assertIn("ALEX SAM REED", self.get(self.admin, "/admin/people").text)
+        uid = self.row("SELECT id FROM crew_accounts WHERE administrator='second'")[0]
+        url = "/admin/review"
+        self.post(second, url, 409, action="suspend", id=uid, revision=self.revision(uid), current_password=PASSWORD)
+        self.post(self.admin, url, 401, action="suspend", id=uid, revision=self.revision(uid))
+        self.post(self.admin, url, success, action="suspend", id=uid, revision=self.revision(uid), current_password=PASSWORD)
         self.get(second, "/admin", "/")
         self.post(second, "/login", 401, username="second", password=PASSWORD)
-        self.post(
-            self.admin, url, success, action="enable", username="second", current_password=PASSWORD
-        )
+        self.post(self.admin, url, success, action="restore", id=uid, revision=self.revision(uid), current_password=PASSWORD)
         self.post(second, "/login", "/dashboard", username="second", password=PASSWORD)
 
     def test_admin_password_change(self):
@@ -1678,13 +1682,16 @@ class PortalTests(PortalCase):
     def test_admin_can_fix_suspended_personal_access(self):
         self.get(self.admin, "/dashboard")
         uid = self.session(self.admin)["account"]
-        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="suspend")
+        self.post(self.admin, "/admin/review", 409, id=uid, action="suspend", current_password=PASSWORD)
+        # Before v0.21 an administrator could suspend only their personal access.
+        with state.database(write=True) as db:
+            db.execute("UPDATE accounts SET status='suspended' WHERE id=?", (uid,))
         self.assertIn("Personal access unavailable", self.get(self.admin, "/dashboard").text)
         self.post(self.admin, "/logout", "/")
         self.get(self.admin, "/")
         self.post(self.admin, "/login", "/dashboard", **self.admin_login)
         self.get(self.admin, "/admin/people")
-        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="restore")
+        self.post(self.admin, "/admin/review", REVIEWED, id=uid, action="restore", revision=self.revision(uid), current_password=PASSWORD)
         self.assertIn("Total usage", self.get(self.admin, "/dashboard").text)
 
     def test_crew_only_listener_never_grants_admin(self):

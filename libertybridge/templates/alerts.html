@@ -1,4 +1,5 @@
 {% from 'sections.html' import disclosure %}
+{% from "policy_alert.html" import policy_alert with context %}
 {% set issue = traffic.enabled and (catalog.failed or catalog.overdue) %}
 {% if issue %}
   <p class="notice" role="status">
@@ -6,30 +7,10 @@
     {% else %}Policy catalog update overdue. Check the catalog timer and internet connection.{% endif %}
   </p>
 {% endif %}
-<section class="panel">
-  <div class="line"><h2>Recent downloads</h2><a href="/admin/alerts">Refresh</a></div>
-  {% if alerts %}
-    <p>Review each alert before acting. Background apps and embedded content can trigger downloads. A match cannot establish what someone viewed.</p>
-    <small>Latest {{alerts|length}} · 15-minute groups · {{plan.zone}}</small>
-  {% else %}
-    <p>No matching downloads recorded.</p>
-  {% endif %}
-  {% for event in alerts %}
-  <div class="row transfer-row">
-    <div>
-      <span class="tag">{{'Adult' if event.category=='adult' else 'Gambling'}}</span>
-      <b>{{event.site}}</b>
-      <small>{{event.last|date(plan.zone)}} · VLAN {{event.vlan if event.vlan else 'untagged'}}</small>
-    </div>
-    <div>
-      {% if event.username %}<b>{{event.full_name|admin_name}}</b><small>{{event.username}} · {{event.name}} · #{{event.account}}</small>
-      {% elif event.account is not none %}<b>Former member</b>
-      {% else %}<b>Unassigned</b><small>{{event.address}}</small>{% endif %}
-    </div>
-    <div><b>{{event.downloaded|volume}} down</b><small>{{{'tls':'TLS server name','http':'HTTP host','udp':'DNS + QUIC estimate'}[event.evidence]}}</small></div>
-  </div>
-  {% endfor %}
-</section>
+<a class="pending-banner" href="/admin/inbox">
+  <strong>Review policy alerts in the shared inbox</strong>
+  <span>Open Inbox <span aria-hidden="true">→</span></span>
+</a>
 
 {% call disclosure('How alerts work', id='alert-details') %}
   <p>A single connection must download at least 64 KiB from a listed adult or gambling domain. DNS lookups and handshakes alone cannot trigger alerts.</p>
@@ -46,4 +27,17 @@
     {% else %}Packaged copy dated {{catalog.updated[:10]}}{% endif %}
     {% if traffic.enabled %} · Weekly updates with daily retries{% endif %}
   </small>
+{% endcall %}
+
+{% call disclosure('Recent downloads', id='policy-history', meta='Includes reviewed alerts', opened=show_history) %}
+  <div class="line">
+    <small>Latest {{alerts|length}} · 15-minute groups · {{plan.zone}}</small>
+    <a href="/admin/alerts?history=1#policy-history">Refresh</a>
+  </div>
+  <p>Background apps and embedded content can trigger downloads. A match cannot establish what someone viewed.</p>
+  {% for event in alerts %}
+    {{policy_alert(event)}}
+  {% else %}
+    <p>No matching downloads recorded.</p>
+  {% endfor %}
 {% endcall %}

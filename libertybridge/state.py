@@ -221,6 +221,17 @@ def init():
 
             account_removal.migrate(db)
             db.execute("PRAGMA user_version=17")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 18:
+            from . import policy_events, reset_requests
+
+            policy_events.initialize(db)
+            reset_requests.initialize(db)
+            # An old disabled operator may still have an active personal row.
+            # Preserve any separate, personal suspension of an enabled operator.
+            db.execute("""UPDATE accounts SET status='suspended'
+                          WHERE patrol=(SELECT patrol FROM settings) AND status='active'
+                          AND administrator IN (SELECT username FROM administrators WHERE enabled=0)""")
+            db.execute("PRAGMA user_version=18")
         if legacy:
             from .patrols import migrate_archives
 

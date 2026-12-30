@@ -1,12 +1,18 @@
 {% from "feedback.html" import feedback %}
+{% from "identity.html" import name_fields, password_fields, confirm_operator %}
 
 {% macro account_id(a) -%}
 <input type="hidden" name="id" value="{{a.id}}" data-row-value="id">
 {%- endmacro %}
 
-{% macro reset(a) %}
-<details><summary>Help with password setup</summary>
-<form action="/admin/setup" method="post" class="stack">{{action("recover")}}{{account_id(a)}}
+{% macro revision(a) -%}
+<input type="hidden" name="revision" data-row-value="revision" value="{{a.get('revision','')}}">
+{%- endmacro %}
+
+{% macro reset(a, request_token='') %}
+<details{% if request_token and reset_retry|default('') == a.id|string %} open{% endif %}><summary>Help with password setup</summary>
+<form action="/admin/setup" method="post" class="stack">{{action("recover-request" if request_token else "recover")}}{{account_id(a)}}
+{% if request_token %}<input type="hidden" name="request_token" value="{{request_token}}">{% endif %}
 <label class="check"><input type="checkbox" name="verified" value="yes" required><span>I checked this person’s ID against <span data-row-text="name">{{a.full_name|admin_name}}</span> (<span data-row-text="username">{{a.username}}</span>).</span></label>
 <button class="secondary">Issue one-time setup code</button></form></details>
 {% endmacro %}
@@ -41,14 +47,71 @@
 {% endmacro %}
 
 {% macro manage(a) %}
-{# The server validates Custom GB. Enable browser checks once hidden inputs can be disabled. #}
-<form class="actions" method="post" action="/admin/review" data-allowance novalidate>{{action("quota")}}{{account_id(a)}}
-<label>Allowance<select name="mode" data-row-value="quota">{% for mode in ("standard","custom","unlimited") %}<option value="{{mode}}" {% if mode==a.quota_mode %}selected{% endif %}>{{mode|capitalize}}</option>{% endfor %}</select></label>
-<label class="custom-amount">Custom GB<input type="number" min="0.01" step="0.01" name="amount" data-row-value="amount" value="{{a.custom_bytes/1000000000 if a.custom_bytes else ''}}"></label>
-<button>Save allowance</button></form>
-<form class="actions" method="post" action="/admin/review">{{csrf()}}{{account_id(a)}}
-<button class="secondary" name="action" value="{{'suspend' if a.status=='active' else 'restore'}}">{{'Suspend' if a.status=='active' else 'Restore'}} account</button>
+{% set own = a.administrator==session.operator %}
+{% set failed = edit_error is defined and edit_id == a.id|string %}
+{% set values = edit_form if failed else a %}
+{% set stale = failed and values.get('revision') != a.revision %}
+{% set quota = values.get('mode', a.quota_mode) %}
+{% set admin = values.get('administrator')=='yes' if failed else a.administrator %}
+{# Enable browser validation once the hidden fields can be disabled. #}
+<form class="stack" method="post" action="/admin/review" data-allowance novalidate data-clear-password>
+  {{action("edit")}}{{account_id(a)}}
+  {{revision(values)}}
+  <div class="grid stats">{{name_fields(values, bind_row=true)}}</div>
+  <div class="actions">
+    <label>Allowance<select name="mode" data-row-value="quota">{% for mode in ("standard","custom","unlimited") %}<option value="{{mode}}" {% if mode==quota %}selected{% endif %}>{{mode|capitalize}}</option>{% endfor %}</select></label>
+    <label class="custom-amount">Custom GB<input type="number" min="0.01" step="0.01" name="amount" data-row-value="amount" value="{{values.get('amount','') if failed else a.custom_bytes/1000000000 if a.custom_bytes else ''}}"></label>
+  </div>
+  {% if own %}
+    <input type="hidden" name="administrator" value="yes">
+    <label class="check"><input type="checkbox" checked disabled>Administrator · You</label>
+  {% elif not a.is_sample %}
+    <label class="check"><input type="checkbox" name="administrator" value="yes" data-role-change{% if admin %} checked{% endif %}>Administrator</label>
+    <fieldset class="stack" data-role-confirm>
+      <small>{{'Removing administrator access returns this account to crew membership.' if a.administrator else 'Administrators can manage settings, accounts and signed agreements across patrols.'}} Changing access signs this person out.</small>
+      {{confirm_operator()}}
+    </fieldset>
+  {% endif %}
+  {% if failed %}
+    {% call feedback("Check account changes", "edit-error") %}{{edit_error}}{% endcall %}
+  {% endif %}
+  <div class="actions">
+    {% if stale %}<a href="/admin/people?account={{a.id}}#details-{{a.id}}">Reload account</a>
+    {% else %}<button>Save changes</button>{% endif %}
+  </div>
 </form>
+{% if own %}
+  <details id="change-password">
+    <summary>Change my password</summary>
+    <form method="post" action="/admin/administrators" class="stack" data-clear-password>
+      {{action('password')}}
+      {{confirm_operator()}}
+      <div class="grid">{{password_fields('New password')}}</div>
+      <small>This signs you out on all devices.</small>
+      <button>Change password and sign out</button>
+    </form>
+  </details>
+{% endif %}
+{% if not own or a.status=='suspended' %}
+  {% set active = a.status=='active' %}
+  <form class="actions" method="post" action="/admin/review" data-clear-password>{{csrf()}}{{account_id(a)}}{{revision(a)}}
+    {% if a.administrator %}
+      <details>
+        <summary>{{'Suspend' if active else 'Restore'}} account</summary>
+        <div class="stack">
+          <small>{{'Suspension signs this person out, revokes their devices and disables administrator access.' if active else 'Restoring this account also restores administrator access.'}}</small>
+          {{confirm_operator()}}
+          {% if not active and not own and a.management_enabled %}
+            <button class="danger" name="action" value="suspend">Suspend administrator access too</button>
+          {% endif %}
+          <button class="secondary" name="action" value="{{'suspend' if active else 'restore'}}">{{'Suspend and sign out' if active else 'Restore access'}}</button>
+        </div>
+      </details>
+    {% else %}
+      <button class="secondary" name="action" value="{{'suspend' if active else 'restore'}}">{{'Suspend' if active else 'Restore'}} account</button>
+    {% endif %}
+  </form>
+{% endif %}
 {% endmacro %}
 
 {% macro deletion_feedback() %}
@@ -59,11 +122,11 @@
 {% set failed = delete_error is defined and delete_id == a.id|string %}
 <details class="delete-account"{% if failed %} open{% endif %}>
   <summary class="warning">Delete account</summary>
-  <form class="stack" method="post" action="/admin/review" data-saved="Crew account deleted" data-clear-password>
-    {{action("delete")}}{{account_id(a)}}
+  <form class="stack" method="post" action="/admin/review" data-saved="Account deleted" data-clear-password>
+    {{action("delete")}}{{account_id(a)}}{{revision(a)}}
     <input type="hidden" name="previous" value="{{a.status}}" data-row-value="status">
     <input type="hidden" name="removal" value="erase-agreements">
-    <p class="warning">This permanently deletes the account, its signed agreements and device registrations. Monitoring history stays on file. To deny access and keep the account and agreements, use <strong>Suspend account</strong> instead.</p>
+    <p class="warning">This permanently deletes the account, its signed agreements and device registrations. {% if a.administrator %}It also removes administrator access across patrols. {% endif %}Monitoring history stays on file. To deny access and keep the account and agreements, use <strong>Suspend account</strong> instead.</p>
     <div class="grid">
       <label>Type <b data-row-text="username">{{a.username}}</b> exactly to confirm
         <input name="confirm" autocomplete="off" autocapitalize="none" spellcheck="false"
@@ -83,7 +146,7 @@
   {% if a.status == 'pending' %}{{review(a, related)}}
   {% elif a.status in ('active','suspended') %}{{manage(a)}}{% endif %}
   {% if a.status in ('pending','active') and not a.administrator %}{{reset(a)}}{% endif %}
-  {% if a.status in ('active','suspended') and not a.administrator %}{{delete_account(a)}}{% endif %}
+  {% if a.status in ('active','suspended') and a.administrator!=session.operator %}{{delete_account(a)}}{% endif %}
 {% endmacro %}
 
 {% macro account_actions(a, related, templates) %}
@@ -95,10 +158,11 @@
      request always renders that row's own controls without requiring JS. #}
   {% set common = (a.status in ('active','suspended') and not a.administrator) or
                    (a.status=='pending' and a.signed and not a.is_sample and not related and not a.prior) %}
+  {% set template = ('sample-' if a.is_sample else '') ~ a.status %}
   {% set many = a.status=='pending' and (related|length > 12 or a.prior|length > 12) %}
   {% if (common or many) and a.id|string != expanded_account %}
-    {% if common %}{% set _ = templates.setdefault(a.status, a) %}{% endif %}
-    <a {% if many %}data-switch{% else %}data-row-template="forms-{{a.status}}"{% endif %}
+    {% if common %}{% set _ = templates.setdefault(template, a) %}{% endif %}
+    <a {% if many %}data-switch{% else %}data-row-template="forms-{{template}}"{% endif %}
        href="/admin/people?account={{a.id}}{% if reviewing %}&amp;status={{reviewing}}{% endif %}#details-{{a.id}}">
       {{'Compare all matches and review' if many else 'Review request' if a.status=='pending' else 'Manage account'}}
     </a>

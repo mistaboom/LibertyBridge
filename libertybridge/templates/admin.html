@@ -29,7 +29,7 @@
     </nav>
   </aside>
   <div class="admin-page">
-    <h1>{{heading}}</h1>
+    {% if scope!='people' %}<h1>{{heading}}</h1>{% endif %}
     {% if saved %}<p data-saved-banner role="status" class="notice">Changes saved.</p>{% endif %}
     {% include scope ~ ".html" %}
   </div>

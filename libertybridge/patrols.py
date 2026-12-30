@@ -21,8 +21,8 @@ def catalog(db):
 
 def receipts(db, patrol):
     return db.execute(
-        """SELECT a.id,a.record_username AS username,a.record_status,a.full_name,a.is_sample,s.version,s.accepted_at
-         FROM account_records a JOIN acceptance s ON s.account=a.id
+        """SELECT a.id,a.record_username AS username,a.record_status,s.signed_name AS full_name,a.is_sample,s.version,s.accepted_at
+         FROM account_records a JOIN signed_agreements s ON s.account=a.id
          WHERE a.patrol=? AND a.record_status!='archived'
          ORDER BY a.last_name,a.first_name,a.id,s.version DESC""",
         (patrol,),

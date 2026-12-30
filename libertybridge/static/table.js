@@ -22,6 +22,32 @@ function cloneRowControls(panel) {
     link.replaceWith(content);
 }
 
+// Unselected role fields must neither block validation nor submit credentials.
+function setupRoleFields(form) {
+    const role = form.querySelector('input[type=checkbox][name=administrator]');
+    if (!role) return;
+    const original = form.closest('[data-row]')?.dataset.role;
+    function updateRole() {
+        const selected = role.checked ? 'administrator' : 'crew';
+        for (const fields of form.querySelectorAll('[data-for], [data-role-confirm]')) {
+            const show = fields.dataset.for ? fields.dataset.for === selected : selected !== original;
+            fields.hidden = fields.disabled = !show;
+            if (!show) {
+                for (const input of fields.querySelectorAll('input[type=password]')) input.value = '';
+            }
+        }
+    }
+    role.addEventListener('input', updateRole);
+    form.addEventListener('reset', () => queueMicrotask(updateRole));
+    updateRole();
+}
+
+const addAccount = document.querySelector('[data-add-account]');
+if (addAccount) {
+    setupRoleFields(addAccount);
+    addAccount.noValidate = false;
+}
+
 function showRowControls(panel) {
     cloneRowControls(panel);
     const form = panel.querySelector('[data-allowance][novalidate]');
@@ -35,6 +61,7 @@ function showRowControls(panel) {
     }
     mode.addEventListener('change', updateAmount);
     updateAmount();
+    setupRoleFields(form);
     form.noValidate = false;
 }
 
@@ -95,8 +122,9 @@ function setupTable(root, previous, background = false) {
             if (filter) filter.value = input.value;
         }
         for (const button of previous.querySelectorAll('[data-expand][aria-expanded=true]')) {
-            const details = button.closest('tbody').querySelector('details');
-            expanded.set(button.getAttribute('aria-controls'), details?.open);
+            const panel = button.getAttribute('aria-controls');
+            const open = button.closest('tbody').querySelector('details[open]');
+            expanded.set(panel, open?.querySelector('summary')?.textContent);
         }
     }
 
@@ -162,8 +190,10 @@ function setupTable(root, previous, background = false) {
         panel.hidden = row.hidden || !(expanded.has(panel.id) || (!background && row.hasAttribute('data-expanded')));
         if (!panel.hidden) {
             showRowControls(panel);
-            const details = panel.querySelector('details');
-            if (details && expanded.get(panel.id)) details.open = true;
+            // A role change can replace all of a row's disclosures.
+            for (const details of panel.querySelectorAll('details')) {
+                if (expanded.get(panel.id) === details.querySelector('summary')?.textContent) details.open = true;
+            }
         }
         button.setAttribute('aria-expanded', String(!panel.hidden));
         button.hidden = false;

@@ -155,7 +155,7 @@ class EngineTests(unittest.TestCase):
                 [row[2] for row in db.execute("PRAGMA index_info(usage_timeline)")],
                 ["stamp", "uploaded", "downloaded"],
             )
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 17)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 18)
 
     def test_migrate_v3_without_changing_portal_settings(self):
         with state.database(write=True) as db:
@@ -176,6 +176,6 @@ class EngineTests(unittest.TestCase):
                 (before["vessel"], before["patrol"], before["plan"]),
                 (cfg["vessel"], cfg["patrol"], cfg["plan"]),
             )
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 17)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 18)
             self.assertIsNone(collector.current_generation(db))
             self.assertEqual(collector.infrastructure_totals(db, cfg), dict(up=0, down=0))

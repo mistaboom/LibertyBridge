@@ -3,12 +3,12 @@
     <small>Checking this device’s network connection…</small>
     <noscript><a href="/dashboard">Refresh address check</a></noscript>
   {% elif traffic.hardware_only and address_state == 'private' %}
-    <section class="panel stack">
+    <section class="panel stack attention">
       <h2>Private or locally assigned address detected</h2>
       {% if traffic.mode == 'quota' %}
-        <p class="warning">Internet access is unavailable on this device. Your account and local services remain available.</p>
+        <p>Internet access is unavailable on this device. Your account and local services remain available.</p>
       {% elif traffic.mode == 'monitor' %}
-        <p class="notice">Internet access is open during monitoring. This address will be denied when quota enforcement starts.</p>
+        <p>Internet access is open during monitoring. This address will be denied when quota enforcement starts.</p>
       {% endif %}
       <p>Use the hardware address for this Wi-Fi network only. Reconnect, then sign in again.</p>
       <details><summary>iPhone, iPad or Mac</summary>

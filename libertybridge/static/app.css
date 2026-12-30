@@ -95,6 +95,11 @@ button.danger:hover{background:var(--danger-hover)}
 .tile svg{width:25px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
 .narrow{max-width:725px;margin-inline:auto}
 .panel{padding:var(--pad)}
+.panel.attention{background:var(--blush);border-color:var(--rust);border-left-width:4px}
+.attention>h2{display:flex;align-items:flex-start;gap:10px;color:var(--rust)}
+.attention>h2::before{content:"!";flex:none;width:1.15em;line-height:1.15;text-align:center;border-radius:50%;background:var(--rust);color:var(--on-action)}
+.attention p,.attention small{color:var(--ink)}
+.attention>details>summary{color:var(--rust)}
 details.panel{padding-block:12px}
 details.panel[open]{padding-bottom:24px}
 details.panel[open]>.notice{margin:12px 0 22px}
@@ -174,12 +179,25 @@ summary{display:list-item;cursor:pointer;color:var(--sea);padding:6px 0}
 .pending-banner>span{font-size:14px}
 .pending-banner:hover{background:var(--soft);text-decoration:none}
 .pending-banner:hover>span{text-decoration:underline}
+.accounts-heading{display:flow-root;margin-bottom:20px}
+.accounts-heading h1{float:left;line-height:var(--control-height);margin:0}
+.accounts-heading summary{display:flex;width:max-content;margin-left:auto}
+.accounts-heading summary::-webkit-details-marker{display:none}
+.accounts-heading summary span{font-size:20px;line-height:1}
+.accounts-heading [open] summary span{transform:rotate(45deg)}
+.accounts-heading .panel{clear:both}
 
 /* Search, filters and sortable column headings */
 .table-tools{display:flex;flex-wrap:wrap;align-items:end;gap:16px}
 .table-tools input[type=search]{max-width:none;font-size:16px}
 .table-tools label{flex:1;min-width:0}
 .table-tools label:first-child{flex-grow:2}
+@media(max-width:840px){
+ .directory[data-search-id] .table-tools label:first-child{flex-basis:100%}
+}
+@media(max-width:455px){
+ .directory[data-search-id] .table-tools label:last-child{flex-basis:100%}
+}
 .table-tools>.line{min-height:var(--control-height)}
 .table-summary{margin:14px 0;font-size:14px}
 @media(min-width:601px){.table-tools.table-summary label{max-width:50%;margin-right:auto}}
@@ -216,8 +234,12 @@ summary{display:list-item;cursor:pointer;color:var(--sea);padding:6px 0}
 .record-result .form-result{margin-block:10px}
 .table-actions{padding:20px;background:var(--mist);border-left:3px solid var(--sea)}
 .table-actions form{max-width:100%}
-/* Keep the allowance switch usable even without scripts. */
-[data-allowance][novalidate]:has(option:checked:not([value=custom])) .custom-amount{display:none}
+/* Show the relevant fields even when scripts are off. Older browsers see all fields. */
+[data-allowance][novalidate]:has(option:checked:not([value=custom])) .custom-amount,
+[data-role=crew] [novalidate]:has([data-role-change]:not(:checked)) [data-role-confirm],
+[data-role=administrator] [novalidate]:has([data-role-change]:checked) [data-role-confirm],
+[data-add-account][novalidate]:has([name=administrator]:checked) [data-for=crew],
+[data-add-account][novalidate]:has([name=administrator]:not(:checked)) [data-for=administrator]{display:none}
 .rule-summary>th{width:40%}
 .rule-summary code{font-size:14px}
 .account-summary>th{width:21%}

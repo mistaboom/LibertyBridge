@@ -10,11 +10,12 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from . import device_ownership, state, traffic, usage_warnings
+from . import device_ownership, policy_events, reset_requests, state, traffic, usage_warnings
 from .identity import check
 
 LOG = logging.getLogger("libertybridge.inbox")
 MAX_CONFLICTS = 512
+POLICY_BATCH = 25
 RETENTION = timedelta(days=7)
 QUIET = timedelta(minutes=15)
 REASONS = {
@@ -186,6 +187,8 @@ class Notice:
     action: str = ""
     details: tuple = ()
     conflicts: tuple = ()
+    resets: tuple = ()
+    policy: tuple = ()
 
 
 def _health(db, cfg, info, pending, members):
@@ -193,6 +196,15 @@ def _health(db, cfg, info, pending, members):
         target = "traffic-error" if info["error"] else "traffic-control"
         return Notice("Check internet controls", info["error"] or info["grant_message"]
                       or "Verify both workers and the requested mode.", f"/admin#{target}", "Check bridge")
+
+
+def _resets(db, cfg, info, pending, members):
+    requests = reset_requests.pending(db, cfg)
+    if requests:
+        count = len(requests)
+        return Notice(f"{count} password reset request{'s' if count != 1 else ''}",
+                      "Anyone can enter a username. Check ID in person before giving out a one-time code.",
+                      resets=requests)
 
 
 def _requests(db, cfg, info, pending, members):
@@ -226,6 +238,21 @@ def _conflicts(db, cfg, info, pending, members):
                   "/admin/network", "Review network", conflicts=tuple(issues))
 
 
+def _policy(db, cfg, info, pending, members):
+    events = policy_events.recent(db, cfg, POLICY_BATCH + 1, pending=True)
+    if not events:
+        return
+    size = len(events)
+    count = f"{POLICY_BATCH}+" if size > POLICY_BATCH else str(size)
+    title = f"{count} policy alert{'s' if size != 1 else ''}"
+    message = (f"Showing the latest {POLICY_BATCH}. " if size > POLICY_BATCH else "")
+    message += ("Downloads are grouped in 15-minute windows. Background apps and embedded content "
+                "can trigger alerts. A match cannot establish what someone viewed. "
+                "Review clears the alert for everyone. New activity reopens it.")
+    return Notice(title, message, "/admin/alerts?history=1#policy-history", "View history",
+                  policy=tuple(events[:POLICY_BATCH]))
+
+
 def _usage(db, cfg, members):
     settings = usage_warnings.read(db)
     groups = defaultdict(list)
@@ -256,7 +283,7 @@ def _usage(db, cfg, members):
         yield Notice(title, message, details=tuple(rows))
 
 
-SOURCES = (_health, _requests, _conflicts)
+SOURCES = (_health, _requests, _resets, _conflicts, _policy)
 
 
 def notices(db, cfg, info, pending, members):

@@ -32,6 +32,12 @@ def capacity(value, unit):
     return n
 
 
+def quota(form):
+    mode = form.get("mode")
+    check(mode in ("standard", "custom", "unlimited"), "Select a valid allowance.")
+    return mode, capacity(form.get("amount", ""), "GB") if mode == "custom" else None
+
+
 def signed(db, account, version):
     return (
         db.execute(
@@ -43,9 +49,9 @@ def signed(db, account, version):
 
 def document(db, account, version):
     row = db.execute(
-        """SELECT t.vessel, t.version, t.body, a.record_username AS username, a.full_name,a.is_sample,
+        """SELECT t.vessel, t.version, t.body, a.record_username AS username, s.signed_name AS full_name,a.is_sample,
         a.approved_at,a.approved_by,s.accepted_at,s.method,s.signature,s.document
-        FROM acceptance s JOIN terms t USING(version)
+        FROM signed_agreements s JOIN terms t USING(version)
         JOIN account_records a ON a.id=s.account WHERE a.id=? AND t.version=?
         AND a.patrol=(SELECT patrol FROM settings) AND a.record_status!='archived'""",
         (account, version),
@@ -349,7 +355,7 @@ def review(db, cfg, operator, f):
         )
         document(db, uid, cfg["terms"]["version"])
     elif action in ("deny", "delete"):
-        check(not a["administrator"], "Manage administrator access under Administrators.", 409)
+        check(not a["administrator"], "Confirm the administrator action in Accounts.", 409)
         if action == "deny":
             check(state == "pending", "This request has already been reviewed.", 409)
         else:
@@ -360,6 +366,7 @@ def review(db, cfg, operator, f):
         audit(db, operator, "Denied crew request" if action == "deny" else "Deleted crew account")
         return
     elif action in ("suspend", "restore"):
+        check(not a["administrator"], "Confirm the administrator action in Accounts.", 409)
         previous, after = {
             "suspend": ("active", "suspended"),
             "restore": ("suspended", "active"),
@@ -370,9 +377,7 @@ def review(db, cfg, operator, f):
             account_removal.revoke_access(db, uid)
     elif action == "quota":
         check(state in ("active", "suspended"), "Select an approved account.")
-        mode = f.get("mode")
-        check(mode in ("standard", "custom", "unlimited"), "Select a valid allowance.")
-        value = capacity(f.get("amount", ""), "GB") if mode == "custom" else None
+        mode, value = quota(f)
         db.execute("UPDATE accounts SET quota_mode=?,custom_bytes=? WHERE id=?", (mode, value, uid))
         action = f"quota {mode}" + (f" {value} bytes" if value else "")
     else:
@@ -396,6 +401,7 @@ def issue_setup(db, cfg, operator, f):
         check(account, "This account is unavailable.", 409)
     uid = account["id"]
     code = "-".join(secrets.token_hex(2).upper() for _ in range(4))
+    db.execute("DELETE FROM password_requests WHERE account=?", (uid,))
     db.execute("DELETE FROM password_setup WHERE account=? OR expires<=?", (uid, time.time()))
     db.execute(
         "INSERT INTO password_setup VALUES(?,?,?)", (uid, digest(code), int(time.time()) + 600)

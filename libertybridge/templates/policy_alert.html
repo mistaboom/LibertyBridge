@@ -1,0 +1,32 @@
+{% macro policy_alert(event, review=false) %}
+  <div class="row transfer-row">
+    <div>
+      <span class="tag{{' warning' if review else ''}}">{{'Adult' if event.category=='adult' else 'Gambling'}}</span>
+      <b>{{event.site}}</b>
+      <small>{{event.last|date(plan.zone)}} · {{'VLAN ' ~ event.vlan if event.vlan else 'Untagged'}}</small>
+    </div>
+    <div>
+      {% if event.username %}
+        <b>{{event.full_name|admin_name}}</b>
+        <small><a href="/admin/people?account={{event.account}}#user-{{event.account}}">{{event.username}} · #{{event.account}}</a> · {{event.name}}</small>
+      {% elif event.account is not none %}
+        <b>Former member</b>
+      {% else %}
+        <b>Unassigned</b><small>{{event.address}}</small>
+      {% endif %}
+    </div>
+    <div>
+      <b>{{event.downloaded|volume}} down</b>
+      <small>{{{'tls':'TLS server name','http':'HTTP host','udp':'DNS + QUIC estimate'}[event.evidence]}}</small>
+    </div>
+    {% if review %}
+      <form method="post" action="/admin/inbox/review" data-saved="Policy alert reviewed for all administrators">
+        {{csrf()}}
+        <input type="hidden" name="kind" value="policy">
+        <input type="hidden" name="id" value="{{event.id}}">
+        <input type="hidden" name="token" value="{{event.token}}">
+        <button class="secondary" aria-label="Mark reviewed for {{event.site}} · {{event.last|date(plan.zone)}}">Mark reviewed</button>
+      </form>
+    {% endif %}
+  </div>
+{% endmacro %}

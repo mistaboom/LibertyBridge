@@ -28,6 +28,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import (
     __version__,
+    account_editor,
     accounts,
     admins,
     appliance,
@@ -44,6 +45,7 @@ from . import (
     patrols,
     policy_events,
     portal_settings,
+    reset_requests,
     settings,
     state,
     terms,
@@ -107,19 +109,27 @@ def date(stamp, zone="UTC", short=False):
 templates.filters["date"] = date
 attempts = deque()
 enrollments = deque()
+recovery_requests = deque()
 gate = threading.Lock()
 
 
-def throttle(*, enrollment=False):
+def _check_rate_limit(queue, t, maximum, message):
+    while queue and queue[0] < t - 60:
+        queue.popleft()
+    check(len(queue) < maximum, message, 429)
+
+
+def throttle(*, enrollment=False, recovery=False):
     with gate:
         t = time.monotonic()
-        while attempts and attempts[0] < t - 60:
-            attempts.popleft()
-        check(len(attempts) < 35, "Too many attempts. Try again in a minute.", 429)
+        if recovery:
+            # Public requests must not consume the budget for sign-in or code redemption.
+            _check_rate_limit(recovery_requests, t, 35, "Too many reset requests. Try again in a minute.")
+            recovery_requests.append(t)
+            return
+        _check_rate_limit(attempts, t, 35, "Too many attempts. Try again in a minute.")
         if enrollment:
-            while enrollments and enrollments[0] < t - 60:
-                enrollments.popleft()
-            check(len(enrollments) < 180, "Registration is busy. Try again in a minute.", 429)
+            _check_rate_limit(enrollments, t, 180, "Registration is busy. Try again in a minute.")
             enrollments.append(t)
         attempts.append(t)
         return t
@@ -340,11 +350,11 @@ def review_filter(value):
 
 # Links and the mode control's return paths share one allowlist.
 ADMIN_GROUPS = {
-    "Activity": {"overview": "Overview", "inbox": "Inbox", "alerts": "Policy alerts"},
-    "People": {"people": "Accounts", "administrators": "Administrators", "patrol": "Patrol"},
+    "Activity": {"overview": "Overview", "inbox": "Inbox"},
+    "People": {"people": "Accounts", "patrol": "Patrol"},
     "Settings": {
         "plan": "Data plan", "network": "Network", "site": "Vessel & services",
-        "agreement": "Agreement",
+        "agreement": "Agreement", "alerts": "Policy alerts",
     },
 }
 ADMIN_PAGES = {key: label for group in ADMIN_GROUPS.values() for key, label in group.items()}
@@ -434,6 +444,7 @@ def admin_page(db, req, ctx, path):
     if section == "alerts":
         ctx["catalog"] = catalog.status()
         ctx["alerts"] = policy_events.recent(db, cfg, limit=250)
+        ctx["show_history"] = req.query_params.get("history") == "1"
     if section == "network":
         ctx.update(
             portal=portal_settings.read(db),
@@ -455,19 +466,24 @@ def admin_page(db, req, ctx, path):
     members = [
         dict(a)
         for a in db.execute(
-            """SELECT id,full_name,username,person,name_key,created,status,is_sample,administrator,
+            """SELECT id,first_name,middle_name,last_name,full_name,username,person,name_key,created,status,is_sample,administrator,
         quota_mode,custom_bytes,approved_at FROM crew_accounts WHERE patrol=? ORDER BY created DESC,id DESC""",
             (cfg["patrol"],),
         )
     ]
     pending = [a for a in members if a["status"] == "pending"]
     if section == "people":
+        enabled = {a["username"] for a in admins.directory(db) if a["enabled"]}
+        for member in members:
+            member["management_enabled"] = member["administrator"] in enabled
         revision = directory_revision(db, cfg, members)
         if req.headers.get("x-directory-revision") == revision:
             # Most polls, including the Pending queue, need no ledger reads.
             balances = req.headers.get("x-balance-revision")
             if not balances or balances == balance_revision(accounts.cycle_usage(db, cfg)):
                 return Response(status_code=204)
+        for member in members:
+            member["revision"] = account_editor.revision(member)
         matches = accounts.directory_details(db, cfg, members)
         # Review links also work without client-side filtering.
         reviewing = review_filter(req.query_params.get("status"))
@@ -476,7 +492,7 @@ def admin_page(db, req, ctx, path):
             matches=matches,
             directory_revision=revision,
             balance_revision=balance_revision({a["id"]: a["balance"]["used"] for a in members}),
-            expanded_account=ctx.get("delete_id", req.query_params.get("account", "")),
+            expanded_account=ctx.get("edit_id") or ctx.get("delete_id", req.query_params.get("account", "")),
         )
         if reviewing:
             members.reverse()  # Oldest first, then lowest request number.
@@ -496,7 +512,6 @@ def admin_page(db, req, ctx, path):
     return page(
         "admin",
         **ctx,
-        administrators=admins.directory(db) if section == "administrators" else [],
         members=members,
         pending=pending,
         notices=inbox.notices(db, cfg, ctx["traffic"], len(pending), members),
@@ -512,15 +527,13 @@ def admin_page(db, req, ctx, path):
     )
 
 
-def retry_name(db, req, ctx, form, error, *, admin_path=None):
+def retry_name(db, req, ctx, form, error):
     """Restore only editable identity fields on a script-free registration retry."""
     if inline(req):
         raise error
     profile = {key: form.get(key, "")[:80] for key in ("first_name", "middle_name", "last_name")}
     profile["username"] = form.get("username", "")[:32]
     ctx.update(status_code=error.status, name_error=error, profile=profile)
-    if admin_path:
-        return admin_page(db, req, ctx, admin_path)
     return page("join", **ctx)
 
 
@@ -618,6 +631,15 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             )
             return redirect("/")
         if not post:
+            if path == "admin/administrators":
+                return redirect("/admin/people")
+            if path == "admin/people":
+                missing = admins.missing_members(db, cfg["patrol"])
+                ctx["unlinked"] = [a["username"] for a in missing if a["conflict"]]
+                if any(not a["conflict"] for a in missing):
+                    if readonly:
+                        raise NeedsWrite
+                    admins.complete_directory(db, cfg, missing)
             if path == "admin/update-status":
                 return page("updates", **update_panel(ctx["traffic"]), session=s, show_updates=True)
             if path == "admin/traffic-status":
@@ -656,7 +678,9 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             return redirect("/admin/inbox?saved=1")
         if path == "admin/inbox/review":
             try:
-                if "kind" in form:
+                if form.get("kind") == "policy":
+                    policy_events.review(db, cfg, op, form)
+                elif "kind" in form:
                     usage_warnings.review(db, cfg, op, form)
                 else:
                     inbox.review(db, op, form)
@@ -742,40 +766,72 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             )
             return redirect("/admin/network?applied=1")
         if path == "admin/administrators":
+            check(form.get("action") == "password", "Manage administrators in Accounts.", 409)
             throttle()
-            try:
-                admins.manage(db, op, form)
-            except identity.InvalidName as exc:
-                return retry_name(db, req, ctx, form, exc, admin_path=path)
-            return redirect(
-                "/" if form.get("action") == "password" else "/admin/administrators?saved=1"
-            )
+            admins.manage(db, op, form)
+            return redirect("/")
         if path == "admin/setup":
+            from_inbox = form.get("action") in ("dismiss-request", "recover-request")
             try:
+                if form.get("action") == "add" and form.get("administrator") == "yes":
+                    throttle()
+                    username = admins.manage(db, op, dict(form, action="create"))
+                    admins.crew_account(db, cfg, username)
+                    return redirect("/admin/people?saved=1")
+                if from_inbox:
+                    reset_requests.review(db, cfg, op, form)
+                    if form["action"] == "dismiss-request":
+                        return redirect("/admin/inbox?saved=1")
+                    form = dict(form, action="recover")
                 member, code = accounts.issue_setup(db, cfg, op, form)
-            except identity.InvalidName as exc:
-                return retry_name(db, req, ctx, form, exc, admin_path="admin/people")
+            except Problem as exc:
+                if form.get("action") == "add" and not inline(req):
+                    ctx.update(status_code=exc.status, profile={
+                        k: form.get(k, "")[:80] for k in
+                        ("first_name", "middle_name", "last_name", "username", "verified", "administrator")
+                    })
+                    if isinstance(exc, identity.InvalidName):
+                        ctx["name_error"] = exc
+                    else:
+                        ctx["add_error"] = exc.message
+                    return admin_page(db, req, ctx, "admin/people")
+                if inline(req) or not from_inbox:
+                    raise
+                ctx.update(status_code=exc.status, review_error=exc.message, reset_retry=form.get("id"))
+                return admin_page(db, req, ctx, "admin/inbox")
             if inline(req):
                 receipt = templates.get_template("setup_receipt.html").render(
                     member=member, code=code
                 )
-                return JSONResponse({"receipt": receipt, "location": "/admin/people"})
-            return page("setup_code", **ctx, member=member, code=code)
+                destination = "/admin/inbox" if from_inbox else "/admin/people"
+                return JSONResponse({"receipt": receipt, "location": destination})
+            return page("setup_code", **ctx, member=member, code=code, from_inbox=from_inbox)
         if path == "admin/review":
-            deleting = form.get("action") == "delete"
+            action = form.get("action")
             try:
                 if form.get("action") in ("deny", "delete"):
                     # Old open forms promised that signed agreements would be retained.
                     check(form.get("removal") == "erase-agreements",
                           "Removal now deletes signed agreements. Reload Accounts before continuing.", 409)
-                if deleting:
-                    verify_operator(db, op, form)
-                accounts.review(db, cfg, op, form)
+                if action in ("edit", "suspend", "restore", "delete"):
+                    def confirm(password):
+                        verify_operator(db, op, {"password": password})
+
+                    account_editor.manage(db, cfg, op, form, confirm)
+                else:
+                    accounts.review(db, cfg, op, form)
             except Problem as exc:
-                if not deleting or inline(req):
+                if action not in ("edit", "delete") or inline(req):
                     raise
-                ctx.update(status_code=exc.status, delete_error=exc.message,
-                           delete_id=form.get("id", ""), delete_confirm=form.get("confirm", "")[:32])
+                ctx["status_code"] = exc.status
+                if action == "edit":
+                    ctx.update(edit_error=exc.message, edit_id=form.get("id", ""), edit_form={
+                        k: form.get(k, "")[:80] for k in
+                        ("first_name", "middle_name", "last_name", "mode", "amount", "administrator", "revision")
+                    })
+                else:
+                    ctx.update(delete_error=exc.message, delete_id=form.get("id", ""),
+                               delete_confirm=form.get("confirm", "")[:32])
                 return admin_page(db, req, ctx, "admin/people")
             queue = review_filter(form.get("return_status"))
             return redirect("/admin/people?saved=1" + (f"&status={queue}" if queue else ""))
@@ -798,7 +854,17 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
         raise Problem("Unknown operation.", 404)
     if path == "setup":
         if not post:
-            return page("setup", **ctx)
+            return page("setup", **ctx, requested=req.query_params.get("requested") == "1")
+        if form.get("action") == "request":
+            try:
+                throttle(recovery=True)
+                reset_requests.submit(db, cfg, form)
+            except Problem as exc:
+                if inline(req):
+                    raise
+                return page("setup", **ctx, status_code=exc.status, requested=False,
+                            request_error=exc.message, username=form.get("username", "")[:32])
+            return redirect("/setup?requested=1")
         req.state.setup_reservation = throttle()
         account = accounts.complete_setup(db, cfg, form)
         return sign_in(db, req, account)

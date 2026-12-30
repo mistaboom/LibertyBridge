@@ -1,5 +1,7 @@
 {% from "feedback.html" import feedback %}
+{% from "account_actions.html" import reset with context %}
 {% from "sections.html" import disclosure %}
+{% from "policy_alert.html" import policy_alert with context %}
 {% macro network(vlan) -%}
   {{'VLAN ' ~ vlan if vlan else 'Untagged'}}
 {%- endmacro %}
@@ -75,6 +77,21 @@
         {% if notice.link %}<a href="{{notice.link}}">{{notice.action}} →</a>{% endif %}
       </div>
       <p>{{notice.message}}</p>
+      {% for applicant in notice.resets %}
+        <article class="row">
+          <div>
+            {{owner(applicant, applicant.id)}}
+            <small>Requested {{applicant.requested|date(plan.zone)}}</small>
+            {{reset(applicant, applicant.token)}}
+          </div>
+          <form method="post" action="/admin/setup" data-saved="Request dismissed for all administrators">
+            {{action("dismiss-request")}}
+            <input type="hidden" name="id" value="{{applicant.id}}">
+            <input type="hidden" name="request_token" value="{{applicant.token}}">
+            <button class="secondary" aria-label="Dismiss password reset request for {{applicant.username}}">Dismiss request</button>
+          </form>
+        </article>
+      {% endfor %}
       {% for detail in notice.details %}
         <div class="row">
           <div>
@@ -92,6 +109,7 @@
           </form>
         </div>
       {% endfor %}
+      {% for event in notice.policy %}{{policy_alert(event, review=true)}}{% endfor %}
       {% for conflict in notice.conflicts %}
         {% set handoff = conflict.kind == 'owner' %}
         {% set current = conflict.current %}

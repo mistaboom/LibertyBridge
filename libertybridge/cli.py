@@ -58,7 +58,7 @@ def backup():
                         copy.execute(f"UPDATE traffic_state SET {column}=?", (value,))
             if copy.execute("SELECT 1 FROM sqlite_master WHERE name='device_owners'").fetchone():
                 copy.execute("DELETE FROM device_owners WHERE released>=seq")
-            for table in ("device_signouts", "device_conflicts", "recent_usage", "usage_reviews"):
+            for table in ("device_signouts", "device_conflicts", "recent_usage", "usage_reviews", "password_requests"):
                 if copy.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
                     copy.execute(f"DELETE FROM {table}")
             if copy.execute("SELECT 1 FROM sqlite_master WHERE name='kernel_meter'").fetchone():
@@ -275,7 +275,7 @@ def main():
             parser.error("Run initial setup at an interactive terminal.")
         with state.database() as db:
             if admins.directory(db):
-                parser.error("Already initialized. Use the Administrators page.")
+                parser.error("Already initialized. Use the Accounts page.")
         form = {
             key: input(label + " > ")
             for key, label in (

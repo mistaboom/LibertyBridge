@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from libertybridge import cli, policy_events as alerts, state, traffic
+from libertybridge.identity import Problem
 
 CLIENT = (2, "02:00:00:00:00:12", "10.0.0.12")
 OTHER = (2, "02:00:00:00:00:13", "10.0.0.12")
@@ -58,6 +59,60 @@ class PolicyEventTests(unittest.TestCase):
 
     def recent(self, limit=100):
         return alerts.recent(self.db, self.cfg, limit)
+
+    def pending(self):
+        return alerts.recent(self.db, self.cfg, pending=True)
+
+    def test_shared_review_covers_only_observations_shown_even_in_same_second(self):
+        self.record([TLS, TLS], self.link())
+        first, = self.pending()
+        self.assertNotIn("fingerprint", first)
+        self.assertNotIn("token", self.recent()[0])
+        self.record([TLS], self.link())
+        alerts.review(self.db, self.cfg, "operator", first)
+        next_event, = self.pending()
+        self.assertEqual((next_event["id"], next_event["count"]), (first["id"], 3))
+        self.assertNotEqual(first["token"], next_event["token"])
+        with self.assertRaises(Problem) as stale:
+            alerts.review(self.db, self.cfg, "other", first)
+        self.assertEqual(stale.exception.status, 409)
+        alerts.review(self.db, self.cfg, "other", next_event)
+        self.assertFalse(self.pending())
+        self.assertEqual(self.recent()[0]["downloaded"], 120_000)
+        self.record([TLS], self.link())
+        self.assertEqual(len(self.pending()), 1)
+        self.assertFalse(self.db.execute("SELECT 1 FROM audit WHERE event LIKE '%gaming.test%'").fetchone())
+
+    def test_review_rejects_missing_expired_mismatched_and_reused_group(self):
+        self.record([HTTP])
+        old, = self.pending()
+        alerts.clear(self.db)
+        self.record([HTTP, UDP])
+        other, current = self.pending()
+        self.assertEqual(old["id"], current["id"])
+        for invalid in ({}, old, dict(other, id=current["id"]), dict(current, token=current["token"][:-1])):
+            with self.assertRaises(Problem):
+                alerts.review(self.db, self.cfg, "operator", invalid)
+        self.assertEqual(len(self.pending()), 2)
+        for changed in (dict(patrol=2), dict(as_of=self.start + timedelta(days=31))):
+            with self.assertRaises(Problem):
+                alerts.review(self.db, dict(self.cfg, **changed), "operator", current)
+        self.assertFalse(self.db.execute("SELECT 1 FROM policy_events WHERE reviewed_count>0").fetchone())
+
+    def test_existing_observations_become_reviewable_on_upgrade(self):
+        self.record([HTTP, HTTP])
+        self.db.execute("DROP INDEX policy_pending")
+        self.db.execute("ALTER TABLE policy_events DROP COLUMN reviewed_count")
+        self.db.execute("PRAGMA user_version=17")
+        self.db.commit()
+        state.init()
+        event, = self.pending()
+        self.assertEqual(event["downloaded"], 100_000)
+        alerts.review(self.db, self.cfg, "operator", event)
+        self.db.commit()
+        state.init()
+        self.assertFalse(self.pending())
+        self.assertEqual(self.recent()[0]["downloaded"], 100_000)
 
     def test_event_validation_uses_current_monitor_catalog(self):
         event = (CLIENT, "adult", "tls", "refreshed.test", 70000)

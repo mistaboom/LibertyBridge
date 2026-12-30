@@ -1,11 +1,44 @@
-{% from 'sections.html' import disclosure %}
+{% from "feedback.html" import feedback %}
+{% from "identity.html" import identity_fields, confirm_operator, password_fields %}
 {% from "account_actions.html" import account_actions, controls, deletion_feedback with context %}
 {% from "table.html" import search, column, expand, details %}
+{% set profile = profile|default({}) %}
+<div class="accounts-heading">
+  <h1>{{heading}}</h1>
+  <details id="manual-account"{% if name_error is defined or add_error is defined %} open{% endif %}>
+    <summary class="button" aria-label="Add account"><span aria-hidden="true">+</span> Account</summary>
+    {# With scripts off, the server validates only the selected role's fields. #}
+    <div class="panel stack">
+      <form method="post" action="/admin/setup" class="stack" data-add-account novalidate
+            data-refresh="directory-region admin-tabs" data-reset-on-save data-clear-password>
+        {{action("add")}}
+        {{identity_fields(include_password=false,profile=profile,error=name_error|default(''))}}
+        <label class="check"><input type="checkbox" name="administrator" value="yes"{% if profile.get('administrator')=='yes' %} checked{% endif %}>Administrator</label>
+        <fieldset class="stack" data-for="crew">
+          <p>Give the verified applicant a one-time setup code. They must set a password and sign the agreement before approval.</p>
+          <label class="check"><input type="checkbox" name="verified" value="yes" required{% if profile.get('verified')=='yes' %} checked{% endif %}>I checked this person’s ID in person.</label>
+        </fieldset>
+        <fieldset class="stack" data-for="administrator">
+          <p>The new administrator will have full access to settings, accounts and signed agreements across patrols.</p>
+          <div class="grid">{{password_fields('Initial password')}}</div>
+          {{confirm_operator()}}
+        </fieldset>
+        {% if add_error is defined %}
+          {% call feedback("Check the new account", "add-error") %}{{add_error}}{% endcall %}
+        {% endif %}
+        <div class="actions"><button>Add account</button></div>
+      </form>
+    </div>
+  </details>
+</div>
 {% set duplicates_only = reviewing == 'duplicates' %}
 {% set shown = matches|length if duplicates_only else pending|length if reviewing else members|length %}
 {% set no_matches = "No pending requests match another current account." %}
 <div id="directory-region" data-refresh="directory-region admin-tabs" data-poll="10000"
      data-directory-revision="{{directory_revision}}" data-balance-revision="{{balance_revision}}">
+{% if unlinked|default([]) %}
+  <p class="notice">Administrator access still exists for {{unlinked|join(', ')}}. A separate crew registration already uses the login or identity. Check both records before resolving the conflict. No accounts were merged.</p>
+{% endif %}
 {% if pending %}
 <a data-switch class="pending-banner" href="/admin/people?status=pending">
   <strong>{{pending|length}} account{{'' if pending|length == 1 else 's'}} pending approval</strong>
@@ -17,12 +50,18 @@
   {# Another administrator may have removed the account while this form was open. #}
   {% if delete_error is defined %}
     {% set target = members|selectattr('id', 'equalto', delete_id|int)|first %}
-    {% if target is undefined or target.administrator or target.status not in ('active','suspended') %}
+    {% if target is undefined or target.administrator==session.operator or target.status not in ('active','suspended') %}
       {{deletion_feedback()}}
     {% endif %}
   {% endif %}
+  {% if edit_error is defined %}
+    {% set target = members|selectattr('id', 'equalto', edit_id|int)|first %}
+    {% if target is undefined or target.status not in ('active','suspended') %}
+      {% call feedback("Check account changes", "edit-error") %}{{edit_error}}{% endcall %}
+    {% endif %}
+  {% endif %}
   <div class="table-tools" hidden>
-    {{search("Search accounts", "Name, username or #number")}}
+    {{search("Search accounts", "Name, username, #number")}}
     <label>Status
       <select name="status" data-filter autocomplete="off">
         <option value="">All statuses</option>
@@ -38,6 +77,13 @@
       <select name="quota" data-filter autocomplete="off">
         <option value="">All types</option>
         {% for mode in ('standard','custom','unlimited') %}<option value="{{mode}}">{{mode|capitalize}}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Role
+      <select name="role" data-filter autocomplete="off">
+        <option value="">All roles</option>
+        <option value="crew">Crew</option>
+        <option value="administrator">Admins</option>
       </select>
     </label>
   </div>
@@ -68,6 +114,8 @@
     {% for a in members %}
     {% set related = matches.get(a.id, []) %}
     <tbody data-row data-id="{{a.id}}" data-name="{{a.full_name|admin_name}}" data-username="{{a.username}}"
+           data-role="{{'administrator' if a.administrator else 'crew'}}"
+           {% if a.status!='pending' %}data-first="{{a.first_name}}" data-middle="{{a.middle_name}}" data-last="{{a.last_name}}" data-revision="{{a.revision}}"{% endif %}
            data-status="{{a.status}}" data-quota="{{a.quota_mode}}" data-created="{{a.created}}"
            data-used="{{a.balance.used}}" data-limit="{{a.balance.limit if a.balance.limit is not none else 'Infinity'}}"
            {% if a.custom_bytes %}data-amount="{{a.custom_bytes/1000000000}}"{% endif %}
@@ -76,7 +124,7 @@
            {% if (duplicates_only and not related) or (reviewing and a.status!='pending') %}hidden{% endif %}>
       <tr class="record account-summary">
         <th scope="row">{{a.full_name|admin_name}}
-          {% if a.is_sample %}<small>Simulated</small>{% elif a.administrator %}<small>Administrator</small>{% endif %}
+          {% if a.is_sample %}<small>Simulated</small>{% elif a.administrator %}<small>Administrator{% if a.administrator==session.operator %} · You{% endif %}</small>{% endif %}
           {% if related %}
           <span class="duplicate-flag">Possible duplicate</span>
           <span class="match-summary">Matches {{related[0].username}} · {{related[0].status|capitalize}}{% if related|length>1 %} +{{related|length - 1}} more{% endif %}</span>
@@ -84,7 +132,10 @@
         </th>
         <td class="username" id="user-{{a.id}}">{{a.username}}</td>
         <td class="state">
-          <span class="tag">{{a.status|capitalize}}</span>
+          {% if a.status=='suspended' and a.management_enabled %}
+            <span class="tag">Personal access suspended</span>
+            <small class="warning">Administrator access active</small>
+          {% else %}<span class="tag">{{a.status|capitalize}}</span>{% endif %}
           {% if not a.signed %}<small class="warning">Signature needed</small>{% endif %}
         </td>
         <td class="numeric used">{{a.balance.used|volume}}</td>
@@ -109,12 +160,3 @@
   </p>
 </section>
 </div>
-
-{% call disclosure('Add an account manually', id='manual-account', opened=name_error is defined) %}
-<p>Give the verified applicant a one-time setup code. They must set a password and sign the agreement before approval.</p>
-<form method="post" data-refresh="directory-region admin-tabs" data-reset-on-save action="/admin/setup" class="stack">{{action("add")}}
-{% from "identity.html" import identity_fields %}
-{{identity_fields(include_password=false,profile=profile|default({}),error=name_error|default(''))}}
-<label class="check"><input type="checkbox" name="verified" value="yes" required>I checked this person’s ID in person.</label>
-<button>Add pending account</button></form>
-{% endcall %}

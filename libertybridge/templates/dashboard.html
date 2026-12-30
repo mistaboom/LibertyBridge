@@ -12,25 +12,26 @@
 {% elif monitoring and (not traffic.available or not traffic.controller_healthy) %}
 <p class="notice">Usage may be out of date.</p>
 {% endif %}
-{% if monitoring and session.device and not user.is_sample %}{% include "device_address.html" %}{% endif %}
-{% include "usage.html" %}
 {% endif %}
 {% if not current %}
-<section class="panel stack">
+<section class="panel stack{% if user.status=='active' %} attention{% endif %}">
 <h2>{{'Review the new terms' if user.status=='active' else 'Sign your agreement'}}</h2>
 <p>Sign as {{user.full_name}} to use the internet on this network.</p>
 <details{% if signature_error is defined %} open{% endif %}><summary>Review and sign agreement</summary>
 <form method="post" class="stack" action="/accept">{{csrf()}}{% include "sign.html" %}<button>Accept agreement</button></form>
 </details></section>
-{% elif user.status=='pending' %}
+{% endif %}
+{% if user.status=='active' %}
+{% if monitoring and session.device and not user.is_sample %}{% include "device_address.html" %}{% endif %}
+{% include "usage.html" %}
+{% if current %}{% include "devices.html" %}{% endif %}
+{% elif current and user.status=='pending' %}
 <h1>Pending approval</h1>
 <div class="panel stack"><div><h2>{{user.full_name}} · Request #{{user.id}}</h2>
 <p>Bring your ID and show this request to {% if approvers %}one of the following administrators{% else %}a network administrator{% endif %} for approval.</p>
 {% if approvers %}<ul id="approvers">{% for name in approvers %}<li>{{name}}</li>{% endfor %}</ul>{% endif %}
 {% if cfg.services %}<p>You can use onboard services while you wait.</p>{% endif %}</div>
 <div class="actions"><a class="button" data-check-status href="/dashboard">Check status</a><a href="/record/{{user.id}}/{{terms.version}}.pdf" target="_blank">View signed agreement</a></div></div>
-{% else %}
-{% include "devices.html" %}
 {% endif %}
 {% include "services.html" %}
 {% endblock %}

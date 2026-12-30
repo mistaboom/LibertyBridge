@@ -38,6 +38,16 @@ CREATE TABLE IF NOT EXISTS acceptance (
     accepted_at TEXT NOT NULL, method TEXT NOT NULL, signature TEXT NOT NULL,
     document BLOB, PRIMARY KEY(account,version)
 );
+-- Keep the signing name if the live account is subsequently corrected.
+CREATE TABLE IF NOT EXISTS agreement_names (
+    account INTEGER NOT NULL, version INTEGER NOT NULL, full_name TEXT NOT NULL,
+    PRIMARY KEY(account,version),
+    FOREIGN KEY(account,version) REFERENCES acceptance(account,version) ON DELETE CASCADE
+) WITHOUT ROWID;
+CREATE VIEW IF NOT EXISTS signed_agreements AS
+    SELECT s.*,coalesce(n.full_name,a.full_name) AS signed_name
+    FROM acceptance s JOIN accounts a ON a.id=s.account
+    LEFT JOIN agreement_names n ON n.account=s.account AND n.version=s.version;
 CREATE TABLE IF NOT EXISTS devices (
     id INTEGER PRIMARY KEY, account INTEGER NOT NULL REFERENCES accounts,
     browser_key TEXT NOT NULL, name TEXT NOT NULL, last_login TEXT NOT NULL,

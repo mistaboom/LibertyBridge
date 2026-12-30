@@ -414,6 +414,71 @@ def exercise_network(page, password):
     print("PASS  Inline validation, retry and network draft preservation")
 
 
+def exercise_account_editor(page, password):
+    page.set_viewport_size({"width": 320, "height": 740})
+    assert not page.locator('.admin-nav a[href="/admin/administrators"]').count()
+    add = page.locator("#manual-account")
+    add.locator("summary").click()
+    assert add.locator("[name=verified]").is_visible()
+    assert add.locator("[name=password]").is_disabled()
+    first = add.locator("[name=first_name]")
+    first.fill("Rowan")
+    add.locator("[name=last_name]").fill("Test")
+    add.locator("[name=username]").fill("rowan-test")
+    add.locator("[name=administrator]").check()
+    assert add.locator("[name=verified]").is_disabled()
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    initial = secrets.token_urlsafe()
+    for field in ("password", "confirm"):
+        add.locator(f"[name={field}]").fill(initial)
+    add.locator("[name=current_password]").fill(password)
+    add.get_by_role("button", name="Add account").click()
+    row = page.locator("tbody[data-username=rowan-test]")
+    row.wait_for()
+    assert row.get_attribute("data-role") == "administrator"
+    assert add.locator("[name=verified]").is_visible() and not first.input_value()
+    add.locator("summary").click()
+    page.select_option("select[name=role]", "administrator")
+    assert not page.locator("[data-role=crew]:visible").count()
+    page.select_option("select[name=role]", "")
+    row.locator("button[data-expand]").click()
+    edit = row.locator("form[data-allowance]")
+    assert edit.locator("[name=first_name]").input_value() == "Rowan"
+    assert not edit.locator("[name=username], [name=password]").count()
+    admin = edit.locator("[name=administrator]")
+    confirm = edit.locator("[name=current_password]")
+    assert admin.is_checked() and confirm.is_hidden() and confirm.is_disabled()
+    edit.locator("[name=middle_name]").fill("Jordan")
+    edit.locator("[name=mode]").select_option("custom")
+    edit.locator("[name=amount]").fill("3.5")
+    admin.uncheck()
+    confirm.fill(password)
+    admin.check()
+    assert confirm.is_disabled() and not confirm.input_value()
+    admin.uncheck()
+    confirm.fill(password)
+    edit.get_by_text("Save changes", exact=True).click()
+    page.locator('tbody[data-username=rowan-test][data-role=crew][data-limit="3500000000"]').wait_for()
+    assert "ROWAN JORDAN TEST" in row.inner_text()
+    assert not admin.is_checked() and confirm.is_hidden()
+    # The reloaded, lazily cloned editor belongs to this account.
+    assert edit.locator("[name=middle_name]").input_value() == "Jordan"
+    assert edit.locator("[name=last_name]").input_value() == "Test"
+    admin.check()
+    confirm.fill(password)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    edit.get_by_text("Save changes", exact=True).click()
+    page.locator('tbody[data-username=rowan-test][data-role=administrator][data-limit="3500000000"]').wait_for()
+    deletion = row.locator(".delete-account")
+    deletion.locator("summary").click()
+    deletion.locator("[name=confirm]").fill("rowan-test")
+    deletion.locator("[name=password]").fill(password)
+    deletion.locator("button").click()
+    row.wait_for(state="detached")
+    page.set_viewport_size({"width": 390, "height": 844})
+    print("PASS  Mobile account creation, role filtering, combined edits and administrator confirmation")
+
+
 def exercise_accounts(page, password):
     badge = page.locator('.admin-nav a[href="/admin/people"] .pending-count')
     banner = page.locator("a.pending-banner")
@@ -438,6 +503,8 @@ def exercise_accounts(page, password):
     queue.goto(page.url)
     manage = queue.locator('tbody[data-username="browser-check"]')
     manage.locator("[data-expand]").click()
+    assert manage.get_by_text("Change my password").is_visible()
+    assert manage.locator("[data-allowance] input[type=checkbox]").is_disabled()
     # A real draft pauses updates, but a clean editor hidden by Pending must
     # not lock the queue. Discard only the hidden edits and keep the filters.
     manage.locator("[name=mode]").select_option("custom")
@@ -488,6 +555,12 @@ def exercise_accounts(page, password):
     )
     basic.set_default_timeout(5000)
     basic.goto(page.url + "?status=pending")
+    add = basic.locator("#manual-account")
+    add.locator("summary").click()
+    assert add.locator("[name=current_password]").is_hidden()
+    add.locator("[name=administrator]").check()
+    assert add.locator("[name=current_password]").is_visible() and not add.locator("[name=verified]").is_visible()
+    add.locator("summary").click()
     applicant = basic.locator("tbody[data-username=applicant]")
     applicant.get_by_text("Review request", exact=True).click()
     assert "status=pending" in basic.url
@@ -640,7 +713,7 @@ def exercise_accounts(page, password):
     used.locator("button").click()
     direction = used.get_attribute("aria-sort")
     custom.locator("input[name=amount]").fill("15")
-    custom.get_by_text("Save allowance", exact=True).click()
+    custom.get_by_text("Save changes", exact=True).click()
     page.locator("tbody[data-username=test_custom][data-limit='15000000000']").wait_for()
     assert page.evaluate("window.sameDirectory")
     assert used.get_attribute("aria-sort") == direction and usernames() == ["test_custom"]
@@ -684,6 +757,9 @@ def exercise_accounts(page, password):
     custom.wait_for(state="detached")
     assert page.evaluate("window.sameDirectory") and not usernames()
     assert other.count() == 1
+    search.fill("")
+    page.select_option("select[name=status]", "")
+    exercise_account_editor(page, password)
     print(
         "PASS  Account filters, approval and denial, setup receipt, mobile deletion and script-free errors"
     )
@@ -842,7 +918,7 @@ def exercise(browser, url):
     open_administration(admin)
     exercise_overview(admin)
     exercise_updates(admin, password)
-    for section in ("plan", "agreement", "patrol", "network", "site", "administrators", "alerts", "inbox", "people"):
+    for section in ("plan", "agreement", "patrol", "network", "site", "alerts", "inbox", "people"):
         if section == "inbox":
             with state.database(write=True) as db:
                 mac = "02:10:20:30:40:50"
@@ -951,6 +1027,14 @@ def exercise(browser, url):
     admin.get_by_text("Completed patrols will appear", exact=False).wait_for()
     admin.goto(url + "/admin")
     admin.get_by_role("link", name="My usage", exact=True).click()
+    # The agreement and private-address notices must both precede the balance.
+    with patch.object(web.traffic, "device_status", return_value="private"):
+        admin.reload()
+    warnings = admin.locator(".panel.attention")
+    assert warnings.count() == 2
+    assert admin.locator("#device-address .attention").count() == 1
+    assert warnings.last.bounding_box()["y"] < admin.locator(".balance").bounding_box()["y"]
+    assert admin.evaluate("document.documentElement.scrollWidth <= innerWidth")
     admin.get_by_text("Review and sign agreement", exact=True).click()
     correct_typed_signature(admin, "/accept", "Test Operator")
     admin.get_by_text("Your devices", exact=True).wait_for()

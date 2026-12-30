@@ -12,7 +12,8 @@ from datetime import UTC, timedelta
 from ipaddress import ip_address
 from itertools import chain, islice
 
-from . import policy_domains, traffic
+from . import policy_domains, state, traffic
+from .identity import check
 from .network import canonical_mac
 
 _WINDOW = 15 * 60
@@ -41,6 +42,13 @@ def initialize(db):
     )""")
     db.execute("CREATE INDEX IF NOT EXISTS policy_first ON policy_events(first)")
     db.execute("CREATE INDEX IF NOT EXISTS policy_latest ON policy_events(last)")
+    if not any(row[1] == "reviewed_count" for row in db.execute("PRAGMA table_info(policy_events)")):
+        # The count advances even when multiple intervals share a timestamp.
+        # Keeping the review on the group gives it exactly the same lifetime.
+        db.execute("""ALTER TABLE policy_events ADD COLUMN reviewed_count INTEGER NOT NULL
+                      DEFAULT 0 CHECK(reviewed_count BETWEEN 0 AND count)""")
+    db.execute("""CREATE INDEX IF NOT EXISTS policy_pending ON policy_events(last)
+                  WHERE reviewed_count<count""")
 
 
 def clear(db):
@@ -157,18 +165,55 @@ def record(db, cfg, events, owners, *, policy_match=None):
     return accepted
 
 
-def recent(db, cfg, limit=100):
+def _lower(cfg):
+    return (cfg["as_of"].astimezone(UTC) - _RETENTION).isoformat()
+
+
+def _token(row, count):
+    # A cleared patrol or a usage reset can reuse a row ID. Bind reviews to
+    # the specific group and number of observations shown, without publishing
+    # the internal device fingerprint.
+    return f"{count}." + state.digest(f"{row['fingerprint'].hex()}:{count}")
+
+
+def recent(db, cfg, limit=100, *, pending=False):
     """Administrator-only rows. Never resolve an old address against current links."""
     if type(limit) is not int or limit <= 0:
         return []
-    lower = (cfg["as_of"].astimezone(UTC) - _RETENTION).isoformat()
-    return [dict(row) for row in db.execute(
-        """SELECT e.first,e.last,e.count,e.category,e.evidence,e.downloaded,e.site,e.vlan,e.address,
+    unreviewed = "AND e.reviewed_count<e.count" if pending else ""
+    rows = db.execute(
+        f"""SELECT e.id,e.fingerprint,e.first,e.last,e.count,e.category,e.evidence,e.downloaded,e.site,e.vlan,e.address,
                   e.account,e.device,a.record_username AS username,a.full_name,d.name
            FROM policy_events e
            LEFT JOIN account_records a ON a.id=e.account AND a.patrol=?1
            LEFT JOIN devices d ON d.id=e.device AND d.account=a.id
-           WHERE e.first>=?2 AND EXISTS (SELECT 1 FROM policy_event_scope WHERE patrol=?1)
+           WHERE e.first>=?2 AND EXISTS (SELECT 1 FROM policy_event_scope WHERE patrol=?1) {unreviewed}
            ORDER BY e.last DESC,e.id DESC LIMIT ?3""",
-        (cfg["patrol"], lower, min(limit, _MAX_GROUPS)),
-    )]
+        (cfg["patrol"], _lower(cfg), min(limit, _MAX_GROUPS)),
+    )
+    events = []
+    for row in rows:
+        event = dict(row)
+        del event["fingerprint"]
+        if pending:
+            event["token"] = _token(row, row["count"])
+        events.append(event)
+    return events
+
+
+def review(db, cfg, operator, form):
+    """Acknowledge only observations the administrator saw, even on an active download."""
+    row = db.execute(
+        """SELECT id,fingerprint,reviewed_count,count FROM policy_events
+           WHERE id=? AND first>=? AND EXISTS (SELECT 1 FROM policy_event_scope WHERE patrol=?)""",
+        (form.get("id"), _lower(cfg), cfg["patrol"]),
+    ).fetchone()
+    stale = "This policy alert changed or was already reviewed. Refresh the inbox."
+    token = form.get("token", "")
+    seen = token.partition(".")[0]
+    check(row and re.fullmatch(r"[1-9][0-9]{0,18}", seen), stale, 409)
+    count = int(seen)
+    check(row["reviewed_count"] < count <= row["count"] and token == _token(row, count), stale, 409)
+    db.execute("UPDATE policy_events SET reviewed_count=? WHERE id=?", (count, row["id"]))
+    # The audit trail outlives the evidence. Do not copy identifying details.
+    state.audit(db, operator, "Reviewed a policy alert")
