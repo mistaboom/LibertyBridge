@@ -21,7 +21,25 @@ The local network list determines what remains local. The router and switches en
 - **Unsupported frames** counts packet copies the monitor could not decode. The dashboard and console status show the cumulative count and the latest report time in UTC when known. Each new report triggers a five-minute warning about service estimates and device matches. The warning expires without clearing the count. Worker health and forwarding counters are checked separately.
 - **Counter warnings** mean the controller saw a full or replaced counter table. Check the event log and compare vessel totals with the provider. The warning count persists across worker restarts.
 
-If the unsupported count keeps rising, run `sudo journalctl -u libertybridge-monitor.service -g 'Classified packet copies' -n 6`. About every five minutes the monitor logs counts since the worker started. Compare consecutive entries from the same worker. Check VLAN configuration for `stacked_vlan` or `reserved_vlan`. A `short_ipv4` or `short_ipv6` count indicates an incomplete header or fewer bytes than the IP header declared. The breakdown contains no payloads or device addresses. Older workers log only the total.
+### Investigating unsupported frames
+
+Use the dashboard’s **Last reported** time in UTC to find the next monitor report. Allow around five minutes for the report to appear. To see the most recent intervals with rejections, run
+
+```sh
+sudo journalctl --utc -u libertybridge-monitor.service -g 'Unsupported frame details' -n 6
+```
+
+Each entry groups the first 16 rejected copies in that interval. For example, `sampled=16/24` means the details cover 16 of 24 rejections. Each group’s `copies` count applies only to that sample. A normal stop or interface change also writes any pending sample. The separate `Classified packet copies` entries still count **all** rejections by reason since the worker started or reopened its ports. Compare consecutive totals from the same worker. Earlier versions may have only reason counts or a single total.
+
+For example, a group might read
+
+```text
+short_ipv4 port=lan direction=ingress vlan=yes declared_ip=1500 available_ip=1496 protocol=TCP copies=2
+```
+
+- This group contains two tagged copies entering the LAN port. Each declared 1,500 IP bytes with 1,496 available. Both lengths exclude Ethernet and VLAN headers. A tag reported separately by the adapter still counts as present.
+- For `short_ipv4` and `short_ipv6`, compare the declared and available IP lengths. The protocol comes from the IPv4 Protocol or IPv6 base Next Header field. A number can indicate an extension header. The monitor does not inspect transport data to confirm it. An incomplete IPv6 header can leave fields unknown. Other failures may show only the captured Ethernet frame size. Check VLAN configuration for `stacked_vlan` or `reserved_vlan`.
+- Compare LAN ingress with router egress. Similar details can suggest the same upload crossed both ports. Counts alone cannot prove a match or identify the source of a length mismatch. The report omits device addresses, VLAN IDs, transport ports and payloads.
 
 The monitor can see copies on both sides of the bridge, including attempts blocked before forwarding. A count alone cannot identify a device, determine a cause or establish missing bytes. Older databases have no report time for historical counts. On releases that used packet copies for billing, a missed billable copy could have reduced recorded usage. Upgrading preserves those totals.
 

@@ -413,22 +413,28 @@ class AccountingTests(unittest.TestCase):
             self.assertFalse(info["healthy"])
 
     def test_unsupported_timestamp_advances_only_on_new_copies(self):
+        import socket
         from threading import Event
         from unittest.mock import Mock
+
+        from test_observe import packet
 
         from libertybridge import policy_index
 
         stop = Event()
-        source = Mock(drops=0, unsupported=0, attachments=set())
-        source.peers.return_value = {}
+        with patch("libertybridge.observe.socket.socket"):
+            source = runtime.Observer("lan", router="wan")
+        frame, *_ = packet()
+        short = frame[:-7]  # Strip padding and one byte of the declared IP datagram.
         clock = self.enterContext(patch.object(runtime, "time"))
         clock.monotonic.return_value = 0
-        samples = iter([(1000, 0), (1001, 1), (1002, 1), (1003, 3), (1004, 3)])
+        samples = iter([(1000, 0), (1001, 1), (1002, 0), (1003, 2), (1004, 0)])
         reports = []
 
         def poll(networks, delay):
-            clock.time.return_value, source.unsupported = next(samples)
-            source.unsupported_reasons = {"short_ipv4": source.unsupported}
+            clock.time.return_value, copies = next(samples)
+            for _ in range(copies):
+                source._frame({}, None, "wan", socket.PACKET_OUTGOING, short, None, 0)
             with state.database() as db:
                 reports.append(
                     tuple(
@@ -437,20 +443,25 @@ class AccountingTests(unittest.TestCase):
                         ).fetchone()
                     )
                 )
-            if clock.time.return_value == 1004:
+            if clock.time.return_value == 1002:
                 clock.monotonic.return_value = 301
+            if clock.time.return_value == 1004:
                 stop.set()
             return ()
 
         with state.database(write=True) as db:
             db.execute("UPDATE traffic_state SET unsupported=2")
-        source.poll_billing.side_effect = poll
+        source.poll_billing = Mock(side_effect=poll)
         self.enterContext(patch.object(policy_index, "Index"))
         self.enterContext(patch.object(runtime.Ports, "load", return_value=PORTS))
         self.enterContext(patch.object(runtime, "Observer", return_value=source))
         with self.assertLogs(runtime.LOG, "INFO") as logs:
             runtime.observe(PORTS, stop)
-        self.assertIn("unsupported=3 short_ipv4=3", logs.output[-1])
+        self.assertIn("unsupported=1 short_ipv4=1", logs.output[-3])
+        # One periodic report, then the remaining two copies at shutdown.
+        detail = "short_ipv4 port=router direction=egress vlan=no declared_ip=40 available_ip=39"
+        self.assertIn(f"sampled=1/1 | {detail} protocol=TCP copies=1", logs.output[-2])
+        self.assertIn(f"sampled=2/2 | {detail} protocol=TCP copies=2", logs.output[-1])
         self.assertEqual(reports, [(2, 0), (2, 0), (3, 1001), (3, 1001), (5, 1003)])
         with state.database() as db:
             row = db.execute(
@@ -512,6 +523,7 @@ class AccountingTests(unittest.TestCase):
         stop = Event()
         first = Mock(drops=2, unsupported=0, attachments=set())
         second = Mock(drops=1, unsupported=0, attachments=set())
+        first.take_frame_details.return_value = second.take_frame_details.return_value = ""
         second.peers.return_value = {}
         first.poll_billing.return_value = (
             Interval(datetime.now(UTC), {(*DEVICE, "unknown"): (84, 0)}),

@@ -31,6 +31,7 @@ _VLAN_VALID = 1 << 4
 _ETH_P_ALL = 3
 _MAX_BUCKETS = 8192
 _MAX_FLOWS = 4096
+_FRAME_SAMPLE_LIMIT = 16
 _IPV4 = struct.Struct("!BxH2xHxB2x4s4s")
 _ZERO_MAC = bytes(6)
 
@@ -42,6 +43,36 @@ def _aux_vlan(controls):
             if status & _VLAN_VALID:
                 return tci & 0xFFF
     return None
+
+
+def _frame_detail(reason, frame, vlan, lan, outgoing):
+    """Keep only fixed labels and numbers from a rejected copy, never its contents."""
+    port = "lan" if lan else "router"
+    direction = "egress" if outgoing else "ingress"
+    inline = frame[12:14] in (b"\x81\x00", b"\x88\xa8")
+    if inline or vlan is not None:
+        tag = "yes"
+    elif len(frame) < 14 or reason == "short_vlan_metadata":
+        tag = "unknown"
+    else:
+        tag = "no"
+    detail = f"{reason} port={port} direction={direction} vlan={tag}"
+    # Only a single IP layer has an unambiguous offset for these failures.
+    # Use the same byte units for both lengths, even with a stripped VLAN.
+    offset = 18 if inline else 14
+    available = len(frame) - offset
+    if reason in ("short_ipv4", "invalid_ipv4_length"):
+        declared = struct.unpack_from("!H", frame, offset + 2)[0]
+        protocol = frame[offset + 9]
+    elif reason in ("short_ipv6", "zero_ipv6_payload"):
+        if available < 40:
+            return f"{detail} declared_ip=unknown available_ip={available} protocol=unknown"
+        declared = 40 + struct.unpack_from("!H", frame, offset + 4)[0]
+        protocol = frame[offset + 6]  # Base Next Header only. Do not follow extensions.
+    else:
+        return f"{detail} frame_bytes={len(frame)}"
+    name = {1: "ICMP", 6: "TCP", 17: "UDP", 58: "ICMPv6"}.get(protocol, protocol)
+    return f"{detail} declared_ip={declared} available_ip={available} protocol={name}"
 
 
 def _unicast(address):
@@ -360,7 +391,10 @@ class Observer:
         self.local_macs = {mac.lower() for mac in local_macs}
         self._local_sources = {bytes.fromhex(mac.replace(":", "")) for mac in self.local_macs}
         self.drops = self.packets = 0
-        self.unsupported_reasons = Counter()
+        self.unsupported_reasons = {}
+        self._frame_samples = Counter()
+        self._samples_left = _FRAME_SAMPLE_LIMIT
+        self._reported_unsupported = 0
         self._policy_match = policy_match
         self.events = {}
         self.sites = {}
@@ -503,18 +537,43 @@ class Observer:
 
     @property
     def unsupported(self):
-        return self.unsupported_reasons.total()
+        return sum(self.unsupported_reasons.values())
+
+    def _reject(self, reason, side, kind, frame, vlan):
+        counts = self.unsupported_reasons
+        counts[reason] = counts.get(reason, 0) + 1
+        # Bound work by copies, even if every rejected header is different.
+        if self._samples_left:
+            self._samples_left -= 1
+            detail = _frame_detail(
+                reason, frame, vlan, side == self.interface, kind == socket.PACKET_OUTGOING
+            )
+            self._frame_samples[detail] += 1
+
+    def take_frame_details(self):
+        """Drain one interval's sample without resetting the worker's reason totals."""
+        if not self._frame_samples:
+            return ""
+        total = self.unsupported
+        count = total - self._reported_unsupported
+        report = f"sampled={self._frame_samples.total()}/{count}"
+        for detail, copies in self._frame_samples.items():
+            report += f" | {detail} copies={copies}"
+        self._frame_samples.clear()
+        self._samples_left = _FRAME_SAMPLE_LIMIT
+        self._reported_unsupported = total
+        return report
 
     def _record(self, totals, resolve, frame, controls, flags, sender, now):
         if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
             self.drops += 1
             return
+        side, _, kind = sender[:3]
         try:
             vlan = _aux_vlan(controls)
         except struct.error:
-            self.unsupported_reasons["short_vlan_metadata"] += 1
+            self._reject("short_vlan_metadata", side, kind, frame, None)
             return
-        side, _, kind = sender[:3]
         self._frame(totals, resolve, side, kind, frame, vlan, now)
 
     def _frame(self, totals, resolve, side, kind, frame, vlan, now):
@@ -534,13 +593,13 @@ class Observer:
         try:
             packet = _decode(frame, vlan, down, resolve)
         except _FrameError as error:
-            self.unsupported_reasons[str(error)] += 1
+            self._reject(str(error), side, kind, frame, vlan)
             return
         except struct.error:
-            self.unsupported_reasons["short_header"] += 1
+            self._reject("short_header", side, kind, frame, vlan)
             return
         except ValueError:
-            self.unsupported_reasons["invalid_address"] += 1
+            self._reject("invalid_address", side, kind, frame, vlan)
             return
         if packet is None:
             return

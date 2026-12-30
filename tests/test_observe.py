@@ -341,6 +341,66 @@ class ObserverTests(unittest.TestCase):
         )
         self.assertEqual(self.observe.unsupported, len(invalid))
         self.assertFalse(self.observe.events or self.observe.attachments or self.observe.peers())
+        details = self.observe.take_frame_details()
+        self.assertIn(
+            "short_ethernet port=lan direction=ingress vlan=unknown frame_bytes=10", details
+        )
+        self.assertIn("declared_ip=unknown available_ip=37 protocol=unknown", details)
+        self.assertIn("declared_ip=60 available_ip=56 protocol=TCP", details)
+        for private in (CLIENT, MAC, "ignored", "54000", "198.51.100.10"):
+            self.assertNotIn(private, details)
+
+    def test_short_ip_details_match_port_direction_and_ip_bytes_across_vlan_formats(self):
+        self.start(router="uplink")
+        out = ("uplink", 0, socket.PACKET_OUTGOING)
+        incoming = ("uplink", 0, socket.PACKET_OTHERHOST)
+
+        def short(**opts):
+            frame, *rest = packet(**opts)
+            return (frame[:-7], *rest)  # Strip six padding bytes and one IP byte.
+
+        inline, *rest = short(vlan=2345, proto=17, reply=True)
+        self.assertFalse(
+            self.read(
+                short(),
+                short(side=out, aux=0),
+                short(side=incoming),
+                (inline, *rest),
+                (inline[:12] + b"\x88\xa8" + inline[14:], *rest),
+                short(client="2001:db8:1::3", remote="2001:db8:2::4", proto=60, vlan=1),
+            )
+        )
+        self.assertEqual(
+            self.observe.take_frame_details(),
+            "sampled=5/5"
+            " | short_ipv4 port=lan direction=ingress vlan=no declared_ip=40 available_ip=39 protocol=TCP copies=1"
+            " | short_ipv4 port=router direction=egress vlan=yes declared_ip=40 available_ip=39 protocol=TCP copies=1"
+            " | short_ipv4 port=lan direction=egress vlan=yes declared_ip=40 available_ip=39 protocol=UDP copies=2"
+            " | short_ipv6 port=lan direction=ingress vlan=yes declared_ip=60 available_ip=59 protocol=60 copies=1",
+        )
+        self.assertEqual(self.observe.unsupported_reasons, {"short_ipv4": 4, "short_ipv6": 1})
+        self.assertEqual((self.observe.drops, self.observe.packets), (0, 0))
+
+    def test_frame_sample_budget_limits_parsing_and_resets_independently_of_totals(self):
+        frame, *rest = packet(data=bytes(64))
+        with patch.object(observe, "_frame_detail", wraps=observe._frame_detail) as detail:
+            self.read(packet(), (frame, rest[0], socket.MSG_TRUNC, rest[-1]))
+            detail.assert_not_called()
+            self.assertFalse(self.observe.take_frame_details())
+            first = (frame[:-7], *rest)
+            self.read(*([first] * 24))
+            self.read(*[(frame[:-n], *rest) for n in range(8, 32)])
+            self.assertEqual(detail.call_count, 16)
+            report = self.observe.take_frame_details()
+            self.assertIn("sampled=16/48", report)
+            self.assertEqual(report.count(" | "), 1)
+            self.assertIn("copies=16", report)
+            self.assertFalse(self.observe.take_frame_details())
+            self.read(first)
+            self.assertEqual(detail.call_count, 17)
+            self.assertIn("sampled=1/1", self.observe.take_frame_details())
+        self.assertEqual(self.observe.unsupported_reasons, {"short_ipv4": 49})
+        self.assertEqual((self.observe.drops, self.observe.packets), (1, 1))
 
     def test_two_sided_only_forwarded_and_exclude_own(self):
         self.start(router="wan", local_macs=(OTHER.upper(),))
@@ -890,6 +950,9 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(
             self.observe.unsupported_reasons, {"short_vlan_metadata": 1, "short_header": 1}
         )
+        details = self.observe.take_frame_details()
+        self.assertIn("short_vlan_metadata port=lan direction=ingress vlan=unknown", details)
+        self.assertIn("short_header port=lan direction=ingress vlan=no frame_bytes=30", details)
         self.assertEqual(self.observe.packets, 1)
         self.observe.close()
         self.observe._sockets[0].close.assert_called_once()

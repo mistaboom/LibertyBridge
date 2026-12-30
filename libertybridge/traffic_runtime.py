@@ -102,6 +102,12 @@ def observe(ports, stop):
             LOG.warning("Bridge interfaces changed. Reopening both capture queues.")
 
 
+def _log_frame_details(source):
+    details = source.take_frame_details()
+    if details:
+        LOG.info("Unsupported frame details since last report: %s", details)
+
+
 def _observe_ports(ports, stop):
     from . import inbox, policies, policy_index
 
@@ -223,9 +229,12 @@ def _observe_ports(ports, stop):
                     last_bad,
                     reasons,
                 )
+                _log_frame_details(source)
                 last_log = time.monotonic()
     finally:
         source.close()
+        # A worker restart or interface change can precede the next five-minute report.
+        _log_frame_details(source)
 
 
 def reconcile(ports, *, started=None, counters_ok=True):
