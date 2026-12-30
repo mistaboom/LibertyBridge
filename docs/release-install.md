@@ -20,6 +20,8 @@ For an offline installation, bring the trusted installer, `libertybridge.json` a
 
 ## First startup
 
+Setup uses text prompts at the console. After sign-in, use the normal administration pages for configuration, including [management addresses and interface assignments](operations.md#management-network).
+
 1. Enter the first administrator's name and username at the terminal and set a password at the private prompt. If setup ran without a terminal, use `sudo /usr/local/sbin/libertybridge bootstrap-admin` before exposing the portal.
 2. Select the management interface from the displayed addresses to configure HTTPS. Choose explicitly whether administrators may sign in over the LAN. Press Enter to keep local access only. You can [configure LAN HTTPS](tls.md) later.
 3. Verify the certificate fingerprint before signing in. In **Administration → Vessel & services**, replace the fictional vessel name and add local links. Review the agreement, plan, time zone and networks before registration.

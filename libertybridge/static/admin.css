@@ -95,11 +95,19 @@
 .page-heading { display: flow-root; margin-bottom: 20px; }
 .page-heading h1 { float: left; line-height: var(--control-height); margin: 0; }
 .page-heading > details > summary { display: flex; width: max-content; margin-left: auto; }
-.page-heading > details > summary::-webkit-details-marker { display: none; }
-.page-heading > details > summary span { font-size: 20px; line-height: 1; }
-.page-heading > details[open] > summary span { transform: rotate(45deg); }
+summary.button::-webkit-details-marker { display: none; }
+.create-item > summary span { font-size: 20px; line-height: 1; }
+.create-item[open] > summary span { transform: rotate(45deg); }
 .page-heading .panel { clear: both; }
+.section-actions { display: flex; flex-wrap: wrap; gap: 14px; }
+.section-actions > details { min-width: 0; max-width: 100%; }
+.section-actions > details[open] { flex-basis: 100%; }
+.section-actions > details:not([open]) > .stack { display: none; }
+.section-actions > details > summary { display: flex; width: max-content; }
+.section-actions > details > .stack { margin-top: var(--panel-gap); }
 @media (max-width: 455px) {
+  .section-actions > details { flex: 1 0 100%; }
+  .section-actions > details > summary { width: 100%; }
   .page-heading h1 { float: none; line-height: 1.18; }
   .page-heading > details > summary { width: 100%; margin-top: var(--panel-gap); }
 }
@@ -127,6 +135,16 @@
 .row-detail { flex-basis: 100%; min-width: 0; }
 .row-detail form { max-width: 36rem; }
 .row-detail code { overflow-wrap: anywhere; }
+
+/* Keep names, usage and review controls aligned across warning groups. */
+@media (min-width: 741px) {
+  .usage-warning {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto;
+    font-variant-numeric: tabular-nums;
+  }
+  .usage-warning > .form-result { grid-column: 1 / -1; }
+}
 
 /* Keep a reading beside its label, or directly underneath when space runs out. */
 .readings .line { gap: 2px 12px; align-items: baseline; }

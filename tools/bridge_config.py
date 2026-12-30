@@ -17,25 +17,6 @@ BRIDGE = "br-lb"
 FILES = ("interfaces", "resolv.conf", "lan.env")
 
 
-def _portal(raw, interface):
-    """Repin TLS without evaluating shell syntax or changing privileges."""
-    expected = {
-        "LB_INTERFACE": (interface,),
-        "LB_WEB_ADMIN": ("0", "1"),
-        "LB_ENABLE_NETWORK": ("0", "1"),
-    }
-    positions = []
-    for pos, fields in appliance._directives(raw):
-        key, _, value = fields[0].partition("=")
-        if len(fields) != 1 or value not in expected.pop(key, ()):
-            raise ValueError("Unexpected or mismatched portal settings.")
-        if key == "LB_INTERFACE":
-            positions.append(pos)
-    if expected:
-        raise ValueError("Incomplete portal settings.")
-    return appliance._splice(raw, positions, [f"LB_INTERFACE={BRIDGE}\n"])
-
-
 def render(interfaces, resolver, portal, *, interface, address, gateway, dns):
     """Validate a capture and return three files suitable for offline review."""
     host = appliance._inspect([interfaces, resolver])
@@ -56,19 +37,11 @@ def render(interfaces, resolver, portal, *, interface, address, gateway, dns):
     if not target.gateway or not target.dns1:
         raise ValueError("A gateway and DNS server are required.")
     updated, resolver = appliance._render([interfaces, resolver], host, target)
-    # The shared parser validated one activation followed by one iface, ignoring
-    # blank lines and comments. Replace only these two remaining port references.
-    positions = [
-        pos
-        for pos, fields in appliance._directives(updated)
-        if fields[0] in ("auto", "allow-hotplug", "iface") and fields[1] == host.interface
-    ]
-    lines = target.ifupdown(BRIDGE).splitlines(keepends=True)
-    updated = appliance._splice(updated, positions, lines[:2])
+    updated = appliance.rebind_interface(updated, BRIDGE)
     check = appliance._inspect([updated, resolver])
     if check.interface != BRIDGE or check.config != target:
         raise ValueError("The staged management configuration failed verification.")
-    return updated, resolver, _portal(portal, host.interface)
+    return updated, resolver, appliance.rebind_portal(portal, host.interface, BRIDGE)
 
 
 def _capture(path):

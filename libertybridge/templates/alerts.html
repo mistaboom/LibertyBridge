@@ -1,42 +1,49 @@
-{% from 'sections.html' import disclosure, page_heading %}
+{% from 'sections.html' import disclosure, page_heading, create_item %}
 {% from "feedback.html" import feedback %}
 {% from "policy_editor.html" import editor with context %}
 {% from "policy_alert.html" import policy_alert with context %}
 {% set adding = policy_open and not policy_form.id and not policy_delete %}
-{% call page_heading(heading, saved, "Policy", "new-policy", adding) %}
-  {{editor(new_policy, adding)}}
-{% endcall %}
-
+{{page_heading(heading, saved)}}
 {% include "review_banner.html" %}
-{% include "policy_directory.html" %}
 {% include "warning_settings.html" %}
 
-{% call disclosure('Test a domain', id='policy-test', opened=domain or test_error or test_results) %}
-  <p>Check saved policies on this appliance without visiting the site or generating an alert.</p>
-  <form method="post" action="/admin/alerts#policy-test" class="actions" data-policy-test>
-    {{action('test')}}
-    <label>Domain<input name="domain" required value="{{domain}}" spellcheck="false" autocapitalize="none" autocomplete="off"></label>
-    <button class="secondary">Test domain</button>
-  </form>
-  <div id="policy-test-results" aria-live="polite">
-    {% if test_error %}
-      {% call feedback('Check the domain', 'domain-error') %}{{test_error}}{% endcall %}
-    {% elif domain %}
-      <strong>Results for {{domain}}</strong>
-      {% for result in test_results %}
-        <div class="row">
-          <div>
-            <b>{{result.name}}</b>{% if not result.enabled %} · Disabled{% endif %}
-            <small>{{result.lists|length}} of {{result.total}} list{{'s' if result.total != 1 else ''}} matched{% if result.lists %} · {{result.lists|join(', ')}}{% endif %}</small>
-            {% if result.message %}<small>{{result.message}}</small>{% endif %}
-          </div>
-          <span class="tag{{' caution' if result.matched and not result.excluded else ' muted'}}">{{'Excluded' if result.excluded else 'Match' if result.matched else 'No match'}}</span>
+{% call disclosure('Domain alerts', id='domain-alerts', opened=true) %}
+  <div class="section-actions">
+    {% call create_item('Policy', 'new-policy', adding, inset=true) %}
+      {{editor(new_policy, adding)}}
+    {% endcall %}
+    <details id="policy-test"{% if domain or test_error or test_results %} open{% endif %}>
+      <summary class="button secondary chevron">Test a domain</summary>
+      <div class="stack">
+        <p>Check saved policies on this appliance without visiting the site or generating an alert.</p>
+        <form method="post" action="/admin/alerts#policy-test" class="actions" data-policy-test>
+          {{action('test')}}
+          <label>Domain<input name="domain" required value="{{domain}}" spellcheck="false" autocapitalize="none" autocomplete="off"></label>
+          <button class="secondary">Test domain</button>
+        </form>
+        <div id="policy-test-results" aria-live="polite">
+          {% if test_error %}
+            {% call feedback('Check the domain', 'domain-error') %}{{test_error}}{% endcall %}
+          {% elif domain %}
+            <strong>Results for {{domain}}</strong>
+            {% for result in test_results %}
+              <div class="row">
+                <div>
+                  <b>{{result.name}}</b>{% if not result.enabled %} · Disabled{% endif %}
+                  <small>{{result.lists|length}} of {{result.total}} list{{'s' if result.total != 1 else ''}} matched{% if result.lists %} · {{result.lists|join(', ')}}{% endif %}</small>
+                  {% if result.message %}<small>{{result.message}}</small>{% endif %}
+                </div>
+                <span class="tag{{' caution' if result.matched and not result.excluded else ' muted'}}">{{'Excluded' if result.excluded else 'Match' if result.matched else 'No match'}}</span>
+              </div>
+            {% else %}
+              <p>No policies to test.</p>
+            {% endfor %}
+          {% endif %}
         </div>
-      {% else %}
-        <p>No policies to test.</p>
-      {% endfor %}
-    {% endif %}
+      </div>
+    </details>
   </div>
+  {% include "policy_directory.html" %}
 {% endcall %}
 
 {% call disclosure('Alert history', id='policy-history', meta='Includes reviewed alerts', opened=show_history) %}

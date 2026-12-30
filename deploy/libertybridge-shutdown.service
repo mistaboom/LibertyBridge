@@ -1,0 +1,37 @@
+[Unit]
+Description=Detach the LibertyBridge downstream port before traffic protection stops
+# Reverse stop order, even if one worker failed. No dependency on worker uptime.
+After=libertybridge-controller.service libertybridge-monitor.service networking.service network.target nftables.service
+RefuseManualStop=yes
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=libertybridge
+Group=libertybridge
+WorkingDirectory=/opt/libertybridge/shutdown
+ExecStart=/usr/bin/true
+ExecStop=/usr/bin/python3 -B -s -E -m libertybridge.boot_guard --shutdown
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=-/var/lib/libertybridge -/etc/libertybridge-crew -/etc/libertybridge-ports
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

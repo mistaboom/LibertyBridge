@@ -60,6 +60,13 @@
   <small class="warning" data-stale hidden>Update failed · Reload to verify mode</small>
 </div>
 {% endmacro %}
+{% macro worker_heartbeats() %}
+  <div class="line">
+    {% for label, age, healthy in [('Meter', traffic.meter_age, traffic.meter_healthy), ('Controller', traffic.controller_age, traffic.controller_healthy)] %}
+      <small{% if not healthy %} class="warning"{% endif %}>{{label}} · {{age ~ 's ago' if age is not none else 'No valid heartbeat'}}{% if not healthy %} · Check worker{% endif %}</small>
+    {% endfor %}
+  </div>
+{% endmacro %}
 {% macro totals() %}
 <section class="panel traffic-totals" id="traffic-totals" aria-labelledby="traffic-heading">
   <div class="line">
@@ -71,11 +78,7 @@
     <div><dt>{{title}}</dt><dd>{{value|volume}}</dd></div>
     {% endfor %}
   </dl>
-  <div class="line">
-    {% for label, age, healthy in [('Meter', traffic.meter_age, traffic.meter_healthy), ('Controller', traffic.controller_age, traffic.controller_healthy)] %}
-      <small{% if not healthy %} class="warning"{% endif %}>{{label}} · {{age ~ 's ago' if age is not none else 'No valid heartbeat'}}{% if not healthy %} · Check worker{% endif %}</small>
-    {% endfor %}
-  </div>
+  {{worker_heartbeats()}}
   {% if traffic.mode == 'quota' %}
     <div class="line"><b>Verified permissions</b>
     {% if traffic.granted_devices is not none %}

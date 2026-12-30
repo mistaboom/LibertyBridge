@@ -313,7 +313,10 @@ def exercise_policies(page):
     page.locator("[data-reset]").click()
     assert page.locator(".table-summary [role=status]:focus").is_visible()
     assert name.input_value() == "Unsaved edit"
-    editor = page.locator("#new-policy")
+    section = page.locator("#domain-alerts")
+    assert section.get_by_role("heading", name="Domain alerts").is_visible()
+    assert section.locator("#policy-test > summary").is_visible()
+    editor = section.locator("#new-policy")
     editor.locator("summary").click()
     editor.locator("[name=name]").fill("Example policy")
     threshold = editor.locator("[name=threshold_kib]")
@@ -338,6 +341,7 @@ def exercise_policies(page):
     page.locator("#policy-test [name=domain]").fill("cdn.example.org")
     page.locator("#policy-test button").click()
     page.locator("#policy-test-results").get_by_text("Match", exact=True).wait_for()
+    check_layout(page)
     with state.database(write=True) as db:
         db.execute(
             "INSERT INTO policy(category,address,label) VALUES('network','192.0.2.0/24','Lab')"
@@ -388,8 +392,10 @@ def exercise_inbox(page):
     settings.goto(page.url.replace("/inbox", "/alerts"))
     panel = settings.locator("#warning-settings")
     assert not panel.evaluate("node => node.open")
+    assert "Rapid use" in panel.locator("summary").inner_text()
     panel.locator("summary").click()
     check_layout(settings)
+    assert panel.locator("[name=rapid_mode]").input_value() == "on"
     assert panel.locator("[name=percent]").input_value() == "80"
     assert panel.locator("[name=minutes]").input_value() == "60"
     rapid = panel.locator("[name=rapid_gb]")
@@ -445,7 +451,7 @@ def exercise_inbox(page):
     assert fallback.locator("[name=rapid_gb]").input_value() == "0.125"
     assert not basic.locator('#inbox [value="rapid"]').count()
     fallback.locator("[name=percent]").fill("")
-    fallback.locator("[name=rapid_gb]").fill("")
+    fallback.locator("[name=rapid_mode]").select_option("off")
     fallback.get_by_role("button", name="Save warning settings").click()
     basic.locator("[data-saved-banner]").wait_for()
     basic.close()
@@ -456,6 +462,7 @@ def exercise_inbox(page):
     assert panel.locator("[name=minutes]").input_value() == "45"
     panel.get_by_text("Reload page").click()
     panel.locator("summary").click()
+    assert panel.locator("[name=rapid_mode]").input_value() == "off"
     assert not rapid.input_value() and not panel.locator("[name=percent]").input_value()
     settings.close()
     page.set_viewport_size({"width": 1340, "height": 880})

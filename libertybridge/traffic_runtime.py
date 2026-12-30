@@ -252,6 +252,12 @@ def reconcile(ports, *, started=None, counters_ok=True):
             # default monitor row. Never let an empty store lift a boot block.
             networks, bypass = traffic.policy(db)
             ports.validate(networks)
+        if mode == "startup":
+            # A heartbeat saved before reboot is insufficient. Keep the full
+            # forwarding hold until this boot has a working meter and counters.
+            sequence = db.execute("SELECT capture_seq FROM traffic_state WHERE id=1").fetchone()[0]
+            if started is None or sequence <= started or not (status["available"] and counters_ok):
+                return
         if desired != "monitor":
             if mode == "monitor":
                 # No open forwarding window while deriving grants or setting
@@ -291,7 +297,7 @@ def reconcile(ports, *, started=None, counters_ok=True):
                 traffic_rules.verify_grants(ports.lan, ports.router, allowed, bypass)
         except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
             fault = True
-            if desired == "quota":
+            if desired == "quota" and (mode != "startup" or traffic_rules.current() != "startup"):
                 # Keep local services reachable but issue no grants when a
                 # requested policy cannot be installed in full.
                 try:
@@ -300,6 +306,8 @@ def reconcile(ports, *, started=None, counters_ok=True):
                     LOG.error("Cannot confirm the safety block. Existing grants will expire.")
         mode = traffic_rules.current()
         fault |= mode != desired
+        if mode == "startup":
+            mode = "block"  # Keep the internal startup hold out of the saved mode enum.
     if fault:
         grant_state = "fault"
     if fault or mode != "quota":

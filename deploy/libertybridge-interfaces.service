@@ -1,0 +1,40 @@
+[Unit]
+Description=Apply reviewed LibertyBridge interface assignments before networking
+DefaultDependencies=no
+ConditionPathExists=/var/lib/libertybridge-network/interfaces-next.json
+RefuseManualStart=yes
+Wants=network-pre.target
+After=local-fs.target systemd-udev-trigger.service ifupdown-pre.service
+Before=network-pre.target networking.service libertybridge-tls.service shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/libertybridge/current
+ExecStart=/usr/bin/python3 -B -s -E -m libertybridge.interfaces
+UMask=0077
+StateDirectory=libertybridge-network
+StateDirectoryMode=0700
+ProtectSystem=strict
+ReadWritePaths=/etc/network/interfaces -/etc/libertybridge-crew/lan.env
+ReadWritePaths=-/etc/libertybridge-ports/router -/etc/libertybridge-ports/lan -/etc/libertybridge-ports/lan-enabled
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+IPAddressDeny=any
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

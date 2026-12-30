@@ -1,8 +1,7 @@
-"""Persist one ifupdown uplink for next boot. No live address or route operations.
+"""Bounded network helper and shared Debian configuration file transactions.
 
-Only the socket-activated process opens configuration files for writing. Its
-protocol carries validated settings and the digest of the reviewed files.
-Paths, interface names, command lines and raw file contents are never accepted.
+Only the socket helper and early boot service may persist reviewed settings.
+No live interface or route operations. Clients cannot supply paths or file contents.
 """
 
 import fcntl
@@ -62,11 +61,11 @@ def _safe_tree(path):
         )
 
 
-def _check_file(meta):
+def _check_file(meta, *, private=False):
     _require(
         stat.S_ISREG(meta.st_mode)
         and (meta.st_uid, meta.st_gid) == _OWNER
-        and stat.S_IMODE(meta.st_mode) == 0o644
+        and stat.S_IMODE(meta.st_mode) in ((0o600, 0o640, 0o644) if private else (0o644,))
         and meta.st_nlink == 1
     )
 
@@ -80,18 +79,19 @@ def _check_layout():
 
 
 @contextmanager
-def _locked(exclusive):
+def _locked(exclusive, names=_FILES, *, writable=None):
     """Open ordinary files only. Serialize all helper instances, including reads."""
     with ExitStack() as stack:
         files = []
-        for name in _FILES:
+        for name in names:
             path = _ROOT / name
             _safe_tree(path.parent)
-            _check_file(path.lstat())
-            flags = os.O_RDWR if exclusive else os.O_RDONLY
+            _check_file(path.lstat(), private=name not in _FILES)
+            write = exclusive and (writable is None or name in writable)
+            flags = os.O_RDWR if write else os.O_RDONLY
             fd = os.open(path, flags | os.O_NOFOLLOW | os.O_NONBLOCK)
             stack.callback(os.close, fd)
-            _check_file(os.fstat(fd))
+            _check_file(os.fstat(fd), private=name not in _FILES)
             lock = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
             fcntl.flock(fd, lock | fcntl.LOCK_NB)
             files.append(fd)
@@ -204,6 +204,40 @@ def _splice(raw, positions, lines):
     return "".join(source).encode()
 
 
+def rebind_portal(raw, interface, target):
+    """Repin TLS without evaluating shell syntax or changing privileges."""
+    IPConfig().ifupdown(target)
+    expected = {
+        "LB_INTERFACE": (interface,),
+        "LB_WEB_ADMIN": ("0", "1"),
+        "LB_ENABLE_NETWORK": ("0", "1"),
+    }
+    positions = []
+    for pos, fields in _directives(raw):
+        key, _, value = fields[0].partition("=")
+        if len(fields) != 1 or value not in expected.pop(key, ()):
+            raise ValueError("Unexpected or mismatched portal settings.")
+        if key == "LB_INTERFACE":
+            positions.append(pos)
+    if expected:
+        raise ValueError("Incomplete portal settings.")
+    return _splice(raw, positions, [f"LB_INTERFACE={target}\n"])
+
+
+def rebind_interface(updated, target):
+    """Pin the management stanza to a different port before ifup -a."""
+    interface, config, _ = _parse(updated)
+    # The shared parser validated one activation followed by one iface, ignoring
+    # blank lines and comments. Replace only these two remaining port references.
+    positions = [
+        pos
+        for pos, fields in _directives(updated)
+        if fields[0] in ("auto", "allow-hotplug", "iface") and fields[1] == interface
+    ]
+    lines = config.ifupdown(target).splitlines(keepends=True)
+    return _splice(updated, positions, lines[:2])
+
+
 def _render(data, host, target):
     updated = list(data)
     if host.config != target:
@@ -226,13 +260,13 @@ def _sync_directory(directory):
         os.close(fd)
 
 
-def _backup(data):
-    """Back up both originals on durable storage before writing either file."""
+def _backup(data, names=_FILES):
+    """Back up every original on durable storage before the first write."""
     directory = _ROOT / "var/lib/libertybridge-network"
     _safe_tree(directory)
     _require(stat.S_IMODE(directory.stat().st_mode) == 0o700)
     destination = Path(tempfile.mkdtemp(prefix="before-", dir=directory))
-    for name, content in zip(_FILES, data, strict=True):
+    for name, content in zip(names, data, strict=True):
         with (destination / Path(name).name).open("xb") as output:
             os.fchmod(output.fileno(), 0o600)
             output.write(content)
@@ -243,7 +277,6 @@ def _backup(data):
 
 
 def _write(fd, content):
-    # The unit exposes only these two existing inodes for writing under /etc.
     # Holding the same descriptors keeps ownership, ACLs and inode locks intact.
     if os.pwrite(fd, content, 0) != len(content):
         raise OSError("Short write")
@@ -253,12 +286,38 @@ def _write(fd, content):
         raise OSError("Could not verify the updated file")
 
 
-def _check_current(files, expected):
+def _check_current(files, expected, names=_FILES):
     _check_layout()
-    for name, fd, contents in zip(_FILES, files, expected, strict=True):
+    for name, fd, contents in zip(names, files, expected, strict=True):
         current = (_ROOT / name).lstat()
-        _check_file(current)
+        _check_file(current, private=name not in _FILES)
         _require(os.path.samestat(current, os.fstat(fd)) and _read(fd) == contents, _CHANGED)
+
+
+def _commit(files, before, after, names=_FILES):
+    """Commit a backed-up, locked set of inodes or restore all attempted writes."""
+    changed = []
+    try:
+        current = before.copy()
+        for index, (fd, content) in enumerate(zip(files, after, strict=True)):
+            if before[index] != content:
+                _check_current(files, current, names)
+                changed.append(index)
+                _write(fd, content)
+                current[index] = content
+        _check_current(files, after, names)
+    except (OSError, ValueError) as exc:
+        failed = False
+        for index in reversed(changed):
+            try:
+                _write(files[index], before[index])
+            except (OSError, ValueError):
+                failed = True
+        if failed:
+            raise ValueError(
+                "Rollback failed. Check the local console and /var/lib/libertybridge-network backups."
+            ) from exc
+        raise ValueError("Could not apply the settings. Original files preserved.") from exc
 
 
 def _apply(config, revision):
@@ -274,29 +333,12 @@ def _apply(config, revision):
 
     with _locked(True) as files:
         _check_current(files, before)
+        if (_ROOT / "var/lib/libertybridge-network/interfaces-next.json").exists():
+            raise ValueError(
+                "Restart or cancel the scheduled interface change before applying IP settings."
+            )
         _backup(before)
-        changed = []
-        try:
-            current = before.copy()
-            for index, (fd, content) in enumerate(zip(files, after, strict=True)):
-                if before[index] != content:
-                    _check_current(files, current)
-                    changed.append(index)
-                    _write(fd, content)
-                    current[index] = content
-            _check_current(files, after)
-        except (OSError, ValueError) as exc:
-            failed = False
-            for index in reversed(changed):
-                try:
-                    _write(files[index], before[index])
-                except (OSError, ValueError):
-                    failed = True
-            if failed:
-                raise ValueError(
-                    "Rollback failed. Check the local console and /var/lib/libertybridge-network backups."
-                ) from exc
-            raise ValueError("Could not apply the settings. Original files preserved.") from exc
+        _commit(files, before, after)
     return True
 
 
@@ -312,7 +354,12 @@ def _request(payload):
         request = json.loads(payload, object_pairs_hook=_object)
     except (ValueError, RecursionError) as exc:
         raise ValueError("Invalid network settings request.") from exc
-    _require(isinstance(request, dict) and request.keys() == {"config", "revision"})
+    _require(isinstance(request, dict))
+    if "interfaces" in request:
+        from . import interfaces
+
+        return interfaces.request(request)
+    _require(request.keys() == {"config", "revision"})
     fields = request["config"]
     _require(isinstance(fields, dict) and fields.keys() == asdict(IPConfig()).keys())
     return _apply(IPConfig(**fields), request["revision"])
@@ -322,7 +369,7 @@ def _serve(source, sink):
     """One short, bounded request per socket activation. No privileged diagnostics in replies."""
     try:
         changed = _request(source.readline(_LIMIT + 1))
-        response = {"changed": changed}
+        response = changed if isinstance(changed, dict) else {"changed": changed}
     except ValueError as exc:
         response = {"error": str(exc)[:512]}
     except OSError:
@@ -331,11 +378,8 @@ def _serve(source, sink):
     sink.flush()
 
 
-def apply_saved(ipconfig: IPConfig, revision: str) -> bool:
-    """Submit reviewed settings, returning False for a verified no-op."""
-    _require(isinstance(ipconfig, IPConfig), "Invalid network settings.")
-    _require(isinstance(revision, str) and re.fullmatch("[a-f0-9]{64}", revision), _CHANGED)
-    request = json.dumps({"config": asdict(ipconfig), "revision": revision}).encode() + b"\n"
+def exchange(message):
+    request = json.dumps(message).encode() + b"\n"
     _require(len(request) <= _LIMIT, "Network settings request too large.")
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
@@ -352,6 +396,14 @@ def apply_saved(ipconfig: IPConfig, revision: str) -> bool:
         raise ValueError("Network helper unavailable. Check the host before trying again.") from exc
     if "error" in response and isinstance(response["error"], str):
         raise ValueError(response["error"])
+    return response
+
+
+def apply_saved(ipconfig: IPConfig, revision: str) -> bool:
+    """Submit reviewed settings, returning False for a verified no-op."""
+    _require(isinstance(ipconfig, IPConfig), "Invalid network settings.")
+    _require(isinstance(revision, str) and re.fullmatch("[a-f0-9]{64}", revision), _CHANGED)
+    response = exchange({"config": asdict(ipconfig), "revision": revision})
     _require(type(response.get("changed")) is bool, "Invalid response from network helper.")
     return response["changed"]
 

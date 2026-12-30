@@ -1,0 +1,28 @@
+{# Shared identity and observation fields for the inbox and policy history. #}
+{% macro account(person, number, device='') -%}
+  {% set url = '/admin/people?account=' ~ number ~ '#user-' ~ number %}
+  {% if person and person.username %}
+    {% if device %}
+      <a href="{{url}}"><b>{{person.full_name|admin_name}}</b></a>
+      <small>{{person.username}} · #{{number}} · {{device}}</small>
+    {% else %}
+      <b>{{person.full_name|admin_name}}</b>
+      <small>{{person.username}} · #{{number}} · <a href="{{url}}">View account</a></small>
+    {% endif %}
+  {% elif number is not none %}
+    <b>Former member</b>
+  {% else %}
+    <b>Unassigned</b>
+  {% endif %}
+{%- endmacro %}
+
+{% macro network(vlan) -%}
+  {{'VLAN ' ~ vlan if vlan else 'Untagged'}}
+{%- endmacro %}
+
+{% macro observations(first, last, count, zone) -%}
+  {% set start = first|date(zone) %}
+  {% set end = last|date(zone) %}
+  {% if start != end %}<small>First seen {{start}}</small>{% endif %}
+  <small>Last seen {{end}} · {{count}} observation{{'s' if count != 1 else ''}}</small>
+{%- endmacro %}

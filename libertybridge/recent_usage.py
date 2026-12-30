@@ -6,6 +6,7 @@ assigned bytes are counted. No device, address or service details are needed.
 
 import logging
 import sqlite3
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 LOG = logging.getLogger("libertybridge.traffic")
@@ -59,20 +60,39 @@ def record(db, cfg, deltas):
         LOG.warning("Recent usage recording unavailable")
 
 
-def totals(db, cfg, minutes):
-    """Sum the requested number of minute buckets, including the current one."""
+@dataclass(frozen=True, slots=True)
+class Activity:
+    uploaded: int
+    downloaded: int
+    minute: int
+
+    @property
+    def used(self):
+        # Two signed 64-bit direction sums can jointly exceed SQLite's integer range.
+        return self.uploaded + self.downloaded
+
+    @property
+    def last_recorded(self):
+        return (_EPOCH + timedelta(minutes=self.minute)).isoformat()
+
+
+def activity(db, cfg, minutes):
+    """Aggregate both directions and the last billed minute in the same window."""
     if type(minutes) is not int or not 1 <= minutes <= MAX_MINUTES:
         raise ValueError(f"Expected an interval of 1 to {MAX_MINUTES} minutes")
     now = _minute(cfg)
     try:
         rows = db.execute(
-            """SELECT person,SUM(uploaded),SUM(downloaded) FROM recent_usage
+            """SELECT person,SUM(uploaded),SUM(downloaded),MAX(minute) FROM recent_usage
                WHERE patrol=? AND cycle=? AND minute BETWEEN ? AND ? GROUP BY person""",
             (cfg["patrol"], cfg["start"], now - minutes + 1, now),
         )
-        # As in accounts.cycle_usage, valid directional sums may together
-        # exceed SQLite's signed 64-bit integer range.
-        return {person: up + down for person, up, down in rows}
+        return {person: Activity(up, down, minute) for person, up, down, minute in rows}
     except sqlite3.Error:
         LOG.warning("Recent usage totals unavailable")
         return {}
+
+
+def totals(db, cfg, minutes):
+    """Sum the requested number of minute buckets, including the current one."""
+    return {person: entry.used for person, entry in activity(db, cfg, minutes).items()}

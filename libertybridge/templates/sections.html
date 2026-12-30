@@ -1,14 +1,18 @@
+{% macro create_item(item, target, opened=false, inset=false) %}
+  <details class="create-item" id="{{target}}"{% if opened %} open{% endif %}>
+    <summary class="button" aria-label="Add {{item|lower}}">
+      <span aria-hidden="true">+</span> {{item}}
+    </summary>
+    <div class="{{'panel ' if not inset else ''}}stack">{{caller()}}</div>
+  </details>
+{% endmacro %}
+
 {# Every administration page has the same title, optional action, and save notice. #}
 {% macro page_heading(title, saved=false, item='', target='', opened=false) %}
   <div class="page-heading">
     <h1>{{title}}</h1>
     {% if item %}
-      <details id="{{target}}"{% if opened %} open{% endif %}>
-        <summary class="button" aria-label="Add {{item|lower}}">
-          <span aria-hidden="true">+</span> {{item}}
-        </summary>
-        <div class="panel stack">{{caller()}}</div>
-      </details>
+      {{create_item(item, target, opened, caller=caller)}}
     {% endif %}
   </div>
   {% if saved %}

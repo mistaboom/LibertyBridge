@@ -142,7 +142,7 @@
   .rule-summary .record-controls { grid-row: 1; }
 }
 @container directory (38rem <= width < 54rem) {
-  .panel.directory thead tr:has([data-sort]:enabled)::before {
+  .directory:has(.policy-summary, .account-summary) thead tr:has([data-sort]:enabled)::before {
     content: attr(data-sort-label);
     align-self: center;
     font-weight: 600;
@@ -150,7 +150,7 @@
   }
 }
 @container directory (width < 32rem) {
-  .panel.directory thead tr {
+  .directory:has(.policy-summary, .account-summary) thead tr {
     display: grid;
     grid-template-columns: repeat(3, auto);
     gap: 0 4px;

@@ -1,0 +1,73 @@
+{% if interfaces or interface_unavailable %}
+  {% set roles = {'management': 'Management', 'router': 'Router (upstream)', 'lan': 'Crew LAN (downstream)'} %}
+  {% set pending = interfaces and interfaces.pending %}
+  {% set failed = interfaces and not pending and interfaces.failed %}
+  {% set meta = 'Unavailable' if not interfaces else 'Restart required' if pending else 'Check ports' if failed else 'Bridge' if 'router' in interfaces.current else 'Management' %}
+  {% call disclosure('Network interfaces', id='interfaces', meta=meta, opened=pending or failed or show_interfaces or interface_error is defined, refresh='interfaces') %}
+    {% if interface_unavailable %}
+      <p>{{interface_unavailable}}</p>
+    {% else %}
+      {% set stale = interface_revision is defined and interface_revision != interfaces.revision %}
+      {% if failed %}
+        {% call feedback('Interface change failed at startup', 'interface-failed') %}
+          Check the installed ports and cabling. {% if 'router' in interfaces.current %}Forwarding stays off. {% endif %}Confirm the correct ports below and restart, even if keeping the installed assignments.
+        {% endcall %}
+      {% endif %}
+      {% if interface_error is defined %}
+        {% call feedback('Check the interface assignments', 'interface-error') %}{{interface_error}}{% endcall %}
+      {% endif %}
+      <form method="post" action="/admin/interfaces" class="stack" data-saved="{{'Interface change canceled' if pending else 'Interfaces saved for the next restart'}}">
+        {{action('cancel' if pending else 'schedule')}}
+        <input type="hidden" name="revision" value="{{interfaces.revision}}">
+        {% if pending %}
+          <h3>At the next restart</h3>
+          {% for key, port in pending.items() %}
+            <div class="line">{{roles[key]}} <strong>{{port.name}} · {{port.mac}}</strong></div>
+          {% endfor %}
+          <p>Current connections stay in place until shutdown. Power off before moving the labeled cables. Check management access and the internet mode after startup.</p>
+        {% else %}
+          {% if 'router' in interfaces.current %}
+            <p>Management stays on <strong>br-lb</strong>. Choose the ports facing the router and crew switch. {% if not interfaces.armed %}The crew port will stay disconnected until armed at the console.{% endif %}</p>
+          {% else %}
+            <p>Move management and any existing HTTPS portal to another wired port. Router and crew ports become available after bridge setup.</p>
+          {% endif %}
+          {% for port in interfaces.ports %}
+            <div class="line">
+              <strong>{{port.name}}</strong>
+              <span>{{port.mac}} · {{port.reason or port.link}}</span>
+            </div>
+          {% else %}
+            <p>No physical Ethernet ports detected.</p>
+          {% endfor %}
+          <div class="grid">
+            {% for key, current in interfaces.current.items() %}
+              <label>{{roles[key]}}
+                <select name="{{key}}" required>
+                  <option value="">Choose a port</option>
+                  {% for port in interfaces.ports %}
+                    {% set selected = (port.name == interface_fields.get(key) if interface_fields is defined and not stale else port.name == current.name and port.mac == current.mac) %}
+                    <option value="{{port.name}}"{% if port.reason %} disabled{% elif selected %} selected{% endif %}>{{port.name}}</option>
+                  {% endfor %}
+                </select>
+                <small>Installed · {{current.name}} · {{current.mac or 'Not detected'}}</small>
+              </label>
+            {% endfor %}
+          </div>
+          <p>Changes take effect at the next restart. Keep console access and power off before moving cables. Never connect both ports to the same network.</p>
+          {% if interfaces.dhcp %}
+            <small>With DHCP, a different MAC can change the address. Check the reservation and verify the certificate if the IP changes.</small>
+          {% endif %}
+        {% endif %}
+        {% if stale %}
+          <a href="/admin/network?interfaces=1#interfaces">Reload assignments</a>
+        {% else %}
+          {% if not pending %}
+            <label class="check"><input type="checkbox" name="confirm" value="yes" required>I checked the cable labels and have console access.</label>
+          {% endif %}
+          {{confirm_operator()}}
+          <div class="actions"><button>{{'Cancel interface change' if pending else 'Save for next restart'}}</button></div>
+        {% endif %}
+      </form>
+    {% endif %}
+  {% endcall %}
+{% endif %}

@@ -1,9 +1,10 @@
 {% from "feedback.html" import feedback %}
+{% if not draft or edit_ip %}
 {% set ip = settings_form|default(cfg.ipconfig) %}
-<h3>{{'Edit draft' if draft else 'New draft'}}</h3>
-<small>Saving a draft leaves the live network and SSH connection unchanged.</small>
-<form data-saved="Draft saved. Network settings are unchanged." method="post" action="/admin/settings" class="stack" autocomplete="off">
+{% if host %}<small>Choose <strong>Review changes</strong> to save your entries for comparison. Applying them requires your password.</small>{% endif %}
+<form data-saved="Settings saved for review. The network is unchanged." method="post" action="/admin/settings" class="stack" autocomplete="off">
   {{action("ipconfig")}}
+  <input type="hidden" name="previous" value="{{draft.to_json() if draft else ''}}"{% if settings_stale|default(false) %} disabled{% endif %}>
   {% if settings_error is defined %}
     {% call feedback('Check network settings', 'ipconfig-error') %}{{settings_error}}{% endcall %}
   {% endif %}
@@ -27,15 +28,24 @@
       <legend>Appliance DNS</legend>
       <label>Preferred DNS server<input name="dns1" value="{{ip.dns1}}" maxlength="45" spellcheck="false"></label>
       <label>Secondary DNS server (optional)<input name="dns2" value="{{ip.dns2}}" maxlength="45" spellcheck="false"></label>
-      <small>Use IPv4 or IPv6 addresses. Leave both blank for system DNS or DHCP.</small>
+      <small>Enter IPv4 or IPv6 addresses for static DNS. Leave both blank to keep system DNS or use DHCP.</small>
       <small>Crew devices use their own DNS settings.</small>
     </fieldset>
   </div>
-  <div class="actions"><button>Save network settings</button></div>
+  <div class="actions">
+    {% if settings_stale|default(false) %}
+      <a href="/admin/network#network-draft" data-switch>Reload IP and DNS</a>
+    {% else %}
+      <button>{{'Review changes' if host else 'Save for copying'}}</button>
+      {% if draft %}<a href="/admin/network#network-draft" data-switch>Cancel edit</a>{% endif %}
+    {% endif %}
+  </div>
 </form>
+{% endif %}
+{% if draft or host %}
 {% set ip = cfg.ipconfig %}
 <details>
-  <summary>Review or copy saved network settings</summary>
+  <summary>{{'Copy saved settings' if draft else 'Copy installed settings'}}</summary>
   <div class="stack">
     {% if cfg.interface %}
     <label>Debian network interface
@@ -54,3 +64,4 @@
     </label>
   </div>
 </details>
+{% endif %}

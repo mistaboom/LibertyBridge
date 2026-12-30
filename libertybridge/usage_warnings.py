@@ -21,6 +21,7 @@ class Settings:
         return {
             "previous": str(self.revision),
             "percent": str(self.percent or ""),
+            "rapid_mode": "on" if self.rapid_bytes else "off",
             "rapid_gb": amount,
             "minutes": str(self.minutes),
         }
@@ -46,6 +47,13 @@ def save(db, operator, form):
         "Check the allowance, data amount and time window.",
     )
     percent, amount, minutes = (form[key].strip() for key in ("percent", "rapid_gb", "minutes"))
+    # Older forms used a blank amount to turn rapid use off.
+    mode = form.get("rapid_mode", "on" if amount else "off")
+    check(mode in ("on", "off"), "Choose On or Off for rapid use alerts.")
+    if mode == "off":
+        amount = ""
+    else:
+        check(amount, "Enter a data threshold in GB to enable rapid use alerts.")
     check(
         not percent or re.fullmatch(r"[1-9][0-9]?", percent),
         "Enter a whole percentage from 1 to 99 or leave it blank.",
@@ -59,7 +67,7 @@ def save(db, operator, form):
     check(
         not amount
         or (re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,3})?", amount) and 0 < Decimal(amount) <= 10000),
-        "Enter 0.001 to 10,000 GB with up to three decimal places or leave it blank.",
+        "Enter 0.001 to 10,000 GB with up to three decimal places.",
     )
     percent = int(percent) if percent else None
     rapid = capacity(amount, "GB") if amount else None
@@ -83,12 +91,14 @@ def save(db, operator, form):
 @dataclass(frozen=True, slots=True)
 class Warning:
     account: int
+    full_name: str
     username: str
     kind: str
     used: int
     limit: int
     scope: str
     token: str
+    activity: recent_usage.Activity | None = None
 
 
 def pending(db, cfg, members, settings):
@@ -105,7 +115,7 @@ def pending(db, cfg, members, settings):
     now = int(cfg["as_of"].timestamp())
     warnings = []
 
-    def add(member, kind, used, limit):
+    def add(member, kind, used, limit, activity=None):
         uid = member["id"]
         scope = f"{cfg['patrol']}|{cfg['start']}|{limit}"
         previous, when = reviews.get((uid, kind), (None, None))
@@ -115,7 +125,19 @@ def pending(db, cfg, members, settings):
         # threshold or repeat burst. Usage itself changes with each poll.
         key = state.digest(f"{scope}|{uid}|{kind}|{settings.revision}|{when}")
         token = f"{key}.{now}" if kind == "rapid" else key
-        warnings.append(Warning(uid, member["username"], kind, used, limit, scope, token))
+        warnings.append(
+            Warning(
+                account=uid,
+                full_name=member["full_name"],
+                username=member["username"],
+                kind=kind,
+                used=used,
+                limit=limit,
+                scope=scope,
+                token=token,
+                activity=activity,
+            )
+        )
 
     capped = [m for m in active if m["quota_mode"] != "unlimited"]
     if capped:
@@ -128,11 +150,11 @@ def pending(db, cfg, members, settings):
             elif limit and settings.percent and used * 100 >= limit * settings.percent:
                 add(member, "near", used, limit)
     if settings.rapid_bytes:
-        recent = recent_usage.totals(db, cfg, settings.minutes)
+        recent = recent_usage.activity(db, cfg, settings.minutes)
         for member in active:
-            used = recent.get(member["person"], 0)
-            if used >= settings.rapid_bytes:
-                add(member, "rapid", used, settings.rapid_bytes)
+            entry = recent.get(member["person"])
+            if entry and entry.used >= settings.rapid_bytes:
+                add(member, "rapid", entry.used, settings.rapid_bytes, entry)
     return warnings
 
 
@@ -140,7 +162,7 @@ def review(db, cfg, operator, form):
     """Recheck under the same write lock as the shared acknowledgment."""
     settings = read(db)
     member = db.execute(
-        """SELECT id,username,person,status,is_sample,quota_mode,custom_bytes FROM accounts
+        """SELECT id,full_name,username,person,status,is_sample,quota_mode,custom_bytes FROM accounts
            WHERE patrol=? AND id=?""",
         (cfg["patrol"], form.get("id")),
     ).fetchone()

@@ -118,7 +118,9 @@ The current HTTPS listener matches personal registrations over IPv4. Unmatched I
 
 The HTTPS discovery API matches the actual client address and source port against short-lived LAN observations. While active the meter replaces a bounded cache of up to 512 recent endpoints at each flush. A missing or ambiguous observation cannot supply a device grant. The API returns only the captive flag and the configured portal address. It creates no session and exposes no balances.
 
-Treat restrictive modes as experimental until tested during a supervised maintenance window. Policy updates run about every three seconds, so quota overshoot is possible. The commissioned bridge verifies a blocking gate before attaching the LAN at startup. Even in Monitor only, internet access waits for the controller to verify the saved mode. An unknown gate leaves the LAN port detached. An empty database cannot release the startup block.
+Treat restrictive modes as experimental until tested during a supervised maintenance window. Policy updates run about every three seconds, so quota overshoot is possible.
+
+On a clean shutdown, the shutdown service detaches the crew port before the traffic workers and firewall stop. This leaves the saved assignments intact. At startup, the commissioned bridge blocks every forwarded frame before joining the LAN. This includes local traffic and VLANs. Management traffic addressed to the appliance can still reach it. Even in **Monitor only**, forwarding waits for the controller to validate the local networks, read working counters and see a fresh meter sample. An empty database cannot release the startup block. An unverified gate or [failed port change](operations.md#changing-network-interfaces) leaves the LAN detached.
 
 After each controller start or adapter change, grants wait for a new committed meter sequence number. Wall-clock time still determines the billing window and heartbeat ages. Check clock synchronization after boot. If the kernel issues a new interface index for the same validated adapter, the worker reopens both packet queues after bridge membership is restored. Verify that both worker heartbeats and the forwarding counters resume.
 
@@ -134,7 +136,7 @@ bash tools/test-traffic-rules.sh
 bash tools/test-kernel-counters.sh
 bash tools/test-traffic-workers.sh
 sudo bash deploy/enable-monitor.sh
-systemctl is-active libertybridge-monitor libertybridge-controller libertybridge-catalog.timer
+systemctl is-active libertybridge-monitor libertybridge-controller libertybridge-shutdown libertybridge-catalog.timer
 sudo journalctl -u libertybridge-monitor -u libertybridge-controller -n 30 --no-pager
 sudo nft list tables
 ```

@@ -93,6 +93,9 @@ class PortalCase(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.dict(os.environ, LIBERTYBRIDGE_DATA=directory))
+        self.enterContext(
+            patch.object(self.portal.appliance, "_SOCKET", directory + "/network.sock")
+        )
         self.enterContext(patch.object(self.portal, "attempts", deque()))
         self.enterContext(patch.object(self.portal, "enrollments", deque()))
         # Hold the billing cycle fixed across requests, independent of the host clock.
@@ -693,6 +696,27 @@ class PortalTests(PortalCase):
         with state.database(write=True) as db:
             db.execute("UPDATE accounts SET quota_mode='unlimited' WHERE id=?", (first,))
         self.assertNotIn("over allowance", self.get(self.admin, path).text)
+
+    def test_rapid_use_settings_from_inbox_and_html_retry(self):
+        path = "/admin/alerts/usage"
+        target = "/admin/alerts?saved=1#warning-settings"
+        page = self.get(self.admin, "/admin/alerts?rapid=1").text
+        self.assertRegex(page, r'id="warning-settings"[^>]* open>')
+        self.assertIn("Rapid use and allowance warnings", page)
+        self.assertIn("2 GB in 60 min", page)
+        self.assertIn('<option value="on" selected>On', page)
+        form = dict(previous="1", rapid_mode="off", rapid_gb="2", minutes="60", percent="80")
+        retry = self.post(self.admin, path, 400, **(form | {"percent": "100"})).text
+        self.assertIn('id="warning-error"', retry)
+        self.assertIn('<option value="off" selected>Off', retry)
+        self.post(self.admin, path, target, **form)
+        self.assertIn("Rapid use off", self.get(self.admin, "/admin/alerts").text)
+        form.update(previous="2", rapid_mode="on", minutes="25", rapid_gb="")
+        retry = self.post(self.admin, path, 400, **form).text
+        self.assertIn("Enter a data threshold", retry)
+        self.assertIn('value="25"', retry)
+        self.post(self.admin, path, target, **(form | {"rapid_gb": "0.075"}))
+        self.assertIn("0.075 GB in 25 min", self.get(self.admin, "/admin/alerts").text)
 
     def test_shared_warning_workflow_with_two_administrators(self):
         from libertybridge import recent_usage

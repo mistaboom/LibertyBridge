@@ -24,6 +24,7 @@ if "$app_only"; then
     test -x /usr/local/sbin/libertybridge
     systemctl is-active --quiet libertybridge.service
     getent passwd libertybridge >/dev/null
+    bash deploy/install-updater.sh --install-network
 else
     if [[ -e $base/current || -L $base/current || -e /var/lib/libertybridge/libertybridge.sqlite3 ]]; then
         echo "An installation already exists. Use the verified release updater." >&2
@@ -91,7 +92,7 @@ if ! "$app_only"; then
     install -m 0644 "${units[@]}" /etc/systemd/system/
     systemctl daemon-reload
     systemctl enable --now libertybridge-network.socket
-    systemctl enable libertybridge.service libertybridge-backup.timer
+    systemctl enable libertybridge.service libertybridge-backup.timer libertybridge-interfaces.service
 elif (( ${#queue_files[@]} )); then
     systemctl daemon-reload
     if [[ -f /etc/libertybridge-ports/lan-enabled ]] && systemctl is-enabled --quiet libertybridge-catalog.timer; then

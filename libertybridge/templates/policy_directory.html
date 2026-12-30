@@ -19,7 +19,7 @@
     ('name', 'Name', '', 'ascending'), ('status', 'Status', '', ''), ('lists', 'Lists', 'numeric', ''),
     ('rule', 'Match rule', '', ''), ('domains', 'Domains', 'numeric', '')
   ] %}
-  {% call(part) directory("Policies", "name sources", columns) %}
+  {% call(part) directory("Policies", "name sources", columns, panel=false) %}
     {% if part == 'tools' %}
       <div class="table-tools" hidden>
         {{search("Search policies", "Name or list")}}

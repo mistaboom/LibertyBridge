@@ -718,26 +718,69 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             return redirect("/admin/patrol?saved=1")
         if path == "admin/my-usage":
             return redirect("/dashboard")
-        if path == "admin/apply-network":
+        if path == "admin/interfaces":
             check(os.environ.get("LB_ENABLE_NETWORK") == "1", "Network changes unavailable.", 403)
-            draft = cfg["ipconfig"]
+            action = form.get("action")
+            roles = {key: form[key][:16] for key in ("management", "router", "lan") if key in form}
             try:
                 verify_operator(db, op, form.get("current_password", ""))
+                check(action in ("schedule", "cancel"), "Choose an interface action.")
                 check(
-                    form.get("confirm") == "yes" and draft and draft.to_json() == form.get("draft"),
-                    "Review the saved settings again.",
+                    not traffic.worker_update_active(),
+                    "Wait for the software update to finish.",
                     409,
                 )
+                message = dict(interfaces=action, revision=form.get("revision", ""))
+                if action == "schedule":
+                    check(form.get("confirm") == "yes", "Confirm the cabling and console access.")
+                    message["roles"] = roles
+                try:
+                    result = appliance.exchange(message)
+                    check(result.get("changed") is True, "Check the interface settings again.", 409)
+                except ValueError as exc:
+                    raise Problem(str(exc), 409) from exc
+            except Problem as exc:
+                if inline(req):
+                    raise
+                ctx.update(
+                    status_code=exc.status,
+                    interface_error=exc.message,
+                    interface_fields=roles,
+                    interface_revision=form.get("revision", ""),
+                )
+                return admin_page(db, req, ctx, "admin/network")
+            if action == "schedule":
+                assignments = ", ".join(f"{key} {value}" for key, value in roles.items())
+                state.audit(db, op, f"Scheduled interface change at next boot · {assignments}")
+            else:
+                state.audit(db, op, "Canceled scheduled interface change")
+            return redirect("/admin/network?interfaces=1&saved=1#interfaces")
+        if path in ("admin/apply-network", "admin/discard-network"):
+            apply = path == "admin/apply-network"
+            try:
+                if apply:
+                    check(
+                        os.environ.get("LB_ENABLE_NETWORK") == "1",
+                        "Network changes unavailable.",
+                        403,
+                    )
+                    verify_operator(db, op, form.get("current_password", ""))
+                draft = settings.pending_network(cfg, form.get("draft"))
+                if not apply:
+                    db.execute("UPDATE settings SET ipconfig=NULL")
+                    state.audit(db, op, "Discarded pending management IP and DNS settings")
+                    return redirect("/admin/network?discarded=1#network-draft")
+                check(form.get("confirm") == "yes", "Review and confirm the changes first.", 409)
                 settings.check_management_target(db, draft)
+                try:
+                    changed = appliance.apply_saved(draft, form.get("revision", ""))
+                except ValueError as exc:
+                    raise Problem(str(exc), 409) from exc
             except Problem as exc:
                 if inline(req):
                     raise
                 ctx.update(status_code=exc.status, apply_error=exc.message)
                 return admin_page(db, req, ctx, "admin/network")
-            try:
-                changed = appliance.apply_saved(draft, form.get("revision", ""))
-            except ValueError as exc:
-                raise Problem(str(exc), 409) from exc
             db.execute("UPDATE settings SET ipconfig=NULL")
             state.audit(
                 db,

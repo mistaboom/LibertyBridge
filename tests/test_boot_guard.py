@@ -1,45 +1,80 @@
-"""Startup guard checks without opening packet sockets or changing the host firewall."""
+"""Startup and shutdown isolation without touching any real network."""
 
+import subprocess
+import tempfile
 import unittest
-from io import StringIO
-from ipaddress import ip_network
+from pathlib import Path
 from unittest.mock import patch
 
-from libertybridge import boot_guard
+from libertybridge import boot_guard, traffic_rules
 
 
 class BootGuardTests(unittest.TestCase):
-    def test_privileged_process_never_opens_the_store(self):
+    def test_new_bridge_never_reuses_a_gate_from_disk_or_another_pair(self):
         with (
-            patch.object(boot_guard.os, "geteuid", return_value=0),
-            patch.object(boot_guard.sqlite3, "connect") as connect,
+            patch.object(traffic_rules, "current") as current,
+            patch.object(traffic_rules, "apply") as apply,
         ):
+            for mode in ("quota", "block", "unknown", "startup"):
+                current.return_value = mode
+                with self.assertRaises(RuntimeError):
+                    boot_guard.guard("lan", "router", fresh=True)
+            apply.assert_not_called()
+            current.side_effect = ["monitor", "quota", "monitor", "startup"]
             with self.assertRaises(RuntimeError):
-                boot_guard.report_networks()
-            connect.assert_not_called()
-
-    def test_revalidate_prefixes_and_discard_incomplete_policy(self):
-        rows = "192.0.2.0/24\n2001:db8::/64\n"
-        self.assertEqual(
-            boot_guard.networks(StringIO(rows)),
-            (ip_network("192.0.2.0/24"), ip_network("2001:db8::/64")),
-        )
-        with patch.object(boot_guard.sys, "stderr", StringIO()):
-            for data in ("", rows + "unavailable\n", "0.0.0.0/0\n", rows + "invalid"):
-                fallback = boot_guard.networks(StringIO(data))
-                self.assertEqual(fallback, (*boot_guard.LAN_NETWORKS, ip_network("fc00::/7")))
+                boot_guard.guard("lan", "router", fresh=True)
+            boot_guard.guard("lan", "router", fresh=True)
 
     def test_only_attach_when_the_kernel_reports_a_gate(self):
-        with patch.object(boot_guard, "traffic_rules") as rules:
-            rules.current.side_effect = ["unknown", "monitor", "monitor", "monitor", "quota"]
-            rules.apply.side_effect = RuntimeError("Gate changed")
+        with (
+            patch.object(traffic_rules, "current") as current,
+            patch.object(traffic_rules, "apply") as apply,
+        ):
+            current.side_effect = ["unknown", "monitor", "monitor", "monitor", "startup", "quota"]
+            apply.side_effect = RuntimeError("Gate changed")
             with self.assertRaises(RuntimeError):
-                boot_guard.guard("lan", "router", ())
-            rules.apply.assert_not_called()
+                boot_guard.guard("lan", "router")
+            apply.assert_not_called()
             with self.assertRaises(RuntimeError):
-                boot_guard.guard("lan", "router", ())
-            rules.apply.assert_called_once_with(
-                "block", "lan", "router", (), (), (), install_only=True
-            )
-            # The controller won the create race. Keep its verified table.
-            boot_guard.guard("lan", "router", ())
+                boot_guard.guard("lan", "router")
+            apply.assert_called_once_with("startup", "lan", "router", (), (), (), install_only=True)
+            boot_guard.guard("lan", "router")
+            boot_guard.guard("lan", "router")
+            self.assertEqual(apply.call_count, 2)
+
+    def test_shutdown_rechecks_members_and_falls_back_to_router(self):
+        bridge = Path(self.enterContext(tempfile.TemporaryDirectory())) / "br-lb"
+        self.enterContext(patch.object(boot_guard, "_BRIDGE", bridge))
+        (bridge / "bridge").mkdir(parents=True)
+        joined = bridge / "brif"
+        joined.mkdir()
+        for name, alias in (("p1", "router"), ("p2", "LAN")):
+            (joined / name).mkdir()
+            (bridge.parent / name).mkdir()
+            (bridge.parent / name / "ifalias").write_text(f"LibertyBridge {alias}")
+        run = self.enterContext(patch.object(subprocess, "run"))
+        (bridge / "ifalias").write_text("Other")
+        with self.assertRaises(RuntimeError):
+            boot_guard.shutdown()
+        run.assert_not_called()
+        (bridge / "ifalias").write_text("LibertyBridge")
+        with self.assertRaises(RuntimeError):  # command success without actual detachment
+            boot_guard.shutdown()
+
+        # If both detach operations failed, accept a verified link shutdown.
+        (bridge.parent / "p2" / "flags").write_text("0x1002\n")
+        boot_guard.shutdown()
+        self.assertEqual(run.call_args.args[0][-2:], ["p2", "down"])
+
+        def detach(command, **kwargs):
+            if command[-2] == "p2":
+                raise OSError
+            (joined / "p1").rmdir()
+
+        run.reset_mock()
+        run.side_effect = detach
+        boot_guard.shutdown()
+        boot_guard.shutdown()
+        self.assertEqual(
+            [c.args[0][-2:] for c in run.call_args_list], [["p2", "nomaster"], ["p1", "nomaster"]]
+        )

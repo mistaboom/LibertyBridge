@@ -68,7 +68,7 @@ def _inspect():
             raise RuntimeError("Invalid table handle")
         handles[family] = row["handle"]
         if family == "bridge":
-            if row.get("comment") not in (_OWNER + "quota", _OWNER + "block"):
+            if row.get("comment") not in (_OWNER + "quota", _OWNER + "block", _OWNER + "startup"):
                 raise RuntimeError("Bridge table ownership is unknown")
             mode = row["comment"][len(_OWNER) :]
         elif family == "netdev":
@@ -264,12 +264,26 @@ def _prompts(lan, networks, prompt):
 
 
 def _compile(mode, lan, router, networks, allowed, bypass, prompt=None):
-    if mode not in ("quota", "block"):
+    if mode not in ("quota", "block", "startup"):
         raise ValueError("Expected a restrictive mode")
     if _interface(lan) == _interface(router):
         raise ValueError("Two different bridge ports are required")
     networks = tuple(networks)
     lines = [f"create table bridge {TABLE} {{", f'comment "{_OWNER}{mode}"']
+    if mode == "startup":
+        # Drop every forwarded frame, including ARP, stacked tags and non-IP
+        # protocols. Management traffic terminates on the host, outside forward.
+        return "\n".join(
+            lines
+            + [
+                "chain forward {",
+                "type filter hook forward priority -310; policy accept;",
+                f'iifname {{ "{lan}", "{router}" }} drop',
+                "}",
+                "}",
+                "",
+            ]
+        )
     for version in (4, 6):
         keys = _addresses(networks, version)
         lines.append(
@@ -313,13 +327,13 @@ def apply(mode, lan, router, networks, allowed, bypass, *, prompt=None, install_
     Call often enough for a fresh quota snapshot to arrive within LEASE_SECONDS.
     Removing the gate is independent of stale ports, prefixes or grant data.
     """
-    if mode not in _MODES:
+    if mode not in _MODES and not (mode == "startup" and install_only):
         raise ValueError("Unknown traffic mode")
     rules = (
         "" if mode == "monitor" else _compile(mode, lan, router, networks, allowed, bypass, prompt)
     )
     _, handles, path = _inspect()
-    if install_only and (mode != "block" or handles):
+    if install_only and (mode not in ("startup", "block") or handles):
         raise RuntimeError("Boot protection requires an empty gate")
     tagged = mode == "quota" and prompt is not None
     new_path = None

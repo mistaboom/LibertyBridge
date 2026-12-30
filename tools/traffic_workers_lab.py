@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from ipaddress import ip_network
 from pathlib import Path
 
-from libertybridge import kernel_counters, state, traffic
+from libertybridge import boot_guard, kernel_counters, state, traffic, traffic_rules
 from tools.bridge_lab import PYTHON, Lab, run
 from tools.traffic_rules_lab import addr, configure, probe
 
@@ -174,10 +174,22 @@ def test(lab, *, classifier=False):
             raise RuntimeError(f"Expected personal and vessel {expected}, got {observed}")
         return row
 
-    start("monitor", "net_raw")
+    # Start with the same all-frame hold as the pre-up hook. A running
+    # controller must not release Monitor only without a fresh meter sample.
+    boot_guard.guard("lan", "router")
     start("controller", "net_admin")
+    if not classifier:
+        for tag in (0, 2):
+            probe(lab, tag, 4, 2, False)
+            probe(lab, tag, 4, 3, False)
+        if traffic_rules.current() != "startup":
+            raise RuntimeError("Forwarding opened before the meter reported")
+    start("monitor", "net_raw")
     wait("both workers", lambda r: r["controller"] and r["capture"] and r["mode"] == "monitor")
     run("nft", "list", "table", "bridge", kernel_counters.TABLE)
+    if traffic_rules.current() != "monitor":
+        raise RuntimeError("Startup hold remained after meter and counter checks")
+    print("PASS  No forwarding until both workers and counters are ready", flush=True)
     if classifier:
         _classifier(lab, wait)
         stop("controller")

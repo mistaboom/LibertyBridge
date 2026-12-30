@@ -22,14 +22,52 @@ base=/opt/libertybridge/current
 exec 7>/opt/libertybridge/.worker-update-lock
 flock -n 7 || { echo "Another worker update is in progress." >&2; exit 1; }
 
+shutdown_unit=libertybridge-shutdown.service
+shutdown_path=/etc/systemd/system/$shutdown_unit
+test -f "deploy/$shutdown_unit" && test ! -L "deploy/$shutdown_unit" || exit 1
+if [[ -L $shutdown_path || -e $shutdown_path ]]; then
+    [[ -f $shutdown_path && ! -L $shutdown_path && $(stat -c %u:%g:%a "$shutdown_path") == 0:0:644 ]] &&
+        cmp -s "deploy/$shutdown_unit" "$shutdown_path" || {
+        echo "Review the customized shutdown guard before commissioning." >&2
+        exit 1
+    }
+fi
+
+# The outgoing release may lack --shutdown. Publish this self-contained entry
+# point before pausing workers so it works even if the update is interrupted.
+arm_shutdown() (
+    local guard=/opt/libertybridge/shutdown/libertybridge replacement dir
+    for dir in "${guard%/*}" "$guard"; do
+        if [[ ! -e $dir && ! -L $dir ]]; then install -d -m 0755 "$dir"; fi
+        [[ -d $dir && ! -L $dir && $(stat -c %u:%g:%a "$dir") == 0:0:755 ]]
+    done
+    if [[ ! -e $guard/__init__.py ]]; then install -m 0644 /dev/null "$guard/__init__.py"; fi
+    if ! cmp -s libertybridge/boot_guard.py "$guard/boot_guard.py"; then
+        replacement=$(mktemp "$guard/.boot_guard.XXXXXXXX")
+        trap 'rm -f -- "$replacement"' EXIT
+        install -m 0644 libertybridge/boot_guard.py "$replacement"
+        mv -Tf "$replacement" "$guard/boot_guard.py"
+    fi
+    if [[ ! -e $shutdown_path ]]; then
+        install -m 0644 "deploy/$shutdown_unit" "$shutdown_path"
+        systemctl daemon-reload
+    fi
+    if ! systemctl is-enabled --quiet "$shutdown_unit" || ! systemctl is-active --quiet "$shutdown_unit"; then
+        systemctl enable --now "$shutdown_unit"
+    fi
+    systemctl is-active --quiet "$shutdown_unit"
+)
+
 # Commissioning arms the next boot only. Never execute the hook on a live bridge.
 ports_hook=/etc/network/if-pre-up.d/libertybridge
 check_ports_hook() {
-    local previous=7bc049ef9abb82ddffb9d8b0a9e66301290ef63d65e532397abd3d742d5cc276
     if [[ -f deploy/bridge/ports && ! -L deploy/bridge/ports &&
           -f $ports_hook && ! -L $ports_hook && -x $ports_hook ]]; then
         cmp -s deploy/bridge/ports "$ports_hook" && return 0
-        [[ $(sha256sum "$ports_hook" | cut -d' ' -f1) == "$previous" ]] && return 0
+        case "$(sha256sum "$ports_hook" | cut -d' ' -f1)" in
+            7bc049ef9abb82ddffb9d8b0a9e66301290ef63d65e532397abd3d742d5cc276|\
+            00cec3bb1f3f694683c594c8ab72474a968ef05127a95857f8c404b4a4691187) return 0 ;;
+        esac
     fi
     echo "Review the missing or customized bridge pre-up hook before commissioning." >&2
     return 1
@@ -138,6 +176,7 @@ recover_block() {
 
 if "$update"; then
     check_ports_hook
+    bash deploy/install-updater.sh --check-network
     # Never commission an inactive worker or overwrite customized units.
     redirect=libertybridge-redirect.service
     installed=/etc/systemd/system/$redirect
@@ -158,6 +197,7 @@ if "$update"; then
     done
     verify_mode "$mode"
     /usr/local/sbin/libertybridge backup
+    arm_shutdown
     install_ports_hook
     verify_mode "$mode"
     legacy=false
@@ -228,6 +268,7 @@ for file in "${units[@]}" libertybridge-catalog.service; do
     install -m 0644 "deploy/$file" /etc/systemd/system/
 done
 systemctl daemon-reload
+arm_shutdown
 systemctl restart libertybridge-monitor.service
 wait_for_worker libertybridge-monitor.service capture
 systemctl restart libertybridge-controller.service

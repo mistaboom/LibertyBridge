@@ -3,8 +3,9 @@
 {% from 'feedback.html' import feedback %}
 {% from 'traffic_status.html' import portal_status with context %}
 {% if applied %}
-  <p role="status" class="notice success">Network files verified. Static DNS changes apply immediately. IP and route changes take effect at the next boot.</p>
+  <p data-saved-banner role="status" class="notice success">Network files verified. Static DNS changes apply immediately. IP and gateway changes take effect at the next boot.</p>
 {% endif %}
+{% include "interfaces.html" %}
 {% include "network_rules.html" %}
 
 {% call disclosure('Captive portal', id='captive-portal', meta=portal_status(), opened=show_portal or portal_error is defined, refresh='captive-portal') %}
@@ -73,32 +74,42 @@
   </div>
 {% endmacro %}
 
-{% set network_status = 'Saved draft' if draft else cfg.interface or 'Drafts only' %}
-{% call disclosure('Appliance IP and DNS', id='network-draft', meta=network_status, opened=draft or settings_error is defined or apply_error is defined, refresh='network-draft') %}
+{% set network_status = 'Copy only' if not host else 'Pending review' if draft else cfg.interface %}
+{% call disclosure('Appliance IP and DNS', id='network-draft', meta=network_status, opened=draft or edit_ip or discarded or applied or apply_error is defined, refresh='network-draft') %}
   <div id="appliance-network" class="stack">
+    {% if discarded %}
+      <p data-saved-banner role="status" class="notice success">Pending changes discarded. Network settings are unchanged.</p>
+    {% endif %}
     {% if not host %}
-      <p>This installation supports drafts only. Copy the saved settings to configure the network manually.</p>
-    {% elif not draft %}
-      {{settings_summary('Installed settings · ' ~ cfg.interface, host.config)}}
+      <p>{{ip_unavailable}} You can save and copy settings here for manual setup.</p>
+    {% endif %}
+    {% if host or (draft and not edit_ip) %}
+      <div class="grid">
+        {% if host %}{{settings_summary('Installed settings · ' ~ cfg.interface, host.config)}}{% endif %}
+        {% if draft and not edit_ip %}{{settings_summary('Pending changes' if host else 'Saved for copying', draft)}}{% endif %}
+      </div>
+    {% endif %}
+    {% if apply_error is defined %}
+      {% call feedback('Check IP and DNS settings', 'apply-error') %}{{apply_error}}{% endcall %}
+    {% endif %}
+    {% if draft and not edit_ip %}
+      <form method="post" action="/admin/discard-network" class="actions" data-saved="Pending changes discarded. Network settings are unchanged.">
+        {{csrf()}}
+        <input type="hidden" name="draft" value="{{draft.to_json()}}">
+        <a data-switch href="/admin/network?edit_ip=1#network-draft">Edit settings</a>
+        <button class="secondary">Discard changes</button>
+      </form>
     {% endif %}
     {% include "ipconfig.html" %}
   </div>
-  {% if apply_error is defined %}
-    {% call feedback('Check management access', 'apply-error') %}{{apply_error}}{% endcall %}
-  {% endif %}
-  {% if host and draft and settings_error is not defined %}
-    <div class="grid">
-      {{settings_summary('Installed settings · ' ~ cfg.interface, host.config)}}
-      {{settings_summary('Saved draft', draft)}}
-    </div>
+  {% if host and draft and not edit_ip %}
     <form method="post" data-navigate action="/admin/apply-network" class="stack">{{csrf()}}
       <input type="hidden" name="revision" value="{{host.revision}}">
       <input type="hidden" name="draft" value="{{draft.to_json()}}">
-      <h3>Apply saved draft</h3>
-      <p class="warning">Static DNS changes apply immediately. IP and gateway changes take effect at the next boot and can interrupt SSH and portal access. A new IP requires trusting a new portal certificate. Keep local console access available.</p>
-      <label class="check"><input type="checkbox" name="confirm" value="yes" required>I reviewed the saved settings and want to update this appliance.</label>
+      <p class="warning">Applying changes updates static DNS immediately. IP and gateway changes take effect at the next boot and can interrupt SSH and portal access. Keep console access available. Verify the new certificate if the IP changes.</p>
+      <label class="check"><input type="checkbox" name="confirm" value="yes" required>I reviewed the pending settings and want to update this appliance.</label>
       {{confirm_operator()}}
-      <button>Apply saved network settings</button>
+      <button>Apply IP and DNS</button>
     </form>
   {% endif %}
 {% endcall %}

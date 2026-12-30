@@ -56,7 +56,13 @@ cat >/usr/local/sbin/systemctl <<'FAKE'
 set -eu
 case "$1" in
     is-active) exit 0 ;;
-    is-enabled) test -e /tmp/socket-enabled; exit ;;
+    is-enabled)
+        if [[ ${!#} == libertybridge-interfaces.service ]]; then
+            test -e /tmp/interfaces-enabled
+        else
+            test -e /tmp/socket-enabled
+        fi
+        exit ;;
     show)
         if [[ $2 == --property=ActiveState ]]; then echo inactive
         elif [[ -e /tmp/enabled ]]; then echo enabled
@@ -67,6 +73,9 @@ esac
 echo "$*" >> /tmp/actions
 if [[ $* == 'enable --now libertybridge-update.socket' ]]; then
     touch /tmp/socket-enabled
+elif [[ $* == *libertybridge-interfaces.service* ]]; then
+    [[ $1 == enable && $* != *--now* ]]
+    touch /tmp/interfaces-enabled
 elif [[ $* == 'restart libertybridge.service' ]]; then
     if [[ -e /tmp/pid ]]; then kill "$(cat /tmp/pid)"; sleep .5; fi
     cd /opt/libertybridge/current
@@ -92,6 +101,17 @@ setup
 grep -q 'python3-fastapi' /tmp/packages
 grep -q 'nftables' /tmp/packages
 test -e /tmp/socket-enabled
+test -e /tmp/interfaces-enabled
+network=/etc/systemd/system/libertybridge-network@.service
+boot=/etc/systemd/system/libertybridge-interfaces.service
+cmp deploy/libertybridge-network@.service "$network"
+cmp deploy/libertybridge-interfaces.service "$boot"
+cmp deploy/libertybridge-shutdown.service /etc/systemd/system/libertybridge-shutdown.service
+test ! -e /opt/libertybridge/shutdown
+grep -qx 'CapabilityBoundingSet=' "$boot"
+grep -qx 'RefuseManualStart=yes' "$boot"
+grep -qx 'ConditionPathExists=/var/lib/libertybridge-network/interfaces-next.json' "$boot"
+grep -qx 'ReadWritePaths=/etc/network/interfaces /etc/resolv.conf' "$network"
 key=/etc/libertybridge-updates/release-signing.pub
 socket=/etc/systemd/system/libertybridge-update.socket
 updater=/etc/systemd/system/libertybridge-update@.service
@@ -107,7 +127,7 @@ for unit in libertybridge{,-crew}.service; do
     cmp deploy/policy-requests.conf "/etc/systemd/system/$unit.d/policy-requests.conf"
 done
 cmp deploy/libertybridge-catalog.path /etc/systemd/system/libertybridge-catalog.path
-if grep -E 'monitor|controller|crew|redirect' /tmp/actions; then exit 2; fi
+if grep -E 'monitor|controller|crew|redirect|shutdown' /tmp/actions; then exit 2; fi
 sha256sum -c /tmp/network
 echo 'PASS  A clean Debian setup installs the portal and updater without changing networking'
 
@@ -155,6 +175,27 @@ test "$(readlink "$dir/current")" = "$original"
 test ! -s /tmp/actions
 echo 'PASS  Reject mismatched keys, changed modes and incomplete bridges before replacement'
 
+# Simulate a previous release, including edited files which must survive a
+# refused update. The network activation unit is only enabled for future boots.
+sed 's/^RestrictAddressFamilies=.*/RestrictAddressFamilies=AF_UNIX/' "$network" >/tmp/old-network
+cp /tmp/old-network "$network"
+echo '# customized' >>"$boot"
+if update; then exit 2; fi
+grep -qx '# customized' "$boot"
+cmp /tmp/old-network "$network"
+rm "$boot" /tmp/interfaces-enabled
+echo '# customized' >>"$network"
+if update; then exit 2; fi
+grep -qx '# customized' "$network"
+test ! -e "$boot"
+test ! -s /tmp/actions
+test "$(readlink "$dir/current")" = "$original"
+cp /tmp/old-network "$network"
+bash deploy/install-updater.sh --check-network
+test ! -e "$boot"
+cmp /tmp/old-network "$network"
+echo 'PASS  Preserve customized network units and preflight stock migration without writes'
+
 # Adopt a deployment predating the updater. Retain local settings, then update
 # again with a configured updater without re-installing its service or key.
 rm "$socket" "$key" "$updater" /tmp/socket-enabled
@@ -171,6 +212,10 @@ cmp libertybridge/__init__.py "$dir/current/libertybridge/__init__.py"
 test -e /tmp/socket-enabled
 cmp deploy/release-signing.pub "$key"
 cmp deploy/libertybridge-update.socket "$socket"
+cmp deploy/libertybridge-network@.service "$network"
+cmp deploy/libertybridge-interfaces.service "$boot"
+test -e /tmp/interfaces-enabled
+grep -qx 'enable libertybridge-interfaces.service' /tmp/actions
 : >/tmp/actions
 update
 db 'assert state.config(db)["vessel"] == "Test Cutter"'

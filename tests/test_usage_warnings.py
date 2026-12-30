@@ -56,12 +56,20 @@ class WarningTests(unittest.TestCase):
     def test_thresholds_validate_and_preserve_last_good_values(self):
         original = usage_warnings.read(self.db)
         self.assertEqual(
-            original.form(), {"previous": "1", "percent": "80", "rapid_gb": "2", "minutes": "60"}
+            original.form(),
+            {
+                "previous": "1",
+                "percent": "80",
+                "rapid_mode": "on",
+                "rapid_gb": "2",
+                "minutes": "60",
+            },
         )
         for key, values in (
             ("percent", ("0", "-1", "1.5", "100")),
             ("minutes", ("", "0", "1441", "-1")),
-            ("rapid_gb", ("0", "-1", "1.0012", "1e2", "NaN", "10000.001", "9" * 8000)),
+            ("rapid_mode", ("", "yes", "no")),
+            ("rapid_gb", ("", "0", "-1", "1.0012", "1e2", "NaN", "10000.001", "9" * 8000)),
         ):
             for value in values:
                 with self.subTest(key=key, value=value[:10]), self.assertRaises(Problem):
@@ -123,10 +131,30 @@ class WarningTests(unittest.TestCase):
         self.assertNotIn("rapid", self.pending())
         self.save(rapid_gb="1.999")
         self.assertIn("rapid", self.pending())
-        self.save(percent="", rapid_gb="")
+        self.save(percent="", rapid_mode="off")
         self.assertFalse(self.pending())
         self.db.execute("UPDATE usage SET downloaded=?", (12 * GB,))
         self.assertIn("over", self.pending())
+
+    def test_rapid_switch_amount_and_window_reuse_existing_reviews(self):
+        recent_usage.record(self.db, self.cfg, {1: (GB, GB)})
+        self.cfg["as_of"] += timedelta(minutes=5)
+        self.save(rapid_mode="off")
+        self.assertFalse(self.pending())
+        self.assertIsNone(usage_warnings.read(self.db).rapid_bytes)
+        self.assertEqual(usage_warnings.read(self.db).percent, 80)
+        self.save(rapid_mode="on", rapid_gb="1.5", minutes="5")
+        self.assertFalse(self.pending())
+        self.save(minutes="6")
+        warning = self.pending()["rapid"]
+        self.assertEqual(warning.limit, 1_500_000_000)
+        self.review(warning)
+        self.save(rapid_mode="on", rapid_gb="1.500", minutes="6")
+        self.assertFalse(self.pending())
+        legacy = usage_warnings.read(self.db).form()
+        del legacy["rapid_mode"]
+        usage_warnings.save(self.db, "editor", legacy | {"rapid_gb": ""})
+        self.assertEqual(usage_warnings.read(self.db).form()["rapid_mode"], "off")
 
     def test_unlimited_accounts_and_ineligible_accounts(self):
         recent_usage.record(self.db, self.cfg, {1: (GB, GB)})

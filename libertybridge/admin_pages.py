@@ -153,6 +153,7 @@ def _alerts(db, query, ctx):
     cfg = ctx["cfg"]
     # Keep any form restored after a failed HTML submission.
     ctx.setdefault("warning_form", usage_warnings.read(db).form())
+    ctx["show_rapid"] = query.get("rapid") == "1"
     items = policies.read(db)
     ctx.update(
         policies=items,
@@ -191,15 +192,30 @@ def _network(db, query, ctx, portal_host):
         show_portal=query.get("portal") == "1",
     )
     host = None
+    unavailable = "This portal cannot change Debian network files."
+    ctx.update(
+        interfaces=None, interface_unavailable="", show_interfaces=query.get("interfaces") == "1"
+    )
     if os.environ.get("LB_ENABLE_NETWORK") == "1":
         try:
+            ctx["interfaces"] = appliance.exchange({"interfaces": "inspect"})
+        except ValueError as exc:
+            ctx["interface_unavailable"] = str(exc)
+        try:
             host = appliance.inspect_host()
-        except ValueError:
-            pass
+        except ValueError as exc:
+            unavailable = str(exc)
     draft = cfg["ipconfig"]
     cfg["interface"] = host.interface if host else ""
     cfg["ipconfig"] = draft or (host.config if host else IPConfig())
-    ctx.update(host=host, draft=draft, applied=query.get("applied") == "1")
+    ctx.update(
+        host=host,
+        draft=draft,
+        ip_unavailable=unavailable,
+        edit_ip=query.get("edit_ip") == "1" or "settings_error" in ctx,
+        applied=query.get("applied") == "1",
+        discarded=query.get("discarded") == "1",
+    )
 
 
 def _patrol(db, ctx):

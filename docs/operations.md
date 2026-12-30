@@ -26,9 +26,9 @@ Without JavaScript, use the review links and the controls in or below each row. 
 
 ## First installation
 
-Start Debian 13 with DHCP on the management interface. A DHCP reservation keeps the HTTPS address stable. LibertyBridge leaves Debian networking in place, including any existing static address and resolver. On the **Network** page, the form shows a saved draft first, then the installed settings when the host supports inspection. Otherwise it starts at DHCP with blank address and DNS fields. This fallback does not create a draft or apply network changes.
+Start Debian 13 with DHCP on the management interface. A DHCP reservation keeps the HTTPS address stable. LibertyBridge leaves Debian networking in place, including any existing static address and resolver. Use **Network → Appliance IP and DNS** to review installed settings or pending changes. **Network → Network interfaces** lists the wired ports available for a [planned change](#changing-network-interfaces).
 
-New databases use the fictional vessel **Cutter Harbor Star** and an empty service directory. In **Vessel & services**, use **Vessel name** to set the name and **+ Service** to add links intended for public access. Review **Data plan** and **Agreement** before inviting crew. Software upgrades preserve vessel names, links, network drafts, agreement versions and signatures for current accounts. See [account removal](#denying-suspending-and-deleting-accounts) for the version 0.20 cleanup.
+New databases use the fictional vessel **Cutter Harbor Star** and an empty service directory. In **Vessel & services**, use **Vessel name** to set the name and **+ Service** to add links intended for public access. Review **Data plan** and **Agreement** before inviting crew. Software upgrades preserve vessel names, links, pending network changes, agreement versions and signatures for current accounts. See [account removal](#denying-suspending-and-deleting-accounts) for the version 0.20 cleanup.
 
 ## Shared devices and signing out
 
@@ -71,7 +71,7 @@ Check the management address before narrowing **Unmetered networks**. Add a cove
 
 ### Administrator inbox
 
-Open **Administration → Inbox** to see current issues. The badge counts groups. Every administrator shares the same queue. An open inbox checks for changes every 15 seconds when visible and idle. Use **Refresh** for an immediate check or when JavaScript is unavailable. One combined approval item opens the queue for individual ID checks and decisions. Approving or denying the last request clears the group for everyone. Bridge faults stay visible until the workers report a healthy confirmed state. **Check bridge** links to the problem.
+Open **Administration → Inbox** to see current issues. The badge counts groups. Every administrator shares the same queue. An open inbox checks for changes every 15 seconds when visible and idle. Use **Refresh** for an immediate check or when JavaScript is unavailable. The approval group previews the five oldest applicants and links to the full queue. Account alerts identify the person by full name, username and account number when available. Follow **View account** for the registration. Allowance warnings show the balance or overage and next reset. Rapid use shows the threshold, window, total, upload and download split, and last recorded minute. Worker alerts show the last reports from the meter and controller. Approving or denying the last request clears the group for everyone. Bridge faults stay visible until the workers report a healthy confirmed state. **Check bridge** links to the problem.
 
 **Monitor only** records usage while allowing internet access without sign-in. LibertyBridge does not enforce allowances in this mode. A historical unsupported frame count stays visible under **Live traffic this cycle**. Older versions did not record the last report time. New unsupported copies trigger a five-minute advisory there. See [monitoring](monitoring.md) for the distinction between service estimates and forwarded byte counts.
 
@@ -83,9 +83,9 @@ In **Inbox**, check the person's ID and username in person before using **Help w
 
 #### Policy alerts
 
-Open **Settings → Policy alerts**. Adult and Gambling start enabled with **All lists** selected. Use **Manage** on either row to rename it, change its lists or matching rule, disable it or confirm deletion. These controls work the same for every policy. Saved settings persist across patrols, and removing a default keeps it removed.
+Open **Settings → Policy alerts → Domain alerts**. Adult and Gambling start enabled with **All lists** selected. Use **Manage** on either row to rename it, change its lists or matching rule, disable it or confirm deletion. These controls work the same for every policy. Saved settings persist across patrols, and removing a default keeps it removed.
 
-1. Select **+ Policy** at the top right. Give the policy a unique name of up to 60 characters.
+1. Select **+ Policy** beside **Test a domain**. Give the policy a unique name of up to 60 characters.
 2. Enter one blocklist address per line in **Public list URLs**. Use direct public HTTPS links. Scroll horizontally inside the field to see the rest of a long address. Each line counts as one list. **Manual domains** together count as another list and also work on their own. Each policy supports up to eight lists. The appliance supports 16 policies and 20 distinct list URLs.
 3. Choose **Any list**, **All lists** or **At least N lists**. For the last option, enter the required count in **Minimum lists**. For example, requiring two of three sources lets one source miss a domain. Each list gets one vote. Sources can share upstream data.
 4. Add **Exceptions** to ignore specific domains for this policy. Manual domains and exceptions each accept up to 500 registrable names such as `example.org`. The rule also covers child hosts such as `www.example.org`. Enter the parent domain without a wildcard, scheme or path.
@@ -107,7 +107,7 @@ Select **Review** to open the confirmation. Enter an optional note of up to 500 
 
 #### Usage warning settings
 
-Open **Settings → Policy alerts → Usage warning settings**. Warnings still arrive in **Inbox**. Changes apply to all administrators. They have no effect on access or billing. Leave either threshold blank to disable that early warning. Save the settings and check the summary. If another administrator saved first, reload the current settings before retrying.
+Open **Settings → Policy alerts → Rapid use and allowance warnings** or follow **Rapid use settings** from the Inbox. Choose **On**, set the data threshold in GB and the time window in minutes, then choose **Save warning settings**. **Off** clears the rapid-use threshold and keeps the window. For near-limit warnings, leave the percentage blank to disable them. These settings apply to the shared Inbox for all administrators. Access and billing stay unchanged. If another administrator saved first, reload before retrying.
 
 | Warning | Default and range | What counts |
 | --- | --- | --- |
@@ -198,9 +198,21 @@ A trusted server skips personal approval and quota checks. Both directions of it
 
 ## Management network
 
-Under **Network → Appliance IP and DNS**, review the stored Debian address and resolver. Save a draft, compare it with the installed settings and explicitly apply it with your current password. IP, DHCP and gateway changes take effect at the next boot. Explicit static DNS servers take effect immediately. Blank DNS leaves the existing system resolver in place. DHCP requires blank DNS fields. Client DNS is configured separately on the devices or through DHCP. Service links retain their DNS names for TLS verification.
+Under **Network → Appliance IP and DNS**, review the stored Debian address and resolver. Choose **Review changes** to save entries for comparison. This step leaves the host untouched. Use **Edit settings**, **Discard changes**, or confirm **Apply IP and DNS** with your current password. IP, DHCP and gateway changes take effect at the next boot. Explicit static DNS servers take effect immediately. Blank DNS leaves the existing system resolver in place. DHCP requires blank DNS fields. Client DNS is configured separately on the devices or through DHCP. Service links retain their DNS names for TLS verification.
 
-This helper supports a single ifupdown management stanza with ordinary resolver files, including the [bridge profile](inline.md) with its port hook. Other layouts fall back to draft and export only. The socket-activated helper validates the fields and revision independently of the web service. It keeps root-only original files under `/var/lib/libertybridge-network` before changes. It cannot detect all addressing mistakes or fix a broken network remotely. Keep local console access for address changes. After an address change, update the SSH target and verify the new [IP-specific trust anchor](tls.md). When a different interface is selected, run the LAN setup command again.
+This helper supports a single ifupdown management stanza with ordinary resolver files, including the [bridge profile](inline.md) with its port hook. Other layouts show **Copy only** for manual configuration. The socket-activated helper validates the fields and revision independently of the web service. It keeps root-only original files under `/var/lib/libertybridge-network` before changes. It cannot detect all addressing mistakes or fix a broken network remotely. Keep local console access for address changes. After an address change, update the SSH target and verify the new [IP-specific trust anchor](tls.md). Apply any IP changes before scheduling a port change.
+
+### Changing network interfaces
+
+1. Install the new NIC with the appliance powered off. Keep the existing management connection and a local console available. For an inline bridge, label both cables and plan the outage before moving either one.
+2. Open **Administration → Network → [Network interfaces](interfaces-preview.png)**. Match each wired port by name and MAC address. **Down** can mean that Debian has not brought the adapter up yet. The page excludes virtual and wireless adapters and disables ports already in use elsewhere.
+3. On a portal-only appliance, choose **Management**. The existing address settings and any HTTPS binding move together. LAN sign-in permissions stay the same. On a configured bridge choose **Router (upstream)** and **Crew LAN (downstream)**. Management stays on `br-lb`. The bridge uses the router port’s MAC. Check any DHCP reservation before changing it.
+4. Confirm cabling and console access, enter the current administrator password and select **Save for next restart**. Review the pending pair. **Cancel interface change** requires the current password. Saving leaves the running services and ports in place.
+5. Shut down cleanly. Move the cables while powered off and start the appliance. Never attach both ports to the same LAN. Verify management, certificate trust, port assignments, the confirmed internet mode and both worker heartbeats before returning to service.
+
+The boot service checks the reviewed files, names and MACs before Debian brings up the interfaces. It backs up the originals under `/var/lib/libertybridge-network/before-*`. Changes preserve the existing arming state. Initial [bridge commissioning](inline.md#commissioning-the-bridge) and arming a disconnected crew port remain separate console operations.
+
+If the change fails, check `sudo journalctl -b -u libertybridge-interfaces.service` at the console. A failed or unapplied profile leaves the downstream port detached. Restore management through the installed upstream port or console. Recheck the hardware and confirm the intended assignments in **Network interfaces**, even when keeping the previous pair. Then restart. Check the backup files before repairing a partially written configuration. Customized network layouts require local review.
 
 ## Portal updates and the test lab
 
@@ -246,7 +258,7 @@ If interrupted, check both workers and the portal using [Routine checks](#routin
 
 To test the update workflow offline, install `bubblewrap` on the Debian development machine and run `bash tools/test-monitor-update.sh` as an ordinary user. It uses a disposable SQLite database and simulated SSH, HTTPS, service manager and installer in an isolated namespace.
 
-For a tested application-only upgrade on an existing installation with unchanged service files, use `sudo bash deploy/install.sh --app-only` from the trusted release directory. Take a verified backup first. This updates the application files, runs normal database migrations at startup and restarts the portal. It skips installation of service definitions, TLS scripts and network helpers. Release 0.8 upgrades the application database to version 5. It adds optional service totals and patrol attribution for infrastructure. Existing signatures and terms are preserved. Release 0.11 upgrades schema 5 to 6 by indexing the time and both byte counts together. Allow space and startup time to build the replacement index before the old index is removed. The migration leaves existing readings intact. Schema 9 adds separate metered site counters for [internet traffic estimates](monitoring.md#how-service-and-site-estimates-work). It preserves earlier counters and signatures.
+For a tested application-only upgrade on an existing installation with unchanged service files, use `sudo bash deploy/install.sh --app-only` from the trusted release directory. Take a verified backup first. This updates the application files, runs normal database migrations at startup and restarts the portal. It installs the boot-time interface service and updates the stock network helper unit for read-only port discovery. It leaves TLS scripts and physical port assignments in place. Use the full worker update on a commissioned bridge. Release 0.8 upgrades the application database to version 5. It adds optional service totals and patrol attribution for infrastructure. Existing signatures and terms are preserved. Release 0.11 upgrades schema 5 to 6 by indexing the time and both byte counts together. Allow space and startup time to build the replacement index before the old index is removed. The migration leaves existing readings intact. Schema 9 adds separate metered site counters for [internet traffic estimates](monitoring.md#how-service-and-site-estimates-work). It preserves earlier counters and signatures.
 
 Run the [virtual lab](lab.md) separately as an ordinary user. Its account and usage records live only in temporary storage. Release 0.12 adds schema 7. Release 0.13 adds schema 8 for device address policy, earlier usage matching, site estimates and policy events. Existing aggregate traffic remains intact. Use the [separate commissioning step](monitoring.md#installation-and-recovery) to enable or update both live workers and the catalog timer in Monitor only.
 

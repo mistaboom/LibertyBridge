@@ -50,15 +50,24 @@ wait_for_port() {
     return 1
 }
 guard_ports() (
-    # Installed at commissioning, retained on disarm and independent of service state.
-    [[ -e guard-enabled ]] || exit 0
+    # Only initial, isolated cable testing may precede controller commissioning.
+    [[ -e guard-enabled || ( $mode == boot && -f lan-enabled ) ]] || exit 0
     [[ $mode == arm-lan || -d /sys/class/net/$br/brif/$lan || ( $mode == boot && -f lan-enabled ) ]] || exit 0
+    # After failed activation the cables may no longer match the old pair.
+    # Keep the upstream management path until the operator confirms a pair.
+    state=/var/lib/libertybridge-network
+    if [[ ! -d /sys/class/net/$br/brif/$lan &&
+          ( -e $state/interfaces-next.json || -e $state/interfaces-failed.json ) ]]; then
+        echo 'Check the pending Ethernet assignments before joining the LAN.' >&2
+        exit 1
+    fi
+    # A firewall restored from disk may name a previous pair of ports.
+    args=()
+    if [[ ! -d /sys/class/net/$br/brif/$router && ! -d /sys/class/net/$br/brif/$lan ]]; then
+        args+=(--fresh)
+    fi
     cd /opt/libertybridge/current || exit 1
-    command=(/usr/bin/python3 -B -s -E -m libertybridge.boot_guard)
-    # Only the unprivileged reader opens SQLite. An absent or unreadable store
-    # yields private LAN access until the controller takes over.
-    { timeout 5 runuser -u libertybridge -- env -i LIBERTYBRIDGE_DATA=/var/lib/libertybridge "${command[@]}" --networks 9>&- 2>/dev/null || echo unavailable; } |
-        env -i "${command[@]}" "$lan" "$router"
+    env -i /usr/bin/python3 -B -s -E -m libertybridge.boot_guard "${args[@]}" "$lan" "$router"
 )
 case "$mode" in
     boot|upstream)

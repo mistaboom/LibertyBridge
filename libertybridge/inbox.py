@@ -16,6 +16,7 @@ from .identity import check
 LOG = logging.getLogger("libertybridge.inbox")
 MAX_CONFLICTS = 512
 POLICY_BATCH = 25
+REQUEST_PREVIEW = 5
 RETENTION = timedelta(days=7)
 QUIET = timedelta(minutes=15)
 REASONS = {
@@ -267,6 +268,8 @@ class Notice:
     resets: tuple = ()
     policy: tuple = ()
     review: ReviewLink | None = None
+    applicants: tuple = ()
+    worker_issue: bool = False
 
 
 def _health(db, cfg, info, pending, members):
@@ -277,6 +280,7 @@ def _health(db, cfg, info, pending, members):
             info["error"] or info["grant_message"] or "Verify both workers and the requested mode.",
             f"/admin#{target}",
             "Check bridge",
+            worker_issue=True,
         )
 
 
@@ -294,12 +298,18 @@ def _resets(db, cfg, info, pending, members):
 def _requests(db, cfg, info, pending, members):
     link = account_review(pending)
     if link:
+        applicants = sorted(
+            (member for member in members if member["status"] == "pending"),
+            key=lambda member: member["id"],
+        )
+        message = f"Showing the oldest {REQUEST_PREVIEW}. " if pending > REQUEST_PREVIEW else ""
         return Notice(
             link.title,
-            "Check each applicant’s ID and request number before approving.",
+            message + "Check each applicant’s ID and request number before approving.",
             link.url,
             link.label,
             review=link,
+            applicants=tuple(applicants[:REQUEST_PREVIEW]),
         )
 
 
@@ -399,7 +409,13 @@ def _usage(db, cfg, members):
                 "Review clears this warning for everyone for the current allowance and cycle."
             )
             rows.sort(key=lambda w: w.limit - w.used)
-        yield Notice(title, message, details=tuple(rows))
+        yield Notice(
+            title,
+            message,
+            link="/admin/alerts?rapid=1#warning-settings" if kind == "rapid" else "",
+            action="Rapid use settings" if kind == "rapid" else "",
+            details=tuple(rows),
+        )
 
 
 SOURCES = (_health, _requests, _resets, _conflicts)

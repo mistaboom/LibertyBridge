@@ -315,6 +315,26 @@ class AccountingTests(unittest.TestCase):
         runtime.reconcile(PORTS)
         self.assertEqual(gate.apply.call_args.args[0], "monitor")
 
+    def test_startup_requires_new_meter_and_counters_in_every_mode(self):
+        gate = self.enterContext(patch.object(runtime, "traffic_rules"))
+        for mode in ("monitor", "quota", "block"):
+            with self.subTest(mode=mode):
+                gate.reset_mock()
+                gate.current.side_effect = None
+                gate.current.return_value = "startup"
+                with state.database(write=True) as db:
+                    db.execute(
+                        "UPDATE traffic_state SET capture=unixepoch(), capture_seq=5, requested=?",
+                        (mode,),
+                    )
+                runtime.reconcile(PORTS, started=5)
+                runtime.reconcile(PORTS, started=4, counters_ok=False)
+                gate.apply.assert_not_called()
+                gate.current.side_effect = ["startup", mode]
+                runtime.reconcile(PORTS, started=4)
+                self.assertEqual(gate.apply.call_count, 1)
+                self.assertEqual(gate.apply.call_args.args[0], mode)
+
     def test_default_monitor_row_without_policy_cannot_release_a_boot_block(self):
         gate = self.enterContext(patch.object(runtime, "traffic_rules"))
         gate.current.return_value = "block"

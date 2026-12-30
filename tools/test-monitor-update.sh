@@ -110,7 +110,20 @@ fi
 CMD
 cat > /tmp/bin/systemctl <<'CMD'
 #!/bin/bash
+if [[ ${!#} == libertybridge-shutdown.service ]]; then
+    case "$1" in
+        is-active|is-enabled) test -f /tmp/shutdown-armed; exit ;;
+        enable)
+            [[ $2 == --now ]] || exit 2
+            [[ ! -e /tmp/no-guard ]] || exit 1
+            touch /tmp/shutdown-armed ;;
+        *) exit 2 ;;
+    esac
+fi
 if [[ $1 == is-active ]]; then [[ $3 != "${INACTIVE-}" ]]; exit; fi
+if [[ $1 =~ ^(restart|stop|try-restart)$ && $2 =~ ^libertybridge-(controller|monitor).service$ ]]; then
+    test -f /tmp/shutdown-armed || exit 2
+fi
 echo "$@" >>/tmp/actions
 if [[ $1 == stop && $2 == libertybridge-controller.service ]]; then
     touch /tmp/controller-stopped
@@ -194,6 +207,20 @@ test ! -s /tmp/actions
 test ! -e /etc/libertybridge-ports/guard-enabled
 cp /tmp/stock-ports "$ports_hook"
 echo "PASS  Preserve customized bridge hooks without touching workers"
+network=/etc/systemd/system/libertybridge-network@.service
+echo '# customized' >> "$network"
+if refresh; then exit 2; fi
+grep -qx '# customized' "$network"
+test ! -s /tmp/actions
+cp deploy/libertybridge-network@.service "$network"
+echo "PASS  Check network helper before pausing workers"
+shutdown=/etc/systemd/system/libertybridge-shutdown.service
+echo '# customized' >> "$shutdown"
+if refresh; then exit 2; fi
+grep -qx '# customized' "$shutdown"
+test ! -s /tmp/actions
+rm "$shutdown"
+echo "PASS  Preserve customized shutdown guards before updating workers"
 echo '# changed' >> /etc/systemd/system/libertybridge-monitor.service
 if refresh; then exit 2; fi
 cp deploy/libertybridge-monitor.service /etc/systemd/system/
@@ -212,12 +239,22 @@ if refresh; then exit 2; fi
 test ! -s /tmp/actions
 echo "PASS  Reject inactive controller, changed service files, failed firewall check and pending quota"
 reset_state monitor
+touch /tmp/no-guard
+if refresh; then exit 2; fi
+test ! -e /tmp/shutdown-armed
+cmp deploy/libertybridge-shutdown.service "$shutdown"
+cmp libertybridge/boot_guard.py /opt/libertybridge/shutdown/libertybridge/boot_guard.py
+test "$(cat /tmp/actions)" = daemon-reload
+rm /tmp/no-guard
+echo "PASS  Require the shutdown guard before interrupting workers"
+reset_state monitor
 ln -s /usr/bin/true /tmp/bin/sleep
 if STALE=capture refresh; then exit 2; fi
 rm /tmp/bin/sleep
 cmp deploy/bridge/ports "$ports_hook"
 test -x "$ports_hook"
 test -f /etc/libertybridge-ports/guard-enabled
+grep -qx 'enable --now libertybridge-shutdown.service' /tmp/actions
 echo "PASS  Migrate the stock pre-up hook and arm the next boot before changing workers"
 grep -qx 'start libertybridge-monitor.service' /tmp/actions
 if grep -q controller /tmp/actions; then exit 2; fi
@@ -359,12 +396,12 @@ echo "PASS  Verified local release refuses unsafe stages, customized units and m
 # New installation, no guard installed yet. The fake service manager and
 # fake packet filter are the only traffic components in this namespace.
 reset_state monitor
-rm /etc/libertybridge-ports/guard-enabled
+rm /etc/libertybridge-ports/guard-enabled /tmp/shutdown-armed
 ln -s /usr/bin/true /usr/sbin/useradd
 if STALE=controller bash deploy/enable-monitor.sh; then exit 2; fi
 test ! -e /etc/libertybridge-ports/guard-enabled
 grep -qx 'restart libertybridge-controller.service' /tmp/actions
-if grep -q '^enable ' /tmp/actions; then exit 2; fi
+test "$(grep '^enable ' /tmp/actions)" = 'enable --now libertybridge-shutdown.service'
 reset_state monitor
 bash deploy/enable-monitor.sh
 test -f /etc/libertybridge-ports/guard-enabled

@@ -1,28 +1,19 @@
 {% from "feedback.html" import feedback %}
 {% from "account_actions.html" import reset with context %}
 {% from "policy_alert.html" import policy_alert with context %}
-{% macro network(vlan) -%}
-  {{'VLAN ' ~ vlan if vlan else 'Untagged'}}
-{%- endmacro %}
-{% macro owner(person, number) -%}
-  {% if person %}
-    <strong>{{person.full_name|admin_name}}</strong>
-    <small>{{person.username}} · #{{number}} · <a href="/admin/people?account={{number}}#user-{{number}}">View account</a></small>
-  {% else %}
-    <small>Account #{{number}} · No longer listed</small>
-  {% endif %}
-{%- endmacro %}
+{% from "alert_details.html" import account, network, observations %}
+{% from "traffic_status.html" import worker_heartbeats with context %}
 {% macro conflict_fields(conflict, choice) -%}
   {{action(choice)}}
   <input type="hidden" name="id" value="{{conflict.id}}">
   <input type="hidden" name="first_seen" value="{{conflict.first_seen}}">
   {% if choice != 'review' %}<input type="hidden" name="snapshot" value="{{conflict.snapshot}}">{% endif %}
 {%- endmacro %}
-<div class="line">
-  <small>Shared by administrators · {{plan.zone}}</small>
-  <a href="/admin/inbox">Refresh</a>
-</div>
 <div id="inbox" data-refresh="inbox admin-tabs" data-poll>
+  <div class="line">
+    <small>Shared by administrators · Checked {{cfg.as_of.isoformat()|date(plan.zone)}} · {{plan.zone}}</small>
+    <a href="/admin/inbox">Refresh</a>
+  </div>
   {% if review_error is defined %}
     {% call feedback('Check this review', 'review-error') %}{{review_error}}{% endcall %}
   {% endif %}
@@ -33,10 +24,17 @@
         {% if notice.link %}<a href="{{notice.link}}">{{notice.action}} →</a>{% endif %}
       </div>
       <p>{{notice.message}}</p>
+      {% if notice.worker_issue %}{{worker_heartbeats()}}{% endif %}
+      {% for applicant in notice.applicants %}
+        <article class="row">
+          <div>{{account(applicant, applicant.id)}}</div>
+          <small>{% if applicant.is_sample %}Simulated · {% endif %}Requested {{applicant.created|date(plan.zone)}}</small>
+        </article>
+      {% endfor %}
       {% for applicant in notice.resets %}
         <article class="row">
           <div>
-            {{owner(applicant, applicant.id)}}
+            {{account(applicant, applicant.id)}}
             <small>Requested {{applicant.requested|date(plan.zone)}}</small>
             {{reset(applicant, applicant.token)}}
           </div>
@@ -44,26 +42,38 @@
             {{action("dismiss-request")}}
             <input type="hidden" name="id" value="{{applicant.id}}">
             <input type="hidden" name="request_token" value="{{applicant.token}}">
-            <button class="secondary" aria-label="Dismiss password reset request for {{applicant.username}}">Dismiss request</button>
+            <button class="secondary" aria-label="Dismiss request for {{applicant.full_name|admin_name}} ({{applicant.username}})">Dismiss request</button>
           </form>
         </article>
       {% endfor %}
+      {% if notice.details and notice.details[0].kind != 'rapid' %}
+        <small>Next reset {{cfg.end|date(plan.zone)}}</small>
+      {% endif %}
       {% for detail in notice.details %}
-        <div class="row">
+        <article class="row usage-warning">
+          <div>{{account(detail, detail.account)}}</div>
           <div>
-            <a href="/admin/people?account={{detail.account}}#user-{{detail.account}}">{{detail.username}}</a>
-            <small>{{detail.used|warning_volume(detail)}} used ·
-              {{detail.limit|warning_volume(detail)}} {{'threshold' if detail.kind=='rapid' else 'allowed'}}
-            </small>
+            <b>{{detail.used|warning_volume(detail)}} used</b> · {{detail.limit|warning_volume(detail)}} {{'threshold' if detail.activity else 'allowed'}}
+            {% if detail.activity %}
+              <small>{{detail.activity.uploaded|volume}} uploaded · {{detail.activity.downloaded|volume}} downloaded</small>
+              <small>Last recorded {{detail.activity.last_recorded|date(plan.zone)}}</small>
+            {% else %}
+              <small>
+                {% if detail.limit %}{{detail.used * 100 // detail.limit}}% used · {% endif %}
+                {% if detail.used > detail.limit %}{{(detail.used - detail.limit)|volume}} over allowance
+                {% elif detail.used == detail.limit %}Allowance reached
+                {% else %}{{(detail.limit - detail.used)|volume}} remaining{% endif %}
+              </small>
+            {% endif %}
           </div>
           <form method="post" action="/admin/inbox/review" data-saved="Warning reviewed for all administrators">
             {{csrf()}}
             <input type="hidden" name="kind" value="{{detail.kind}}">
             <input type="hidden" name="id" value="{{detail.account}}">
             <input type="hidden" name="token" value="{{detail.token}}">
-            <button class="secondary" aria-label="Mark reviewed for {{detail.username}} · {{notice.title}}">Mark reviewed</button>
+            <button class="secondary" aria-label="Mark reviewed for {{detail.full_name|admin_name}} ({{detail.username}}) · {{notice.title}}">Mark reviewed</button>
           </form>
-        </div>
+        </article>
       {% endfor %}
       {% for event in notice.policy %}{{policy_alert(event, review=true)}}{% endfor %}
       {% for conflict in notice.conflicts %}
@@ -76,20 +86,20 @@
             <span class="tag">{{'Private or local MAC' if conflict.private else 'Likely hardware MAC'}}</span>
             {% if conflict.label %}<span class="tag">{{conflict.label}}</span>{% endif %}
             <p>{{conflict.reason}}</p>
-            <small>Last seen {{conflict.last_seen|date(plan.zone)}} · {{conflict.occurrences}} observation{{'s' if conflict.occurrences!=1 else ''}}</small>
+            {{observations(conflict.first_seen, conflict.last_seen, conflict.occurrences, plan.zone)}}
             {% if handoff or conflict.registrations %}
               <div class="grid">
                 {% if handoff and conflict.previous_account is not none %}
-                  <div><small>Previous owner</small>{{owner(conflict.previous, conflict.previous_account)}}</div>
+                  <div><small>Previous owner</small>{{account(conflict.previous, conflict.previous_account)}}</div>
                   {% if not current or current.account != conflict.new_account %}
-                    <div><small>New owner at the time</small>{{owner(conflict.latest, conflict.new_account)}}</div>
+                    <div><small>New owner at the time</small>{{account(conflict.latest, conflict.new_account)}}</div>
                   {% endif %}
                 {% endif %}
                 {% if not current %}<div><small>No current registration on {{network(conflict.vlan)}}</small></div>{% endif %}
                 {% for device in conflict.registrations %}
                   <div>
                     <small>Current owner · {{network(device.vlan)}}</small>
-                    {{owner(device, device.account)}}
+                    {{account(device, device.account)}}
                     <small>{{device.name}} · {{'Paused' if device.paused else 'Linked' if device.linked else 'Waiting for connection'}}</small>
                   </div>
                 {% endfor %}

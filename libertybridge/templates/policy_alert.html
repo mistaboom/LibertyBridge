@@ -1,8 +1,13 @@
+{% from "alert_details.html" import account, network, observations %}
 {% macro policy_alert(event, review=false) %}
   <article class="row transfer-row" id="policy-alert-{{event.id}}">
     <div>
+      {{account(event, event.account, event.name)}}
+      {% if event.account is none and event.address %}<small>{{event.address}}</small>{% endif %}
+      <small>{{network(event.vlan)}}</small>
+    </div>
+    <div>
       <b>{{event.site}}</b>
-      <small>{{event.last|date(plan.zone)}} · {{'VLAN ' ~ event.vlan if event.vlan else 'Untagged'}}</small>
       {% for match in event.matches %}
         <div>
           <span class="tag{{' warning' if review else ''}}">{{match.name}}</span>
@@ -13,18 +18,9 @@
       {% endfor %}
     </div>
     <div>
-      {% if event.username %}
-        <a href="/admin/people?account={{event.account}}#user-{{event.account}}"><b>{{event.full_name|admin_name}}</b></a>
-        <small>{{event.username}} · #{{event.account}} · {{event.name}}</small>
-      {% elif event.account is not none %}
-        <b>Former member</b>
-      {% else %}
-        <b>Unassigned</b><small>{{event.address}}</small>
-      {% endif %}
-    </div>
-    <div>
       <b>{{event.downloaded|volume}} down</b>
       <small>{{{'tls':'TLS server name','http':'HTTP host','udp':'DNS + QUIC estimate'}[event.evidence]}}</small>
+      {{observations(event.first, event.last, event.count, plan.zone)}}
       {% if event.reviewed_count == event.count %}
         <small>Reviewed</small>
       {% elif event.reviewed_count %}

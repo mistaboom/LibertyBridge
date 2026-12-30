@@ -37,6 +37,17 @@ def _prefixes(db, *, excluding=None):
     ]
 
 
+def pending_network(cfg, previous, *, allow_new=False):
+    """Editing, applying and discarding all require the same reviewed settings."""
+    pending = cfg["ipconfig"]
+    check(
+        pending.to_json() == previous if pending else allow_new and not previous,
+        "The pending IP and DNS settings changed. Review the latest settings first.",
+        409,
+    )
+    return pending
+
+
 def check_management_target(db, draft):
     """Check a reviewed static IP at apply time. A draft is not an installed address."""
     if draft.mode != "static":
@@ -156,6 +167,7 @@ def save(db, cfg, operator, f):
                 db.execute("UPDATE settings SET services=?", (updated,))
                 audit(db, operator, "Updated onboard service links")
                 return "site"
+            pending_network(cfg, f.get("previous"), allow_new=True)
             ip = IPConfig.from_form(f)
             db.execute("UPDATE settings SET ipconfig=?", (ip.to_json(),))
             audit(db, operator, "Saved appliance IP and DNS settings for review")

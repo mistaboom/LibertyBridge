@@ -42,6 +42,16 @@ class TrafficRulesTests(unittest.TestCase):
         self.assertEqual(gate.current(), "monitor")
         self.tc.assert_not_called()
 
+    def test_startup_is_forward_only_without_allowances_or_local_exemptions(self):
+        data = self.apply("startup", install_only=True)
+        self.assertIn('iifname { "lan", "wan" } drop', data)
+        self.assertIn("hook forward", data)
+        for rule in ("hook input", "hook output", "local4", "exempt", "lease", "ether type"):
+            self.assertNotIn(rule, data)
+        self.nft.return_value = tables(owned("startup"))
+        self.assertEqual(gate.current(), "startup")
+        self.assertEqual(self.apply("monitor"), "delete table bridge handle 123\n")
+
     def test_startup_guard_cannot_overwrite_a_running_gate(self):
         self.nft.return_value = tables(owned("quota"))
         with self.assertRaises(RuntimeError):
