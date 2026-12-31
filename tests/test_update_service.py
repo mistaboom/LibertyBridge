@@ -99,17 +99,31 @@ class UpdateServiceTests(unittest.TestCase):
         self.assertEqual(updates.LOCK.stat().st_mode & 0o777, 0o644)
         self.stage.assert_not_called()
 
-    def test_idle_corrupt_interrupted_and_absent_service(self):
+    def test_status_read_problems_do_not_report_a_failed_install(self):
+        for raw in ("{", "[]", '{"phase":null}', '{"phase":"available","size":"invalid"}'):
+            with self.subTest(raw=raw):
+                updates.STATUS.write_text(raw)
+                self.assertEqual(updates.status()["phase"], "unknown")
+        with patch.object(Path, "read_bytes", side_effect=PermissionError):
+            self.assertEqual(updates.status()["phase"], "unknown")
+        with updates.LOCK.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assertEqual(updates.status()["phase"], "unavailable")
+        self.assertEqual(updates.status()["phase"], "unknown")
+        self.assertEqual(self.exchange("check")["phase"], "available")
+        service.record("installing", "Applying release.", TARGET)
+        with patch.object(fcntl, "flock", side_effect=PermissionError):
+            self.assertEqual(updates.status()["phase"], "unavailable")
+
+    def test_idle_interrupted_and_absent_service(self):
         self.assertEqual(updates.status()["phase"], "idle")
-        updates.STATUS.write_text("{")
-        self.assertEqual(updates.status()["phase"], "failed")
         with updates.LOCK.open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             service.record("installing", "Applying release.", TARGET)
             self.assertEqual(updates.status()["phase"], "installing")
-        self.assertIn("interrupted", updates.status()["message"])
+        self.assertEqual(updates.status()["phase"], "interrupted")
         updates.LOCK.unlink()
-        self.assertIn("interrupted", updates.status()["message"])
+        self.assertEqual(updates.status()["phase"], "interrupted")
         updates.SOCKET.unlink()
         self.assertEqual(updates.status()["phase"], "disabled")
         with self.assertRaisesRegex(ValueError, "unavailable"):
@@ -153,6 +167,13 @@ class UpdateServiceTests(unittest.TestCase):
         self.latest.assert_not_called()
         self.run_script.assert_not_called()
 
+    def test_failed_check_is_distinct_from_a_failed_install(self):
+        self.latest.side_effect = release.ReleaseError("No release available.")
+        result = self.exchange("check")
+        self.assertEqual(result["phase"], "check_failed")
+        self.assertIn("No release available.", result["message"])
+        self.run_script.assert_not_called()
+
     def test_no_upgrade_or_changed_release(self):
         for version in ("1.8.9", service.__version__):
             self.latest.return_value = INFO | {"version": version}
@@ -182,6 +203,14 @@ class UpdateServiceTests(unittest.TestCase):
     def test_install_uses_verified_stage_confirmed_mode_and_both_listeners(self):
         current = self.configure_lan()
         self.exchange("check")
+
+        def applying(*args, **kwargs):
+            progress = updates.status()
+            self.assertEqual(progress["phase"], "installing")
+            self.assertIn("The portal is restarting", progress["message"])
+            return Mock(returncode=0)
+
+        self.run_script.side_effect = applying
         with patch.object(service.ssl, "create_default_context") as trust:
             result = self.exchange("install", TARGET, "quota")
         self.assertEqual((result["phase"], result["version"]), ("installed", TARGET))
@@ -222,7 +251,7 @@ class UpdateServiceTests(unittest.TestCase):
         self.local.return_value = portal(status="degraded")
         self.exchange("check")
         result = self.exchange("install", TARGET, "quota")
-        self.assertEqual(result["phase"], "failed")
+        self.assertEqual(result["phase"], "unverified")
         self.assertIn("portal health", result["message"])
         self.assertGreater(self.local.call_count, 1)
 
@@ -241,6 +270,6 @@ class UpdateServiceTests(unittest.TestCase):
         self.latest.side_effect = OSError(detail)
         with self.assertRaises(SystemExit) as stopped:
             self.exchange("check")
-        self.assertEqual(updates.status()["phase"], "failed")
+        self.assertEqual(updates.status()["phase"], "check_failed")
         self.assertNotIn(detail, updates.STATUS.read_text())
         self.assertNotIn(detail, str(stopped.exception))

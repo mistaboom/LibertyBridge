@@ -88,7 +88,7 @@ def perform(action, version, mode):
     with tempfile.TemporaryDirectory(dir="/var/tmp") as tmp:
         release.stage(Path(tmp), info, key)
         release.require_newer(info)
-        record("installing", "Applying the update. The portal will restart.", target)
+        record("installing", "Applying the update. The portal is restarting.", target)
         result = subprocess.run(
             ["/bin/bash", "deploy/apply-release.sh"],
             cwd=tmp,
@@ -98,7 +98,11 @@ def perform(action, version, mode):
         )
         if result.returncode:
             raise release.ReleaseError("The installer stopped. " + REVIEW)
-    verify_portals(target, mode)
+    try:
+        verify_portals(target, mode)
+    except release.ReleaseError as exc:
+        record("unverified", str(exc), target)
+        return
     record("installed", f"Installed version {target}. Portal and internet mode verified.", target)
 
 
@@ -139,18 +143,20 @@ def serve(connection):
             connection.sendall(b"invalid")
             return
         if request[0] == "check":
+            failure = "check_failed"
             record("checking", "Checking GitHub for a signed stable release…")
         else:
+            failure = "failed"
             record("installing", "Downloading and verifying the release…", request[1])
         try:
             connection.sendall(b"ok")
             connection.shutdown(socket.SHUT_WR)
             perform(*request)
         except release.ReleaseError as exc:
-            record("failed", str(exc))
+            record(failure, str(exc))
         except Exception as exc:
             # Do not expose paths, signed redirect URLs or host details to the portal or journal.
-            record("failed", "Software maintenance could not finish. " + REVIEW)
+            record(failure, "Software maintenance could not finish. " + REVIEW)
             raise SystemExit(f"Software maintenance failed ({type(exc).__name__}).") from None
 
 

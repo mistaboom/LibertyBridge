@@ -57,7 +57,10 @@
   {% elif changing %}
     <small role="status">Waiting for {{modes[traffic.requested][0]}}</small>
   {% endif %}
-  <small class="warning" data-stale hidden>Update failed · Reload to verify mode</small>
+  <small role="status" data-stale hidden>
+    <span class="warning">Internet mode unconfirmed</span>
+    <span class="restarting">Portal restarting…</span>
+  </small>
 </div>
 {% endmacro %}
 {% macro worker_heartbeats() %}

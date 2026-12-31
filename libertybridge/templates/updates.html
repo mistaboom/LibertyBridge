@@ -1,15 +1,28 @@
 {% from "identity.html" import confirm_operator %}
 {% from "sections.html" import disclosure %}
 {% from "feedback.html" import feedback %}
-{% set busy = update.phase in ('checking', 'installing') %}
+{% macro progress(phase) %}
+  <div role="status" data-reconnecting hidden>
+    {{feedback('The portal is restarting. Reconnecting…' if phase == 'installing' else 'Reconnecting to the portal…')}}
+  </div>
+  <div class="actions">
+    <a href="/admin/status?updates=1#software-updates" data-update-progress="{{phase}}">Refresh status</a>
+  </div>
+{% endmacro %}
+{% set pending = update.phase in ('checking', 'installing', 'unavailable') %}
 {% set available = update.phase == 'available' %}
+{% set problem = {
+  'failed': 'Update failed', 'check_failed': 'Couldn’t check for updates',
+  'interrupted': 'Maintenance interrupted', 'unknown': 'Update status unknown',
+  'unverified': 'Installation could not be verified'
+}.get(update.phase) %}
 {% set summary = {
   'disabled': 'Updater unavailable', 'checking': 'Checking…',
   'available': 'Version ' ~ update.version ~ ' available',
-  'installing': 'Installing ' ~ update.version ~ '…', 'failed': 'Check status'
-}.get(update.phase, 'Version ' ~ installed_version) %}
+  'installing': 'Installing ' ~ update.version ~ '…', 'unavailable': 'Status unavailable'
+}.get(update.phase, problem or 'Version ' ~ installed_version) %}
 {% call disclosure('Software updates', id='software-updates', meta=summary,
-                   opened=show_updates or busy or update_error is defined,
+                   opened=show_updates or pending or update_error is defined,
                    refresh='software-updates') %}
   <div class="grid readings">
     <div class="line">Installed version <b>{{installed_version}}</b></div>
@@ -23,24 +36,23 @@
   </div>
   {% if update_error is defined %}
     {% call feedback('Check this request', 'update-error') %}{{update_error}}{% endcall %}
-  {% elif update.phase == 'failed' %}
-    {% call feedback('Update failed', 'update-error') %}{{update.message}}{% endcall %}
+  {% elif problem %}
+    {% call feedback(problem, 'update-error') %}{{update.message}}{% endcall %}
   {% elif update.message %}
-    <div role="status">{{feedback(update.message)}}</div>
+    <div role="status" data-update-message>{{feedback(update.message)}}</div>
   {% endif %}
-  {% if busy %}
-    <div class="actions">
-      <a href="/admin/status?updates=1#software-updates" data-update-progress>Refresh status</a>
-      <small class="warning" data-reconnecting hidden>Waiting to reconnect to the portal…</small>
-    </div>
+  {% if pending %}
+    {{progress(update.phase)}}
   {% elif update.phase != 'disabled' %}
     <form method="post" action="/admin/updates#software-updates" data-saved="Update check requested">
+      <template data-update-pending>{{progress('checking')}}</template>
       <input type="hidden" name="csrf" value="{{session.csrf}}">
       <input type="hidden" name="action" value="check">
       <button{% if available %} class="secondary"{% endif %}>Check for updates</button>
     </form>
     {% if available and maintenance_mode %}
       <form method="post" class="stack" action="/admin/updates#software-updates" data-saved="Installation requested">
+        <template data-update-pending>{{progress('installing')}}</template>
         <input type="hidden" name="csrf" value="{{session.csrf}}">
         <input type="hidden" name="action" value="install">
         <input type="hidden" name="version" value="{{update.version}}">

@@ -62,6 +62,7 @@ class UpdateFormTests(unittest.TestCase):
             )
 
     def test_check_and_progress_can_be_refreshed_without_repeating_the_request(self):
+        self.bridge("monitor")
         self.status.return_value = updates.snapshot("idle")
         page = self.client.get("/admin/status").text
         self.assertIn("Check for updates", page)
@@ -70,15 +71,42 @@ class UpdateFormTests(unittest.TestCase):
         response = self.client.post(POST, data={"csrf": self.csrf(), "action": "check"})
         self.assertEqual(response.status_code, 303)
         self.assertEqual(response.headers["location"], RETURN)
-        for phase in ("checking", "installing"):
-            self.status.return_value = updates.snapshot(phase)
-            self.assertIn("Refresh status", self.client.get(RETURN).text)
-            self.assertNotIn("<form", self.client.get(STATUS).text)
-        self.status.return_value = updates.snapshot("failed", "Check the <connection>.")
-        self.assertIn("Check the &lt;connection&gt;.", self.client.get(STATUS).text)
+        for phase in ("checking", "installing", "unavailable"):
+            with self.subTest(phase=phase):
+                self.status.return_value = updates.snapshot(phase)
+                page = self.client.get(RETURN).text
+                self.assertIn("Refresh status", page)
+                self.assertIn("Internet mode unconfirmed", page)
+                self.assertNotIn("Update failed", page)
+                panel = self.client.get(STATUS).text
+                self.assertIn(f'href="{RETURN}"', panel)
+                self.assertIn(f'data-update-progress="{phase}"', panel)
+                self.assertEqual("The portal is restarting" in panel, phase == "installing")
+                self.assertNotIn("<form", panel)
         self.status.return_value = updates.snapshot("disabled")
         self.assertNotIn("<form", self.client.get(STATUS).text)
         self.request.assert_called_once_with("check")
+
+    def test_only_an_install_failure_shows_update_failed(self):
+        for phase, title in (
+            ("check_failed", "Couldn’t check for updates"),
+            ("unknown", "Update status unknown"),
+            ("interrupted", "Maintenance interrupted"),
+            ("unverified", "Installation could not be verified"),
+        ):
+            with self.subTest(phase=phase):
+                self.status.return_value = updates.snapshot(phase, "Review the status.")
+                panel = self.client.get(STATUS).text
+                self.assertIn(title, panel)
+                self.assertIn('role="alert"', panel)
+                self.assertNotIn("Update failed", panel)
+                self.assertNotIn("Install update", panel)
+                self.assertIn("Check for updates", panel)
+        self.status.return_value = updates.snapshot("failed", "Check the <connection>.")
+        panel = self.client.get(STATUS).text
+        self.assertIn("<strong>Update failed</strong>", panel)
+        self.assertIn("Check the &lt;connection&gt;.", panel)
+        self.request.assert_not_called()
 
     def test_check_and_install_require_admin_session_and_csrf(self):
         for action in ("install", "check"):

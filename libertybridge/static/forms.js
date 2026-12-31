@@ -248,6 +248,10 @@
             }
         } catch {
             if (!form.isConnected || (signal.aborted && signal.reason !== "timeout")) return;
+            // A long-running operation can resume its own read-only status checks.
+            if (saved && !form.dispatchEvent(new CustomEvent("lb:refresh-error", {
+                bubbles: true, cancelable: true
+            }))) return;
             feedback(form, saved ? "Saved" : "Couldn’t confirm this request",
                 "Reload the page to check the latest state before submitting again.", "error", 409);
         } finally {

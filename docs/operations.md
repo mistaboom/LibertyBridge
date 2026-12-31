@@ -229,7 +229,9 @@ If the change fails, check `sudo journalctl -b -u libertybridge-interfaces.servi
 
 ## Portal updates and the test lab
 
-For a published release, use **System → Status → Software updates**. Review the version and expected interruption before confirming. Keep independent management access and a verified backup. After the portal restarts, return to **Status** to check the result. For an existing installation without the updater, follow the [verified release installation guide](release-install.md).
+For a published release, use **System → Status → Software updates**. Review the version and expected interruption before confirming. Keep independent management access and a verified backup. For an existing installation without the updater, follow the [verified release installation guide](release-install.md).
+
+Leave **Software updates** open while the portal restarts. The page reconnects automatically and checks the result without submitting another installation. Without JavaScript, use **Refresh status** after the restart. Wait for confirmation of the installed version and internet mode. If maintenance was interrupted or verification could not finish, check the version, [appliance health](#routine-checks) and internet mode before retrying. **Update failed** indicates that the updater reported a failure during installation.
 
 ### Manual maintenance from source
 

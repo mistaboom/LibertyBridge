@@ -240,17 +240,61 @@ def exercise_updates(page, password):
         def started(*args):
             status.return_value = updates.snapshot("installing", version="1.2.3")
 
+        def miss_read(path, *, times=1):
+            page.route("**" + path + "*", lambda route: route.abort("connectionreset"), times=times)
+            return page.expect_event(
+                "requestfailed", lambda req: req.method == "GET" and path in req.url, timeout=15000
+            )
+
+        submissions = 0
+
+        def count_posts(req):
+            nonlocal submissions
+            if req.method == "POST":
+                submissions += 1
+
         request.side_effect = started
         field.fill(password)
-        install.click()
-        panel.locator("[data-update-progress]").wait_for()
+        page.on("request", count_posts)
+        # The restart can race the first refresh after the accepted installation.
+        # Keep the update endpoint offline until the slower mode poll also misses.
+        with (
+            miss_read("/admin/status?updates=1"),
+            miss_read("/admin/update-status", times=None),
+            miss_read("/admin/traffic-status?section=status"),
+        ):
+            install.click()
+        restarting = panel.get_by_text("The portal is restarting")
+        restarting.wait_for()
+        header = page.locator("#traffic-control [data-stale]")
+        header.get_by_text("Portal restarting…").wait_for()
+        assert "Internet mode unconfirmed" not in header.inner_text()
+        assert "Update failed" not in page.locator("body").inner_text()
         request.assert_called_with("install", "1.2.3", "monitor")
+        verified = "Installed version 1.2.3. Portal and internet mode verified."
+        status.return_value = updates.snapshot("installed", verified, version="1.2.3")
+        page.unroute("**/admin/update-status*")
+        panel.get_by_text(verified, exact=True).wait_for()
+        page.remove_listener("request", count_posts)
+        assert submissions == 1 and request.call_count == 2
+        assert not restarting.is_visible()
+        assert not header.get_by_text("Portal restarting…").is_visible()
+        assert "Update failed" not in page.locator("body").inner_text()
+
+        # A separate installation really does fail. Only its server result
+        # should display the error panel, even when joining it mid-install.
+        status.return_value = updates.snapshot("installing", version="1.2.4")
+        page.reload()
+        panel.locator("[data-update-progress]").wait_for()
         status.return_value = updates.snapshot("failed", "Simulated interruption.")
-        check_feedback(panel.locator("[role=alert]"))
+        alert = panel.locator("[role=alert]")
+        check_feedback(alert)
+        message = alert.inner_text()
+        assert "Update failed" in message and "Simulated interruption." in message
         assert request.call_count == 2 and not panel.locator("[name=password]").count()
         assert page.url.endswith("/admin/status")
         page.set_viewport_size({"width": 1340, "height": 880})
-    print("PASS  Admin update check, maintenance confirmation, progress and interruption feedback")
+    print("PASS  Admin update check, confirmation, restart recovery and verified failure feedback")
 
 
 def check_url_lines(urls):

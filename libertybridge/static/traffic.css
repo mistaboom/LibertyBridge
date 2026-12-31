@@ -1,6 +1,10 @@
 #traffic-control { max-width: 240px; }
 #traffic-control > small { font-size: var(--text-label); margin-top: 3px; }
 #traffic-control > .form-result { margin-top: 6px; }
+/* The software update panel can finish before the next mode refresh. */
+[data-stale] .restarting { display: none; }
+body:has([data-update-progress="installing"]) [data-stale] .restarting { display: inline; }
+body:has([data-update-progress="installing"]) [data-stale] .warning { display: none; }
 .mode-picker { position: relative; --accent: var(--blue); --tint: var(--sky); }
 .mode-picker[data-mode=quota] { --accent: var(--sea); --tint: var(--soft); }
 .mode-picker[data-mode=block] { --accent: var(--rust); --tint: var(--blush); }

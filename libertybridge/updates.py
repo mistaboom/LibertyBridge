@@ -11,6 +11,7 @@ STATUS = DIRECTORY / "status.json"
 LOCK = DIRECTORY / "job.lock"
 BUSY = ("checking", "installing")
 UNAVAILABLE = "Software updates are unavailable. Check the appliance update service."
+STATUS_UNAVAILABLE = "Update status is temporarily unavailable."
 
 
 def snapshot(phase, message="", version="", size=0, notes_url=""):
@@ -24,36 +25,55 @@ def snapshot(phase, message="", version="", size=0, notes_url=""):
 
 
 def _read_status():
-    return snapshot(**json.loads(STATUS.read_bytes()))
+    try:
+        data = snapshot(**json.loads(STATUS.read_bytes()))
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError, TypeError):
+        return None
+    if type(data["size"]) is not int or not all(
+        isinstance(data[key], str) for key in ("phase", "message", "version", "notes_url")
+    ):
+        return None
+    return data
 
 
 def status():
     """Read a root-owned snapshot even while the web portal is restarting."""
-    if not SOCKET.is_socket():
-        return snapshot("disabled", UNAVAILABLE)
     try:
-        try:
-            data = _read_status()
-        except FileNotFoundError:
-            return snapshot("idle")
-        if data["phase"] not in BUSY:
-            return data
+        if not SOCKET.is_socket():
+            return snapshot("disabled", UNAVAILABLE)
+        data = _read_status()
+    except FileNotFoundError:
+        return snapshot("idle")
+    except OSError:
+        return snapshot("unavailable", STATUS_UNAVAILABLE)
+    if data and data["phase"] not in BUSY:
+        return data
+    try:
         with LOCK.open("rb") as lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
-                return data
+                return data or snapshot("unavailable", STATUS_UNAVAILABLE)
             # The worker may have published its final status and released
             # the lock between our first read and this successful lock.
-            final = _read_status()
-            if final["phase"] not in BUSY:
-                return final
+            data = _read_status()
+            if data and data["phase"] not in BUSY:
+                return data
     except FileNotFoundError:
         pass  # A busy snapshot without its lock cannot confirm a running job.
-    except (OSError, ValueError, KeyError, TypeError):
-        return snapshot("failed", "Unable to read update status. Check again.")
+    except OSError:
+        return snapshot("unavailable", STATUS_UNAVAILABLE)
+    if not data:
+        # No worker can repair this record. Allow an operator to request a fresh check.
+        return snapshot(
+            "unknown",
+            "Couldn’t read the last result. Verify the version and internet mode before checking again.",
+        )
     return snapshot(
-        "failed", "Maintenance was interrupted. Check appliance health and internet mode."
+        "interrupted",
+        "Check the installed version, appliance health and internet mode before retrying.",
     )
 
 
