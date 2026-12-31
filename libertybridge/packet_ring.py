@@ -17,7 +17,10 @@ _PACKET_VERSION = 10
 _PACKET_RX_RING = 5
 _TPACKET_V3 = 2
 _BLOCK = 128 * 1024
-_COUNT = 64
+# Keep block retirement latency unchanged while absorbing short stalls.
+# Each reader has two independent rings, one on each bridge port.
+_RING_BYTES = 16 * 1024 * 1024
+_COUNT = _RING_BYTES // _BLOCK
 _FRAME = 2048
 # tpacket_block_desc.hdr.bh1 starts after version and offset_to_priv.
 _DESCRIPTOR = struct.Struct("=IIII")  # status, count, first frame, block length
@@ -74,11 +77,11 @@ class PacketRing:
         if egress_only:
             _outgoing_only(sock)
         sock.setsockopt(_SOL_PACKET, _PACKET_VERSION, _TPACKET_V3)
-        req = struct.pack("=7I", _BLOCK, _COUNT, _FRAME, _COUNT * _BLOCK // _FRAME, 24, 0, 0)
+        req = struct.pack("=7I", _BLOCK, _COUNT, _FRAME, _RING_BYTES // _FRAME, 24, 0, 0)
         sock.setsockopt(_SOL_PACKET, _PACKET_RX_RING, req)
         self.queue = mmap.mmap(
             sock.fileno(),
-            _COUNT * _BLOCK,
+            _RING_BYTES,
             flags=mmap.MAP_SHARED,
             prot=mmap.PROT_READ | mmap.PROT_WRITE,
         )

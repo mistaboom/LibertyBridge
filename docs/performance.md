@@ -2,9 +2,9 @@
 
 ## 0.27 packet inspection and accounting · 31 December 2026 UTC
 
-On a four-core, eight-thread i7-1065G7 running Debian 13 and Python 3.13, the final virtual bridge trials inspected every packet at 1 Gbit/s in each direction. **Reliable 2.5 or 10 Gbit/s inspection remains unverified.** The earlier 10 Gbit/s forwarding result below measured a different workload. No physical NIC or appliance capacity rating follows from either test.
+On a four-core, eight-thread i7-1065G7 running Debian 13 and Python 3.13, the 30-second single-reader trials inspected every packet at 1 Gbit/s in each direction tested separately. **Reliable 2.5 or 10 Gbit/s inspection remains unverified.** The earlier 10 Gbit/s forwarding result below measured a different workload. No physical NIC or appliance capacity rating follows from either test.
 
-These are the [five consecutive results](benchmarks/inspection-0.27.json) with the final packet decoder, including the failed trials. Each used a synchronized ten-second workload, 1,500-byte UDP/IP packets over VLAN 2, quota enforcement and one client address per reader. Half the packets carried advancing RTP headers. The rest were intentionally opaque. The strict checks compared captured bytes, packet counts, client, direction and protocol classification with the transmitted workload. Every datagram reached its destination and Linux counted every byte, even when the observer fell behind.
+The first [five consecutive results](benchmarks/inspection-0.27.json) use the updated packet decoder with the original 8 MiB queues and include the failed trials. Each used a synchronized ten-second workload, 1,500-byte UDP/IP packets over VLAN 2, quota enforcement and one client address per reader. Half the packets carried advancing RTP headers. The rest were intentionally opaque. The strict checks compared captured bytes, packet counts, client, direction and protocol classification with the transmitted workload. Every datagram reached its destination and Linux counted every byte, even when the observer fell behind.
 
 | Target per direction | Clients / readers | Measured IP Mbit/s per direction | Bytes inspected | Dropped copies | Result |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -15,6 +15,19 @@ These are the [five consecutive results](benchmarks/inspection-0.27.json) with t
 | 2,500 upload | 4 | 2,098.928 | 87.18% | 534,164 | Fail |
 
 One earlier four-reader download reached 2,499.986 Mbit/s with no losses. Earlier gigabit trials also dropped copies under load. Capture drops can include both LAN ingress and router egress copies of an upload. Sender, receiver, switch, bridge and inspection processes shared one CPU package. These trials exclude database writes and Ethernet overhead. Smaller packets, unevenly distributed clients, complex traffic and long runs can change the result considerably. Repeat the [isolated lab](lab.md#classifier-load-tests) on intended hardware and check the [reader and memory settings](monitoring.md#tuning-packet-inspection). Require repeatable clean results under concurrent portal and worker load before relying on a capacity figure.
+
+### Longer gigabit runs and queue size
+
+The [30-second trials](benchmarks/inspection-0.27-sustained.json) targeted 1,000 IP Mbit/s per direction. Upload and download each sent 2.5 million packets. Duplex sent 5 million. Every packet arrived and the kernel totals were exact in all eight runs.
+
+| Direction | Readers | 8 MiB inspected | 16 MiB inspected | 16 MiB dropped copies |
+| --- | ---: | ---: | ---: | ---: |
+| Duplex | 3 | 95.0151% | 93.3421% | 673,835 |
+| Up | 1 | 99.9738% | 100.0% | 0 |
+| Down | 1 | 99.9808% | 100.0% | 0 |
+| Duplex | 4 | 99.19% | 98.8954% | 108,297 |
+
+The release uses 16 MiB per port per reader. Larger queues provide more time to absorb brief stalls. They cannot compensate for sustained CPU contention. The two single-direction runs passed at 999.998 Mbit/s each. Duplex coverage varied by reader count and run, so these results do not establish sustained lossless full-duplex inspection. Reproduce with the same client and reader counts and `--seconds 30 --repeats 1 --strict`.
 
 A separate run with three readers, the real monitor, controller and SQLite sent 360,000 smaller packets at 20,000 packets/s. It recorded all 103,680,000 IP bytes with zero capture drops. The dashboard retained 98.7% of the known RTP bytes as RTP after matching asynchronous reports. Inspection, service identification and billable bytes are different measurements.
 

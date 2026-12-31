@@ -1,6 +1,7 @@
 """Simulated worker timing and packet capture paths. No sockets or service changes."""
 
 import socket
+import struct
 import unittest
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock, patch
@@ -43,6 +44,20 @@ class CaptureTimingTests(unittest.TestCase):
             covered += min(staged, 3040)
             staged = 0
         self.assertGreater(covered / (20 * 3040), 0.99)
+
+    def test_receive_blocks_and_mapped_capacity_agree(self):
+        sock = Mock()
+        with patch.object(packet_ring.mmap, "mmap") as mapping:
+            ring = packet_ring.PacketRing(sock, "lan", False)
+            block, count, frame, frames, timeout, _, _ = struct.unpack(
+                "=7I", sock.setsockopt.call_args.args[2]
+            )
+            self.assertEqual(mapping.call_args.args[1], block * count)
+            self.assertEqual(frame * frames, block * count)
+            self.assertEqual(block * count, 16 * 1024 * 1024)
+            self.assertEqual(timeout, 24)
+            ring.close()
+            mapping.return_value.close.assert_called_once()
 
     def test_router_filter_is_optional_and_never_applied_on_lan(self):
         lan, router = Mock(), Mock()
