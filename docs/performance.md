@@ -1,8 +1,19 @@
 # LibertyBridge capacity tests
 
-## Architecture review
+## 0.28.1 inspection and receiver tests · 31 December 2026 UTC
 
-The [architecture review](architecture-review.md) covers both optimization passes. The [latest appliance results](benchmarks/inspection-architecture-review.json) repeat the [earlier workloads](benchmarks/inspection-second-pass.json) on 31 December 2026 UTC, including all failures. The same i5-13500, eight eligible threads, seven-CPU quota, nice 19 and CPU weight 1, 768 MiB memory cap and 16 MiB rings were used. Sender, receiver, virtual bridge and readers shared these resources. All synthetic packets stayed on virtual ports. Each build ran once per trial, so small differences can reflect scheduling or background load.
+The [trial data](benchmarks/inspection-0.28.1.json) includes failures. The [lab](lab.md) used the same i5-13500 with a private virtual network and isolated quota rules. Synthetic senders, receivers, kernel forwarding and the readers shared a seven-CPU quota on eight eligible processors. The lab counted every forwarded IP byte. A strict pass also requires at least 99% of the target rate in each direction, complete delivery and full inspection without capture losses. Rates are IP bit rates.
+
+- All standard trials through 2.5 Gbit/s inspected every packet. Some packets were lost at the virtual destinations. The UDP receive-buffer error count accounted for those losses.
+- With pooled receivers, 30 seconds of 1 Gbit/s upload, download and simultaneous traffic in both directions passed. So did 10 seconds of 2.5 Gbit/s separately in each direction. These tests used 1,500-byte IP packets. The duplex run used three clients and readers. Each 2.5 Gbit/s run used four.
+- At 5 Gbit/s the pooled tests inspected every packet but the virtual sinks missed 16 downloads and 81 uploads. Standard six-reader 10 Gbit/s bursts reached 6.42 Gbit/s down and 6.43 Gbit/s up. Inspection coverage was 94.05% and 94.47%, respectively.
+- In a separate trial the isolated lab could use ten processors with a ten-CPU quota. Six clients and readers passed 5 Gbit/s for six seconds separately in each direction using pooled receivers. With 32 MiB rings and spread placement the 10 Gbit/s bursts achieved 9.39 Gbit/s down and 8.76 Gbit/s up with full inspection. Both failed delivery. No production settings changed.
+
+The lab generates equal numbers of advancing RTP and deliberately unidentified UDP packets, apart from rounding. In the separate monitor and controller trial, the test ledger recorded all 103,680,000 IP bytes with no capture drops. Reconciliation labeled 98.66% of the known RTP bytes. A complete scan does not guarantee a service label. The measurements do not establish physical link capacity or generalize to a different mix of traffic.
+
+## 0.28.0 architecture review
+
+The [architecture review](architecture-review.md) covers both optimization passes. The [0.28.0 appliance results](benchmarks/inspection-architecture-review.json) repeat the [earlier workloads](benchmarks/inspection-second-pass.json) on 31 December 2026 UTC, including all failures. The same i5-13500, eight eligible threads, seven-CPU quota, nice 19 and CPU weight 1, 768 MiB memory cap and 16 MiB rings were used. Sender, receiver, virtual bridge and readers shared these resources. All synthetic packets stayed on virtual ports. Each build ran once per trial, so small differences can reflect scheduling or background load.
 
 **All 22,937,497 packets in the standard trials through 2.5 Gbit/s were inspected.** Linux counted every forwarded IP byte. Every 30-second gigabit run and both 2.5 Gbit/s runs still failed strict delivery. The receiving endpoints reported fewer datagrams than the forwarding counters. The tests do not isolate where those packets were lost after being counted. Use the results to compare CPU costs and coverage, without assigning a physical link rating.
 

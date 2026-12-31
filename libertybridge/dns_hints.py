@@ -7,6 +7,7 @@ An inferred service is for display only, never an input to access or byte counts
 import re
 import struct
 from collections import OrderedDict
+from dataclasses import dataclass
 from hashlib import blake2s
 from ipaddress import IPv4Address, IPv6Address
 
@@ -142,6 +143,38 @@ def _address_key(peer):
     return peer.packed if isinstance(peer, (IPv4Address, IPv6Address)) else peer
 
 
+@dataclass(slots=True)
+class _AddressHints:
+    """Reuse a device's service and site until the next answer expires."""
+
+    labels: dict
+    checked: float
+    expires: float
+    service: str
+    site: str
+
+    @classmethod
+    def resolve(cls, labels, now):
+        # A shared address may have one service but several sites, or vice versa.
+        # Keep the underlying answers so a conflict can clear when one expires.
+        services, sites = set(), set()
+        expires = now + _MAX_TTL
+        for (label, site), expiry in labels.items():
+            if expiry > now:
+                services.add(label)
+                sites.add(site)
+                expires = min(expires, expiry)
+        if not services:
+            return None
+        return cls(
+            labels,
+            now,
+            expires,
+            services.pop() if len(services) == 1 else "unknown",
+            sites.pop() if len(sites) == 1 else "",
+        )
+
+
 class DnsHints:
     """Pair DNS messages by client, resolver, port, transaction and question.
 
@@ -243,7 +276,8 @@ class DnsHints:
             key = device, peer
             # A response for an unrecognized service can still disqualify a
             # shared address. Expire each service and main domain independently.
-            _, labels = self._addresses.get(key, (0, {}))
+            previous = self._addresses.get(key)
+            labels = previous[1].labels if previous else {}
             token = (label, site)
             if len(labels) >= 8:
                 labels = {key: expiry for key, expiry in labels.items() if expiry > now}
@@ -251,33 +285,37 @@ class DnsHints:
                 # Bound even adversarially shared destinations.
                 token = ("unknown", "")
             labels[token] = max(now + ttl, labels.get(token, 0))
-            self._addresses[key] = (now + _MAX_TTL, labels)
+            hints = _AddressHints.resolve(labels, now)
+            self._addresses[key] = (now + _MAX_TTL, hints)
             self._addresses.move_to_end(key)
             if len(self._addresses) > _MAX_ADDRESSES:
                 self._addresses.popitem(last=False)
-            useful |= self.lookup(device, peer, now) != "unknown"
+            useful |= hints.service != "unknown"
         if useful:
             self.matches += 1
         return True
+
+    def _current(self, device, peer, now):
+        key = device, _address_key(peer)
+        entry = self._addresses.get(key)
+        if entry is None:
+            return None
+        deadline, hints = entry
+        if not hints.checked <= now < hints.expires:
+            hints = _AddressHints.resolve(hints.labels, now)
+            if hints is None:
+                del self._addresses[key]
+            else:
+                # Rechecking a TTL must not renew the overall eviction deadline.
+                self._addresses[key] = (deadline, hints)
+        return hints
 
     def lookup(self, device, peer, now):
         """Return the sole current service, or unknown on conflict or expiry."""
         if not self._addresses:
             return "unknown"
-        key = device, _address_key(peer)
-        entry = self._addresses.get(key)
-        if not entry:
-            return "unknown"
-        candidate = None
-        for (label, _), expiry in entry[1].items():
-            if now < expiry:
-                if candidate is not None and candidate != label:
-                    return "unknown"
-                candidate = label
-        if candidate is None:
-            del self._addresses[key]
-            return "unknown"
-        return candidate
+        hints = self._current(device, peer, now)
+        return hints.service if hints else "unknown"
 
     def transfer(self, device, peer, now, size, *, previous=None):
         """A bound service can expire or become ambiguous, never switch mid-flow."""
@@ -291,9 +329,5 @@ class DnsHints:
 
     def site(self, device, peer, now):
         """A shared endpoint with multiple live names is too ambiguous."""
-        entry = self._addresses.get((device, _address_key(peer)))
-        if entry:
-            sites = {name for (_, name), expiry in entry[1].items() if now < expiry}
-            if len(sites) == 1:
-                return next(iter(sites))
-        return ""
+        hints = self._current(device, peer, now)
+        return hints.site if hints else ""

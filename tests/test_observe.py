@@ -75,6 +75,26 @@ def udp(reply, server, remote, body, vlan=2):
     return bytes(header) + struct.pack("!HHHH", *ports, len(body) + 8, 0) + body, ctrl, flags, side
 
 
+def datagrams_with_dns_changes():
+    from test_dns_hints import PEER, RESOLVER, message, rr
+
+    def exchange(domain, tx):
+        query = message(domain, tx=tx)
+        answer = message(domain, tx=tx, reply=True, answers=(rr(PEER.packed),))
+        return udp(False, 53, str(RESOLVER), query), udp(True, 53, str(RESOLVER), answer)
+
+    # The same client receives identical UDP packets from one shared IP.
+    # Only the middle packet has a unique, paired service hint.
+    data = udp(True, 443, str(PEER), bytes(50))
+    return (
+        data,
+        *exchange(b"www.instagram.com", 1),
+        data,
+        *exchange(b"www.youtube.com", 2),
+        data,
+    )
+
+
 def hello(name="m.youtube.com"):
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     output = ssl.MemoryBIO()
@@ -622,6 +642,16 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(data[(2, MAC, CLIENT, "instagram")], (0, 78))
         self.assertEqual(data[(3, MAC, CLIENT, "unknown_udp")], (0, 78))
         self.assertEqual(self.observe.diagnostics["dns_bytes"], 78)
+
+    def test_identical_datagrams_follow_new_and_conflicting_dns_within_one_poll(self):
+        with patch.object(providers, "lookup", return_value="net_aws"):
+            rows = self.read(*datagrams_with_dns_changes())
+        self.assertEqual(
+            rows,
+            {(2, MAC, CLIENT, "net_aws__udp"): (0, 156), (2, MAC, CLIENT, "instagram"): (0, 78)},
+        )
+        self.assertEqual(self.observe.diagnostics["dns_bytes"], 78)
+        self.assertEqual(self.observe.packets, 3)
 
     def test_only_internet_bytes_and_hints_on_tagged_and_native_networks(self):
         self.start(router="wan", policy_match=MagicMock(return_value=("unknown", "")))

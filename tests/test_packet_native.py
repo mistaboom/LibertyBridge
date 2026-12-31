@@ -7,13 +7,14 @@ import socket
 import struct
 import tempfile
 import unittest
+import weakref
 from pathlib import Path
 from unittest.mock import patch
 
 from test_billing_capture import block
-from test_observe import CLIENT, MAC, PORTAL, hello, packet, udp
+from test_observe import CLIENT, MAC, OTHER, PORTAL, datagrams_with_dns_changes, hello, packet, udp
 
-from libertybridge import observe, packet_ring
+from libertybridge import observe, packet_ring, providers
 from tools import build_packet_reader as builder
 
 
@@ -156,6 +157,17 @@ class NativeTests(unittest.TestCase):
         self.assertIn((2, MAC, CLIENT), seen[4])
         self.assertEqual({k[-1] for k in seen[0]}, {"unknown_udp", "proto_rtp"})
 
+    def test_repeated_envelope_uses_current_dns_evidence_across_ports(self):
+        lan, router = [], []
+        for n, (frame, _, _, sender) in enumerate(datagrams_with_dns_changes()):
+            port = lan if sender[2] == socket.PACKET_OUTGOING else router
+            port.append((50, n, frame, socket.PACKET_OUTGOING, None))
+        with patch.object(providers, "lookup", return_value="net_aws"):
+            seen = observe_blocks(self.reader, lan, router)
+            self.assertEqual(seen, observe_blocks(None, lan, router))
+        self.assertEqual(seen[0][(2, MAC, CLIENT, "net_aws__udp")], [0, 156])
+        self.assertEqual(seen[0][(2, MAC, CLIENT, "instagram")], [0, 78])
+
     def test_reuse_excludes_changed_envelopes_and_month_boundary(self):
         frame = packet()[0]
         items = []
@@ -167,14 +179,93 @@ class NativeTests(unittest.TestCase):
         ring = block("lan", [(59 + int(i == len(items) - 1), i, f) for i, f in enumerate(items)])
         hits = []
 
-        def visit(*args):
-            if args[-1] is not None:
-                hits.append(args[5])
-            return object()
+        def visit(side, kind, frame, vlan, seconds, nanos, prior):
+            # The original envelope may survive an intervening cache miss.
+            identity = seconds // 60, bytes(frame[:18]), bytes(frame[20:24]), bytes(frame[26:34])
+            if prior is not None:
+                self.assertEqual(prior, identity)
+                hits.append(nanos)
+            return identity
 
         with ring.borrow_block() as data:
             self.reader((data,), visit)
-        self.assertEqual(hits, [i for j in (18, 19, 24, 25) for i in (2 * j + 1, 2 * j + 2)])
+        self.assertEqual([i for i in hits if i % 2], [2 * j + 1 for j in (18, 19, 24, 25)])
+
+    def test_interleaved_clients_and_collisions_preserve_every_egress_identity(self):
+        first = packet()[0]
+        second = packet(client="192.0.2.9")[0]
+        # Same addresses, size and VLAN as first, but a different attachment.
+        collision = packet(mac=OTHER)[0]
+        rows = [first, second, first, second, collision, first, collision, second]
+        rows.extend(packet(client=f"192.0.2.{i}")[0] for i in range(10, 74))
+        rows *= 2
+        lan, router = [], []
+        for i, data in enumerate(rows):
+            tag = None if i < 8 else i % 3
+            lan.append((50, 3 * i, data, socket.PACKET_OTHERHOST, tag))
+            lan.append((50, 3 * i + 1, data, socket.PACKET_OUTGOING, tag))
+            router.append((50, 3 * i + 2, data, socket.PACKET_OUTGOING, tag))
+        hits = set()
+        visits = []
+
+        def visit(side, kind, frame, vlan, seconds, nanos, prior):
+            identity = side, kind, vlan, bytes(frame)
+            visits.append(nanos)
+            if prior is not None:
+                self.assertEqual(prior, identity)
+                hits.add(nanos)
+            return identity
+
+        with (
+            records("lan", lan).borrow_block() as left,
+            records("router", router).borrow_block() as right,
+        ):
+            self.assertEqual(self.reader((left, right), visit), 0)
+        self.assertEqual(visits, list(range(3 * len(rows))))
+        self.assertEqual({i for i in hits if i < 12}, set(range(6, 12)))
+        self.assertEqual(
+            observe_blocks(self.reader, lan, router), observe_blocks(None, lan, router)
+        )
+
+    def test_coalesced_ingress_never_hides_an_out_of_order_minute_change(self):
+        first, second = packet()[0], packet(client="192.0.2.9")[0]
+        items = [(59, first), (59, second), (59, first), (60, second), (59, first)]
+        ring = records(
+            "lan",
+            [(s, i, f, socket.PACKET_OTHERHOST, None) for i, (s, f) in enumerate(items)],
+        )
+        seen = []
+
+        def visit(side, kind, frame, vlan, seconds, nanos, prior):
+            seen.append(nanos)
+            return True
+
+        with ring.borrow_block() as data:
+            self.assertEqual(self.reader((data,), visit), 0)
+        self.assertEqual(seen, [0, 1, 3, 4])
+
+    def test_cached_objects_released_after_return_and_exception(self):
+        class Decoded:
+            pass
+
+        refs = []
+        items = [(10, i, packet(client=f"192.0.2.{8 + i % 32}")[0]) for i in range(65)]
+
+        def visit(side, kind, frame, vlan, seconds, nanos, prior):
+            if fail and nanos == 64:
+                raise RuntimeError("visitor failed")
+            value = Decoded()
+            refs.append(weakref.ref(value))
+            return value
+
+        for fail in (False, True):
+            with block("lan", items).borrow_block() as data:
+                if fail:
+                    with self.assertRaises(RuntimeError):
+                        self.reader((data,), visit)
+                else:
+                    self.assertEqual(self.reader((data,), visit), 0)
+            self.assertTrue(all(ref() is None for ref in refs))
 
     def test_malformed_records_and_timestamp_ties_have_identical_results(self):
         rng = random.Random(0xB1)
@@ -187,17 +278,64 @@ class NativeTests(unittest.TestCase):
                     pos = rng.choice((12, 16, 20, 64 + 192 * rng.randrange(7) + rng.randrange(68)))
                     ring.queue[pos] ^= rng.randrange(256)
                 rings.append(ring)
-            snapshots = tuple(
-                (ring.interface, ring.egress_only, memoryview(bytes(ring.queue))) for ring in rings
-            )
-            expected, actual = [], []
-            slow = packet_ring.drain_ready(rings, lambda *args: expected.append(args))
+            self.assert_matches_portable(rings)
 
-            def record(side, kind, frame, vlan, seconds, nanos, prior):
-                actual.append((side, kind, bytes(frame), vlan, seconds, nanos))
+    def assert_matches_portable(self, rings):
+        snapshots = tuple(
+            (ring.interface, ring.egress_only, memoryview(bytes(ring.queue))) for ring in rings
+        )
+        expected, actual = [], []
+        slow = packet_ring.drain_ready(rings, lambda *args: expected.append(args))
 
-            fast = self.reader(snapshots, record)
-            self.assertEqual((fast, actual), (slow, expected))
+        def record(side, kind, frame, vlan, seconds, nanos, prior):
+            actual.append((side, kind, bytes(frame), vlan, seconds, nanos))
+
+        fast = self.reader(snapshots, record)
+        self.assertEqual((fast, actual), (slow, expected))
+
+    def test_timestamp_merge_matches_portable_order_and_metadata(self):
+        early, tie, late = (3_000_000_000, 1), (3_000_000_000, 2), (3_000_000_001, 0)
+        for a, b in (
+            ([early, tie, tie], [tie, tie, late]),
+            ([early, late, tie], [tie]),
+            ([tie, early], []),
+            ([], []),
+        ):
+            for left, right in ((a, b), (b, a)):
+                rings = [
+                    records(
+                        side, [(s, n, bytes([i]), kind, 4095) for i, (s, n) in enumerate(times)]
+                    )
+                    for side, kind, times in (
+                        ("lan", 255, left),
+                        ("router", socket.PACKET_OUTGOING, right),
+                    )
+                ]
+                self.assert_matches_portable(rings)
+
+    def test_merged_minute_transition_clears_both_caches_in_delivery_order(self):
+        frame = packet()[0]
+        lan = block("lan", [(59, 1, frame), (60, 1, frame), (60, 3, frame)])
+        router = block("router", [(59, 2, frame), (59, 3, frame), (60, 2, frame)])
+        seen = []
+
+        def visit(side, kind, data, vlan, seconds, nanos, prior):
+            seen.append((side, seconds, nanos, prior))
+            return side
+
+        with lan.borrow_block() as first, router.borrow_block() as second:
+            self.assertEqual(self.reader((first, second), visit), 0)
+        self.assertEqual(
+            seen,
+            [
+                ("lan", 59, 1, None),
+                ("router", 59, 2, None),
+                ("router", 59, 3, "router"),
+                ("lan", 60, 1, None),
+                ("router", 60, 2, None),
+                ("lan", 60, 3, "lan"),
+            ],
+        )
 
     def test_spurious_wakeup_keeps_merge_order_and_kernel_ownership(self):
         for backend in (None, self.reader):

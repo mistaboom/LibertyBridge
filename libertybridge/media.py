@@ -19,7 +19,7 @@ LABELS = {
 }
 SHORT = {"proto_rtp": "RTP/SRTP", "proto_rtcp": "RTCP", "proto_dtls": "DTLS"}
 _MAX_RECORDS = 16
-_RTP_IDS = struct.Struct("!H4xI")
+_RTP_IDS = struct.Struct("!H4xI").unpack_from
 # Initial ChangeCipherSpec, Alert and Handshake record sizes.
 _INITIAL_SIZES = {20: (1,), 21: (2,), 22: range(12, 16385)}
 
@@ -129,15 +129,19 @@ def detect(flow, frame, start, end, server, down, now):
         return None
 
     # RFC 3550 §§5.1, 5.3.1 and Appendix A.1. Require data beyond all headers.
-    payload = start + 12 + 4 * (flags & 15)
-    if flags & 0x10:
-        if payload + 4 > end:
+    payload = start + 12
+    if flags != 0x80:  # CSRC list, extension or padding present.
+        payload += 4 * (flags & 15)
+        if flags & 0x10:
+            if payload + 4 > end:
+                return None
+            words = struct.unpack_from("!H", frame, payload + 2)[0]
+            payload += 4 + 4 * words
+        if flags & 0x20 and not 0 < frame[end - 1] < end - payload:
             return None
-        words = struct.unpack_from("!H", frame, payload + 2)[0]
-        payload += 4 + 4 * words
-    if payload >= end or (flags & 0x20 and not 0 < frame[end - 1] < end - payload):
+    if payload >= end:
         return None
-    sequence, source = _RTP_IDS.unpack_from(frame, start + 2)
+    sequence, source = _RTP_IDS(frame, start + 2)
     stream = (channel, source) if channel else source
     if flow.advance("proto_rtp", stream, sequence, bits=16, gap=16):
         return "proto_rtp"

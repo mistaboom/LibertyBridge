@@ -14,11 +14,23 @@ The controller samples Linux forwarding counters and commits directional deltas.
 
 The original native prototype copied a block and then copied individual frames. The current [reader](../native/packet_reader.c) borrows at most one retired block per port. Python releases both on exit, including callback failure. The merge preserves capture order and breaks timestamp ties by input order. The C implementation checks sizes before following offsets and uses memory barriers around borrowed data. It has no instruction-set extensions, host CPU numbers, service rules or database access.
 
+With one ready port, the reader visits records in capture order. With two, it checks each block for backwards timestamps and merges ordered blocks in a single pass. An inversion in either block triggers a full sort using the original capture index to break ties. The seconds value can be shared by adjacent records. Nanoseconds, VLAN metadata and minute transitions still belong to each record.
+
 A detector may inspect a frame only during its callback. Never retain a view or slice into a ring. Copy only bounded evidence needed beyond the callback, such as an incomplete handshake. This removes full frame and block copies from the native application path. Linux still copies packets into the capture rings. Slow callbacks can fill a ring, so inspect dropped copies under load.
 
-- [Python decoding](../libertybridge/packet_decode.py) validates IP envelopes. Only a matching, validated fixed IPv4 envelope can be reused within the same block, port, direction, VLAN and UTC minute. A repeated non-portal ingress observation can add the same attachment only once. Every captured egress frame goes through the visitor.
+- [Python decoding](../libertybridge/packet_decode.py) validates IP envelopes. Only a matching, validated fixed IPv4 envelope can be reused within the same block, port, direction, VLAN and UTC minute. Each port and direction keeps 16 slots per scan so interleaved clients can reuse a decode. Every hit requires a full match of the relevant header fields. A collision triggers a fresh decode. Each minute transition and the end of each scan release all slots. A repeated non-portal ingress observation can add the same attachment only once. Every captured egress frame goes through the visitor.
 - Add protocol detectors through [protocols](../libertybridge/protocols.py), with tests for header selection, unrelated packets, expiry and state resets. A detector that must see mismatches belongs in the recheck index. Changing a detector does not require C changes.
 - The [portable implementation](../libertybridge/packet_ring.py) retains owned frame copies and provides the reference for differential tests. Exercise full and partial blocks, invalid descriptors, simultaneous ports, VLAN metadata, reset boundaries and callback errors when changing either implementation.
+
+## Reuse evidence without skipping inspection
+
+[Datagram evidence](../libertybridge/datagram_evidence.py) updates a single sequence in place until a second source, protocol or direction needs the bounded queue. Each datagram still undergoes the same sequence, wrap, duplicate and restart checks. [DNS hints](../libertybridge/dns_hints.py) resolve the service and site independently for each device and peer. A new paired answer invalidates both results immediately. The first lookup at an expiry boundary recalculates them from the remaining answers. Every matched packet contributes its own byte count.
+
+### Update an identification rule
+
+- For a service that changes its domains, update the [service catalog](../libertybridge/classify.py) and test the new names and unrelated lookalikes. Preserve existing label keys for historical totals. For routing changes, refresh the [offline provider data](../tools/update_providers.py). A network owner alone cannot establish which app sent the traffic.
+- For a new UDP signature, register its module in the [protocol list](../libertybridge/protocols.py). A module can omit `FIRST_BYTES` to inspect every candidate. If it supplies a narrower index, test every accepted first byte, any port exceptions and resets on unrelated headers. The dispatcher forwards the current packet's first payload byte even when its IP envelope repeats.
+- Exercise the same address and device before, during and after a unique DNS binding. [Observer tests](../tests/test_observe.py) cover conflicting replies within one poll. [Reader tests](../tests/test_packet_native.py) compare the native and Python paths. Check both service totals and total bytes, including fallback labels. Apply catalog and snapshot changes through a normal software update.
 
 ## Keep hardware choices outside application logic
 

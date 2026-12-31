@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from libertybridge import kernel_counters, traffic_rules
 from libertybridge.capture_pool import MAX_READERS, PLACEMENTS, ParallelObserver
 from libertybridge.packet_ring import DEFAULT_RING_MIB, RING_SIZES
-from tools.bridge_lab import Lab
+from tools.bridge_lab import PYTHON, Lab, run
 from tools.traffic_rules_lab import MAC, addr, configure
 
 TAG = 2
@@ -74,26 +74,6 @@ for i in range(count):
 print(time.monotonic() - start)
 """
 
-_RECEIVE = """
-import socket, struct, sys
-with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2**22)
-    s.bind((sys.argv[1], 18000 + int(sys.argv[2])))
-    print("ready", flush=True)
-    if int(sys.argv[3]):
-        sys.stdin.readline(64)
-    # One blocking receive per datagram, without polling a second time.
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, struct.pack("@ll", 0, 600000))
-    packets = 0
-    buffer = bytearray(2048)
-    try:
-        while True:
-            s.recv_into(buffer)
-            packets += 1
-    except BlockingIOError:
-        print(packets)
-"""
-
 
 def _snapshot(start):
     (snapshot,) = kernel_counters.sample(PORTS, LOCAL, start, start + timedelta(days=1))
@@ -105,30 +85,48 @@ def _snapshot(start):
 def _endpoint(lab, node, program, *args):
     return lab.spawn(
         *lab.nodes[node],
-        sys.executable,
-        "-IB",
-        "-c",
-        program,
+        *program,
         *map(str, args),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
     )
 
 
-def _ready(process):
-    if (
-        not select.select([process.stdout], [], [], 5)[0]
-        or process.stdout.readline().strip() != "ready"
-    ):
-        raise RuntimeError("Private endpoint could not start")
+def _ready(process, expected=("ready",)):
+    if select.select([process.stdout], [], [], 5)[0]:
+        status = process.stdout.readline(64).strip()
+        if status in expected:
+            return status
+    raise RuntimeError("Private endpoint could not start")
 
 
-def receiver(lab, down, *, client=CLIENT, channel=0, sync=False):
+def receiver(lab, down, *, client=CLIENT, channel=0, sync=False, mode="auto"):
     sink = _endpoint(
-        lab, "lan" if down else "router", _RECEIVE, client if down else REMOTE, channel, int(sync)
+        lab,
+        "lan" if down else "router",
+        (*PYTHON, "tools.udp_receiver"),
+        client if down else REMOTE,
+        channel,
+        int(sync),
+        mode,
+        "--report-mode",
     )
-    _ready(sink)
-    return sink
+    status = _ready(sink, ("ready single", "ready recvmmsg", "ready pooled"))
+    return sink, status.split()[1]
+
+
+def _receive_errors(lab, direction):
+    """Read each isolated destination's UDP buffer errors once, across all clients."""
+    result = {}
+    for way, node in (("up", "router"), ("down", "lan")):
+        if direction not in (way, "duplex"):
+            continue
+        raw = run(*lab.nodes[node], "cat", "/proc/net/snmp").stdout
+        rows = [line.split() for line in raw.splitlines() if line.startswith("Udp:")]
+        if len(rows) != 2 or "RcvbufErrors" not in rows[0]:
+            continue
+        result[way] = int(rows[1][rows[0].index("RcvbufErrors")])
+    return result
 
 
 def transmit(lab, down, size, pps, count, *, client=CLIENT, channel=0, sync=False):
@@ -136,7 +134,7 @@ def transmit(lab, down, size, pps, count, *, client=CLIENT, channel=0, sync=Fals
     sender = _endpoint(
         lab,
         "router" if down else "lan",
-        _SEND,
+        (sys.executable, "-IB", "-c", _SEND),
         source,
         destination,
         size,
@@ -157,9 +155,10 @@ class Stream:
     count: int
     source: subprocess.Popen
     sink: subprocess.Popen
+    receiver_mode: str = "single"
 
 
-def _streams(lab, devices, size, count, seconds, direction):
+def _streams(lab, devices, size, count, seconds, direction, receiver_mode):
     each, extra = divmod(count, len(devices))
     for i, device in enumerate(devices):
         packets = each + (i < extra)
@@ -167,9 +166,9 @@ def _streams(lab, devices, size, count, seconds, direction):
             if direction not in (name, "duplex"):
                 continue
             args = dict(client=device[2], channel=2 * i + down, sync=True)
-            sink = receiver(lab, down, **args)
+            sink, actual = receiver(lab, down, mode=receiver_mode, **args)
             source = transmit(lab, down, size, packets / seconds, packets, **args)
-            yield Stream(device, down, packets, source, sink)
+            yield Stream(device, down, packets, source, sink, actual)
 
 
 def _check_stream(sent, received, size, kernel, labels):
@@ -255,6 +254,7 @@ def _report(streams, before, after, labels, observer, size, target, cpu_seconds,
         reader_cpu_seconds=round(children_cpu, 3),
         reader_packets=observer.reader_packets if observer is not None else (),
         reader_cpus=getattr(observer, "reader_cpus", ()),
+        receiver_modes=sorted({stream.receiver_mode for stream in streams}),
         forwarding_only=observer is None,
         delivery_complete=delivered,
         inspection_complete=inspection,
@@ -294,7 +294,7 @@ def _trial(lab, start, devices, args, size, pps, direction):
         return time.monotonic() + 3
 
     try:
-        streams = list(_streams(lab, devices, size, count, args.seconds, direction))
+        streams = list(_streams(lab, devices, size, count, args.seconds, direction, args.receiver))
         renew_at = renew()
         # Every source waits for the same clock edge, including both duplex
         # directions. Measure the slowest source from that common instant.
@@ -352,7 +352,13 @@ def test(lab, args):
     failed = False
     for i in range(args.repeats):
         for size, pps, direction in trials:
+            before = _receive_errors(lab, direction)
             result = _trial(lab, start, devices, args, size, pps, direction)
+            after = _receive_errors(lab, direction)
+            for way, counts in result["directions"].items():
+                counts["receiver_buffer_errors"] = (
+                    after[way] - before[way] if way in before and way in after else None
+                )
             record = dict(
                 trial=i + 1,
                 direction=direction,
@@ -382,6 +388,12 @@ def options(argv):
         "--forwarding-only",
         action="store_true",
         help="measure the isolated endpoints and forwarding with no observer, never a strict pass",
+    )
+    parser.add_argument(
+        "--receiver",
+        choices=("auto", "single", "pooled"),
+        default="auto",
+        help="auto batches where supported, single reads one packet, pooled shares one port across eight queues",
     )
     parser.add_argument("--clients", type=int, choices=range(1, 33), default=1)
     parser.add_argument("--seconds", type=int, default=SECONDS)

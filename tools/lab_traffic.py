@@ -2,13 +2,12 @@
 
 import argparse
 import json
-import os
 import socket
 import struct
 import sys
-from pathlib import Path
 
 from libertybridge import classify
+from tools.lab_endpoint import require_endpoint
 
 PEERS = ("192.0.2.10", "198.51.100.1")
 PORT = 9042
@@ -21,23 +20,6 @@ REQUEST_SIZE = len(REQUEST % (b"", 0, 0))
 ACK = struct.Struct("!16sII")
 UPLOAD = b"U" * 65536
 DOWNLOAD = b"D" * 65536
-
-
-def require_endpoint():
-    """Refuse to open a TCP socket outside a disposable lab child."""
-    mapping = Path("/proc/self/uid_map").read_text().split()
-    if (
-        len(mapping) != 3
-        or mapping[0] != "0"
-        or not 0 < int(mapping[1]) < 2**32 - 1
-        or mapping[2] != "1"
-        or os.getuid() != 0
-    ):
-        raise ValueError("Expected a single unprivileged user mapped to namespace root.")
-    if os.path.samefile("/proc/1/ns/net", "/proc/self/ns/net"):
-        raise ValueError("Expected a child network namespace.")
-    if {name for _, name in socket.if_nameindex()} != {"lo", "edge"}:
-        raise ValueError("Expected only loopback and the lab endpoint.")
 
 
 def _size(text):

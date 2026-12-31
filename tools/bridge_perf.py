@@ -17,7 +17,8 @@ from secrets import token_hex
 from libertybridge.grants import Device, Policy
 from tools.bridge_lab import PYTHON, Lab, run
 from tools.bridge_rules import TABLE, counters
-from tools.lab_traffic import PEERS, require_endpoint
+from tools.lab_endpoint import require_endpoint
+from tools.lab_traffic import PEERS
 
 ACTIVE = ("phone", "laptop", "other", "server")
 LOCAL, INTERNET = PEERS

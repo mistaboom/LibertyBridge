@@ -98,6 +98,26 @@ class DatagramTests(unittest.TestCase):
         self.assertEqual(self.send(True, reply, port=123), "proto_ntp")
         self.assertEqual(self.send(True, reply, port=443), "unknown")
 
+    def test_unmatched_header_still_resets_existing_sequence_evidence(self):
+        opaque = b"\x18" + bytes(40)
+        self.assertEqual(self.send(True, opaque), "unknown")
+        self.assertFalse(self.flows.evidence.flows)
+        for i in range(12):
+            packet = bytes([64 + i]) + b"abcdefgh" + bytes(32 + i)
+            label = self.send(bool(i % 2), packet)
+        self.assertEqual(label, "proto_quic_likely")
+        self.assertEqual(self.send(True, opaque), "unknown")
+        self.assertEqual(self.send(True, packet), "unknown")
+
+    def test_arbitrary_header_ports_still_check_each_sequence(self):
+        for sequence in (100, 101, 102):
+            packet = struct.pack("!II", 0x18000001, sequence) + bytes(24)
+            self.assertEqual(self.send(True, packet), "unknown")
+            label = self.send(True, packet, port=4500)
+        self.assertEqual(label.label, "proto_ipsec")
+        self.assertTrue(label.confirmed)
+        self.assertEqual(self.send(True, packet, port=4500), "proto_ipsec")
+
     def test_udp_header_never_reads_beyond_the_declared_or_captured_boundary(self):
         packet = struct.pack("!HHHH", 443, 50001, 28, 0) + struct.pack("!HHI", 1, 0, 0x2112A442)
         for end in range(len(packet) + 1):

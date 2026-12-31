@@ -175,6 +175,40 @@ class DnsTests(unittest.TestCase):
         self.send(answer, True, now=3)
         self.assertEqual(self.hints.lookup(CLIENT, PEER, 5), "unknown")
 
+    def test_service_and_site_recheck_on_answer_conflict_and_expiry(self):
+        self.hints = DnsHints(track_sites=True)
+        self.pair(ttl=20)
+        for now in (1, 2):
+            self.assertEqual(self.hints.site(CLIENT, PEER.packed, now), "instagram.com")
+            self.assertEqual(self.hints.transfer(CLIENT, PEER, now, 64), "instagram")
+        self.pair(b"example.org", ttl=3, now=3)
+        for now in (3, 5.99):
+            self.assertEqual(self.hints.transfer(CLIENT, PEER, now, 128), "unknown")
+            self.assertEqual(self.hints.site(CLIENT, PEER, now), "")
+        self.assertEqual(self.hints.site(CLIENT, PEER, 6), "instagram.com")
+        self.assertEqual(self.hints.transfer(CLIENT, PEER, 6, 32), "instagram")
+        self.assertEqual(self.hints.transfer(CLIENT, PEER, 6, 64, previous="unknown"), "unknown")
+        self.assertEqual(self.hints.matched_bytes, 160)
+        self.assertEqual(self.hints.lookup(CLIENT, PEER, 21), "unknown")
+        self.assertEqual(self.hints.site(CLIENT, PEER, 21), "")
+        self.assertFalse(self.hints._addresses)
+
+    def test_shared_site_and_shared_service_resolve_independently(self):
+        self.hints = DnsHints(track_sites=True)
+        with patch.object(dns_hints.domain_names, "registrable", return_value="shared.example"):
+            self.pair(ttl=8)
+            self.pair(b"www.facebook.com", ttl=5, now=2)
+        self.assertEqual(self.hints.site(CLIENT, PEER, 3), "shared.example")
+        self.assertEqual(self.hints.lookup(CLIENT, PEER, 3), "unknown")
+        self.assertEqual(self.hints.lookup(CLIENT, PEER, 7), "instagram")
+        with patch.object(dns_hints.domain_names, "registrable", return_value="second.example"):
+            self.pair(b"another.instagram.com", ttl=5, now=8)
+        self.assertEqual(self.hints.lookup(CLIENT, PEER, 8), "instagram")
+        self.assertEqual(self.hints.site(CLIENT, PEER, 8), "")
+        self.assertEqual(self.hints.site(CLIENT, PEER, 9), "second.example")
+        self.hints.clear()
+        self.assertEqual(self.hints.site(CLIENT, PEER, 9), "")
+
     def test_shared_ip_unknown_and_conflicting_labels(self):
         self.pair()
         self.pair(b"another.instagram.com", now=2)

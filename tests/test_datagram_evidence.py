@@ -96,28 +96,66 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(indexed.detect(1, bytes(100), 0, 100, 443, True, 0), ("unknown", None))
         self.assertFalse(indexed.flows)
 
-    def test_confirmed_stream_keeps_eviction_priority_but_never_reuses_a_token(self):
-        cache = DatagramDownloads().evidence
+    def test_validated_header_preserves_unindexed_custom_detectors(self):
+        def custom(flow, frame, start, end, server, down, now):
+            return "custom" if frame[start] == 24 else None
 
-        def send(source, sequence):
-            data = rtp(sequence, source=source)
-            return cache.detect(1, data, 0, len(data), 16393, True, 1)
+        cache = DatagramEvidence(iter([custom]))
+        for header in (24, 25, 24):
+            result = cache.detect(1, bytes([header]), 0, 1, 443, True, 1, header)
+            self.assertEqual(result, ("custom" if header == 24 else "unknown", None))
+
+    def send_rtp(self, source, sequence, down=True):
+        data = rtp(sequence, source=source)
+        return self.cache.detect(1, data, 0, len(data), 16393, down, 1)
+
+    def test_confirmed_stream_keeps_eviction_priority_but_never_reuses_a_token(self):
+        self.cache = DatagramDownloads().evidence
 
         with patch.object(datagram_evidence, "_MAX_STREAMS", 2):
-            label, first = send(1, 1)
+            label, first = self.send_rtp(1, 1)
             self.assertEqual(label, "unknown")
             self.assertIsNotNone(first)
-            self.assertEqual(send(1, 2), ("unknown", first))
-            self.assertEqual(send(1, 3), ("proto_rtp", first))
-            _, second = send(2, 1)
-            self.assertEqual(send(1, 4), ("proto_rtp", None))
-            send(3, 1)  # Evicts source two.
-            self.assertEqual(send(1, 5), ("proto_rtp", None))
-            label, renewed = send(2, 2)
+            self.assertEqual(self.send_rtp(1, 2), ("unknown", first))
+            self.assertEqual(self.send_rtp(1, 3), ("proto_rtp", first))
+            _, second = self.send_rtp(2, 1)
+            self.assertEqual(self.send_rtp(1, 4), ("proto_rtp", None))
+            self.send_rtp(3, 1)  # Evicts source two.
+            self.assertEqual(self.send_rtp(1, 5), ("proto_rtp", None))
+            label, renewed = self.send_rtp(2, 2)
             self.assertEqual(label, "unknown")
             self.assertIsNotNone(renewed)
             self.assertIsNot(renewed, second)
-            self.assertEqual(send(2, 3), ("unknown", renewed))
+            self.assertEqual(self.send_rtp(2, 3), ("unknown", renewed))
+
+    def test_direction_change_preserves_pending_runs_through_wrap_and_restarts(self):
+        self.cache = DatagramDownloads().evidence
+
+        _, first = self.send_rtp(1, 65534)
+        self.assertEqual(self.send_rtp(1, 65535), ("unknown", first))
+        self.assertIsNone(self.cache.flows[1]._streams)
+        _, reverse = self.send_rtp(1, 65534, False)
+        self.assertIsNot(first, reverse)
+        self.assertEqual(self.send_rtp(1, 0), ("proto_rtp", first))
+        self.assertEqual(self.send_rtp(1, 65535, False), ("unknown", reverse))
+        self.assertEqual(self.send_rtp(1, 0, False), ("proto_rtp", reverse))
+        for sequence in (1, 2, 2, 0, 18):
+            self.assertEqual(self.send_rtp(1, sequence), ("proto_rtp", None))
+        label, restarted = self.send_rtp(1, 35)
+        self.assertEqual(label, "unknown")
+        self.assertIsNot(restarted, first)
+        self.assertEqual(self.send_rtp(1, 36), ("unknown", restarted))
+        self.assertEqual(self.send_rtp(1, 37), ("proto_rtp", restarted))
+
+    def test_duplicate_does_not_refresh_competing_stream_or_reissue_its_token(self):
+        with patch.object(datagram_evidence, "_MAX_STREAMS", 2):
+            _, first = self.send_rtp(1, 1)
+            _, second = self.send_rtp(2, 1)
+            self.assertEqual(self.send_rtp(1, 1), ("unknown", None))
+            self.send_rtp(3, 1)
+            self.assertEqual(self.send_rtp(2, 2), ("unknown", second))
+            _, renewed = self.send_rtp(1, 2)
+            self.assertIsNot(renewed, first)
 
     def test_approved_labels_and_network_combinations_preserve_confidence(self):
         for key in protocols.LABELS:

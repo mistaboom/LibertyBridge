@@ -10,7 +10,8 @@ from .datagram_evidence import DatagramEvidence
 
 MIN_BYTES = policy_thresholds.DEFAULT_THRESHOLD_KIB * 1024
 _MAX_UDP = 2048
-_UDP = struct.Struct("!HHH2xB")  # Ports, declared size, skip checksum, first payload byte.
+# Ports, declared size, skip checksum, first payload byte.
+_UDP = struct.Struct("!HHH2xB").unpack_from
 
 
 @dataclass(slots=True)
@@ -139,7 +140,7 @@ class DatagramDownloads:
     def observe(self, device, peer, frame, start, end, down, now, observer, *, length=0):
         if end - start < 9 or start < 0 or end > len(frame):
             return "unknown"
-        client, server, size, header = _UDP.unpack_from(frame, start)
+        client, server, size, header = _UDP(frame, start)
         if down:
             client, server = server, client
         if not client or not server or start + size != end:
@@ -179,7 +180,7 @@ class DatagramDownloads:
                 label = protocols.datagram(frame, start, end, server, down)
                 if label != "unknown":
                     return label
-            detail, token = self.evidence.detect(key, frame, start, end, server, down, now)
+            detail, token = self.evidence.detect(key, frame, start, end, server, down, now, header)
             # A paired service or delivery name still has priority over a
             # protocol. One packet can enter only one ledger bucket.
             if detail != "unknown":

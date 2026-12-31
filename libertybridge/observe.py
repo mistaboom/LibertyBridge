@@ -371,7 +371,13 @@ class Observer(CaptureState):
             down = outgoing
             # NAT reverses the IP on a local HTTP reply. Its Ethernet source
             # still identifies the bridge, so it must never count as a download.
-            if down and self._local_sources and frame[6:12] in self._local_sources:
+            # A reused decode already passed this check with the same MACs.
+            if (
+                down
+                and packet is None
+                and self._local_sources
+                and frame[6:12] in self._local_sources
+            ):
                 return
         elif side == self.router and outgoing:
             down = False
@@ -432,15 +438,16 @@ class Observer(CaptureState):
             )
         else:
             label = protocols.ip(protocol, end - start)
-        pending = label if isinstance(label, StreamStart) else None
-        if pending:
-            label = pending.label
+        pending = site = None
+        if not isinstance(label, str):
+            if isinstance(label, StreamStart):
+                pending = label
+                label = pending.label
+            elif isinstance(label, Download):
+                site = label.site
+                label = "site"
         if label == "unknown" and protocol in (6, 17):
             label = self.dns.transfer(device, peer, now, length)
-        site = None
-        if isinstance(label, Download):
-            site = label.site
-            label = "site"
         key = endpoints.bucket(label, protocol)
         counts = totals.get(key)
         if counts is None:

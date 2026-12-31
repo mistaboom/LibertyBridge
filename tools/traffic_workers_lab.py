@@ -98,7 +98,7 @@ def _classifier(lab, wait):
 
     seconds, pps, size = 18, 20_000, 288
     count = seconds * pps
-    sink = classifier_load.receiver(lab, True)
+    sink, receiver_mode = classifier_load.receiver(lab, True)
     sender = classifier_load.transmit(lab, True, size, pps, count)
     elapsed = float(sender.communicate(timeout=seconds + 5)[0])
     received = int(sink.communicate(timeout=3)[0])
@@ -125,6 +125,7 @@ def _classifier(lab, wait):
                 "actual_pps": round(count / elapsed),
                 "observed_bytes": info["observed"],
                 "capture_drops": row["drops"],
+                "receiver_mode": receiver_mode,
                 "labels": amounts,
                 "rtp_coverage_pct": round(200 * rtp / (count * size), 2),
             }

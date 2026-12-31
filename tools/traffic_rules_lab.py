@@ -11,13 +11,10 @@ from libertybridge import redirect, traffic_rules as gate
 from libertybridge.observe import Observer
 from libertybridge.packet_fanout import Fanout
 from tools.bridge_lab import Lab, run
+from tools.lab_endpoint import IPV4_LANS, TAGS
 
 
 MAC = "02:00:00:00:10:01"
-# Use only documentation prefixes. An arbitrary VLAN number is not a
-# reserved IPv4 subnet and may acquire a real network-owner label.
-IPV4_LANS = {0: "192.0.2", 2: "198.51.100", 77: "203.0.113"}
-TAGS = tuple(IPV4_LANS)
 
 
 def addr(tag, version, number):

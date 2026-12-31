@@ -13,17 +13,23 @@
 #include <string.h>
 
 enum { BLOCK_BYTES = 128 * 1024, MIN_RECORD = 68, MAX_RINGS = 2 };
+enum { CACHE_BITS = 4, CACHE_SLOTS = 1 << CACHE_BITS };
 
 typedef struct {
     const unsigned char *data;
     uint32_t size, seconds, nanos, ordinal;
-    int tag, kind, ring;
+    int16_t tag;  /* -1 or a 12-bit VLAN ID */
+    uint8_t kind, ring;
 } Frame;
 
 typedef struct {
     const Frame *last;
     PyObject *decoded;
 } Cache;
+
+typedef struct {
+    Cache slots[2][CACHE_SLOTS];
+} PortCache;
 
 static uint32_t u32(const unsigned char *p) {
     uint32_t n;
@@ -56,7 +62,8 @@ static uint32_t collect(const unsigned char *buf, uint32_t size, int ring,
             missed++;
         } else if (!outgoing_only || kind == PACKET_OUTGOING) {
             int tag = (u32(rec + 20) & TP_STATUS_VLAN_VALID) ? (int)(u32(rec + 32) & 4095) : -1;
-            frames[*used] = (Frame){rec + header, snap, u32(rec + 4), nanos, *used, tag, kind, ring};
+            frames[*used] = (Frame){rec + header, snap, u32(rec + 4), nanos, *used,
+                                     (int16_t)tag, (uint8_t)kind, (uint8_t)ring};
             (*used)++;
         }
         if (step < MIN_RECORD || step > end - cursor) return missed + count - i - 1;
@@ -72,27 +79,63 @@ static int by_time(const void *a, const void *b) {
     return (int)x->ordinal - (int)y->ordinal;
 }
 
-/* Reuse only successful fixed IPv4 envelope decodes. ID and checksum
- * do not change it. Transport headers, payload and labels are never cached. */
-static int same_envelope(const Frame *a, const Frame *b) {
-    if (!a || a->tag != b->tag || a->kind != b->kind || a->size != b->size ||
-        a->seconds / 60 != b->seconds / 60 || b->size < 34) return 0;
-    const unsigned char *x = a->data, *y = b->data;
+/* Return the start of the second sorted run. If either ring has a timestamp
+ * inversion, fall back to a full sort and leave a single run to visit. */
+static uint32_t merge_boundary(Frame *frames, uint32_t used, uint32_t split) {
+    for (uint32_t i = 1; i < used; i++) {
+        if (i != split && by_time(&frames[i - 1], &frames[i]) > 0) {
+            qsort(frames, used, sizeof(Frame), by_time);
+            return used;
+        }
+    }
+    return split;
+}
+
+/* Interleaved clients can share a ring. Pick one bounded slot by address,
+ * size and VLAN, then verify the entire fixed IPv4 envelope except ID and
+ * checksum. A collision only costs another Python decode. Transport headers,
+ * payloads and labels are never reused. */
+static Cache *envelope_slot(PortCache *port, const Frame *f, PyObject **prior) {
+    *prior = Py_None;
+    if (f->size < 34) return NULL;
+    const unsigned char *y = f->data;
     size_t ip = 14;
     if ((y[12] == 0x81 && y[13] == 0) || (y[12] == 0x88 && y[13] == 0xa8)) {
-        if (b->size < 38) return 0;
+        if (f->size < 38) return NULL;
         ip = 18;
     }
-    return y[ip-2] == 8 && y[ip-1] == 0 && y[ip] == 0x45 &&
-           memcmp(x, y, ip + 4) == 0 && memcmp(x + ip + 6, y + ip + 6, 4) == 0 &&
-           memcmp(x + ip + 12, y + ip + 12, 8) == 0;
+    if (y[ip-2] != 8 || y[ip-1] != 0 || y[ip] != 0x45) return NULL;
+    uint32_t tag = ip == 18 ? u16(y + 14) : (uint32_t)(f->tag + 1);
+    uint32_t key = u32(y + ip + 12) ^ u32(y + ip + 16) ^ f->size ^ (tag << 16);
+    /* Mix the address bits even for clients assigned to the same fanout queue. */
+    unsigned index = (key * 2654435761u) >> (32 - CACHE_BITS);
+    Cache *slot = &port->slots[f->kind == PACKET_OUTGOING][index];
+    const Frame *a = slot->last;
+    if (a && a->tag == f->tag && a->kind == f->kind && a->size == f->size) {
+        const unsigned char *x = a->data;
+        if (memcmp(x, y, ip + 4) == 0 && memcmp(x + ip + 6, y + ip + 6, 4) == 0 &&
+            memcmp(x + ip + 12, y + ip + 12, 8) == 0)
+            *prior = slot->decoded;
+    }
+    return slot;
+}
+
+static void clear_cache(PortCache *cache, Py_ssize_t count) {
+    for (Py_ssize_t i = 0; i < count; i++)
+        for (int direction = 0; direction < 2; direction++)
+            for (int j = 0; j < CACHE_SLOTS; j++) {
+                Cache *slot = &cache[i].slots[direction][j];
+                slot->last = NULL;
+                Py_CLEAR(slot->decoded);
+            }
 }
 
 /* Slice the exporter itself. A view made from a bare pointer could let
  * a traceback outlive its mapping. Neither the packet nor block is copied. */
 static int deliver(PyObject *visit, PyObject *name, PyObject *block, const Py_buffer *view,
-                   const Frame *f, Cache *cache) {
-    PyObject *prior = same_envelope(cache->last, f) ? cache->decoded : Py_None;
+                   const Frame *f, PortCache *port, PyObject *seconds) {
+    PyObject *prior;
+    Cache *slot = envelope_slot(port, f, &prior);
     /* True means Python already handled this non-portal LAN attachment.
      * No egress or portal observation may be coalesced. */
     if (prior == Py_True && f->kind != PACKET_OUTGOING) return 0;
@@ -101,10 +144,9 @@ static int deliver(PyObject *visit, PyObject *name, PyObject *block, const Py_bu
     if (!frame) return -1;
     PyObject *kind = PyLong_FromLong(f->kind);
     PyObject *tag = f->tag < 0 ? Py_NewRef(Py_None) : PyLong_FromLong(f->tag);
-    PyObject *seconds = PyLong_FromUnsignedLong(f->seconds);
     PyObject *nanos = PyLong_FromUnsignedLong(f->nanos);
     PyObject *result = NULL;
-    if (frame && kind && tag && seconds && nanos) {
+    if (kind && tag && nanos) {
         result = PyObject_CallFunctionObjArgs(visit, name, kind, frame, tag,
                                               seconds, nanos, prior, NULL);
     }
@@ -121,12 +163,15 @@ static int deliver(PyObject *visit, PyObject *name, PyObject *block, const Py_bu
     Py_DECREF(frame);
     Py_XDECREF(kind);
     Py_XDECREF(tag);
-    Py_XDECREF(seconds);
     Py_XDECREF(nanos);
     if (!result) return -1;
-    Py_XDECREF(cache->decoded);
-    cache->decoded = result;
-    cache->last = f;
+    if (slot) {
+        Py_XDECREF(slot->decoded);
+        slot->decoded = result;
+        slot->last = f;
+    } else {
+        Py_DECREF(result);
+    }
     return 0;
 }
 
@@ -176,24 +221,44 @@ static PyObject *scan_views(PyObject *self, PyObject *args) {
     uint64_t lost = 0;
     /* Order reads after the owner's status check on weakly ordered CPUs. */
     atomic_thread_fence(memory_order_acquire);
-    for (int i = 0; i < n; i++) {
-        lost += collect(views[i].buf, (uint32_t)views[i].len, i, egress[i], frames, &used);
+    lost += collect(views[0].buf, (uint32_t)views[0].len, 0, egress[0], frames, &used);
+    uint32_t split = used;
+    if (n == 2) {
+        lost += collect(views[1].buf, (uint32_t)views[1].len, 1, egress[1], frames, &used);
+        split = merge_boundary(frames, used, split);
     }
-    if (n > 1 && used > 1) qsort(frames, used, sizeof(Frame), by_time);
-    Cache cache[MAX_RINGS][2] = {0};
+    PortCache cache[MAX_RINGS] = {0};
     int failed = 0;
+    uint32_t left = 0, right = split, previous = 0;
+    PyObject *seconds = NULL;
     for (uint32_t i = 0; i < used; i++) {
-        const Frame *f = frames + i;
-        Cache *slot = &cache[f->ring][f->kind == PACKET_OUTGOING];
-        if (deliver(visit, names[f->ring], sources[f->ring], &views[f->ring], f, slot) < 0) {
+        /* Merge in place by visiting the earlier head. Equal timestamps
+         * retain input order. A single ring keeps capture order verbatim. */
+        const Frame *f;
+        if (right == used || (left < split && by_time(&frames[left], &frames[right]) < 0))
+            f = &frames[left++];
+        else
+            f = &frames[right++];
+        /* Reuse the immutable seconds value, preserving minute transitions
+         * in delivery order even when capture timestamps go backwards. */
+        if (!seconds || previous != f->seconds) {
+            if (i && previous / 60 != f->seconds / 60) clear_cache(cache, n);
+            Py_XDECREF(seconds);
+            seconds = PyLong_FromUnsignedLong(f->seconds);
+            if (!seconds) {
+                failed = 1;
+                break;
+            }
+            previous = f->seconds;
+        }
+        if (deliver(visit, names[f->ring], sources[f->ring], &views[f->ring], f,
+                    &cache[f->ring], seconds) < 0) {
             failed = 1;
             break;
         }
     }
-    for (int i = 0; i < n; i++) {
-        Py_XDECREF(cache[i][0].decoded);
-        Py_XDECREF(cache[i][1].decoded);
-    }
+    Py_XDECREF(seconds);
+    clear_cache(cache, n);
     if (!failed) result = PyLong_FromUnsignedLongLong(lost);
 cleanup:
     PyMem_Free(frames);

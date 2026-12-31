@@ -57,6 +57,12 @@ bash tools/test-traffic-workers.sh --readers 3 --classifier
 python3 -B -m tools.meter_stress
 ```
 
+The UDP test receivers try Linux `recvmmsg` on 64-bit x86 and ARM. Each call can return up to 32 individual datagrams. The receiver retains separate packet buffers, the same idle timeout and the same delivery requirement. If the system cannot prepare this mode, the receiver switches to individual reads before the run starts. To compare against older tests, repeat with `--receiver single`. Check `receiver_modes` for the methods actually used. Compare software versions with the same test endpoints.
+
+Each direction reports `receiver_buffer_errors`, the change in Linux's UDP receive buffer error count in the private destination namespace. It covers all clients in that direction. A missing kernel counter produces `null`. Compare it with the number sent minus the number received. The kernel can count a forwarded packet that the destination later loses. Separate those losses from missing inspection copies, physical interface drops and accounting warnings. A receiver loss still fails a strict test.
+
+When a per-socket limit causes receiver losses, try `--receiver pooled` on a compatible Linux lab host. The destination shares the same UDP port across eight sockets with `SO_REUSEPORT`. Each socket requests one eighth of the original 4 MiB, so a low per-socket cap may allow more total queue space. The sender, flow count, packet sizes and scoring stay the same. This explicit diagnostic requires batched receives and fails during setup if unavailable. It does not change the system buffer limits.
+
 To compare CPU placement, repeat a multi-reader trial with `--placement spread`. The result lists the applied `reader_cpus` groups. An empty list means Linux chose placement. To compare memory budgets, repeat the same trial with `--ring-mib 8`. The default is 16 MiB per port per reader. Change one setting at a time and retain failed runs.
 
 For a high-rate trial, first measure the sender, virtual forwarding and receiver together with `--forwarding-only`. Then repeat the workload with the readers enabled. Keep the client count, size, direction, rate and duration the same.

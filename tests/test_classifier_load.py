@@ -5,7 +5,7 @@ import io
 import unittest
 from collections import Counter
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from tools import classifier_load as load
 
@@ -15,6 +15,35 @@ def endpoint(output):
 
 
 class ClassifierLoadTests(unittest.TestCase):
+    def test_receiver_selection_and_actual_fallback_are_distinct(self):
+        self.assertEqual(load.options([]).receiver, "auto")
+        self.assertEqual(load.options(["--receiver", "single"]).receiver, "single")
+        for ready, expected in (
+            ("ready single", "single"),
+            ("ready recvmmsg", "recvmmsg"),
+            ("ready pooled", "pooled"),
+        ):
+            sink = Mock()
+            sink.stdout.readline.return_value = ready + "\n"
+            with (
+                patch.object(load, "_endpoint", return_value=sink),
+                patch.object(load.select, "select", return_value=([sink.stdout], [], [])),
+            ):
+                self.assertEqual(load.receiver(Mock(), True), (sink, expected))
+        self.assertEqual(self.report()["receiver_modes"], ["single"])
+
+    def test_isolated_receiver_errors_use_the_correct_namespace_and_column(self):
+        lab = SimpleNamespace(nodes={"lan": ("lan",), "router": ("router",)})
+        rows = {
+            "lan": "Udp: InErrors RcvbufErrors NoPorts\nUdp: 15 12 0\n",
+            "router": "Udp: NoPorts RcvbufErrors\nUdp: 4 3\n",
+        }
+        with patch.object(load, "run", side_effect=lambda node, *_: Mock(stdout=rows[node])):
+            self.assertEqual(load._receive_errors(lab, "duplex"), {"up": 3, "down": 12})
+            self.assertEqual(load._receive_errors(lab, "down"), {"down": 12})
+            rows["router"] = "Udp: NoPorts\nUdp: 0\n"
+            self.assertEqual(load._receive_errors(lab, "up"), {})
+
     def test_spread_is_explicit_and_independent_of_strict_checks(self):
         defaults = load.options([])
         self.assertEqual(
