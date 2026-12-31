@@ -14,6 +14,11 @@ def defaults():
     return json.loads(Path(__file__).with_name("policy_defaults.json").read_text(encoding="utf-8"))
 
 
+def snapshot_policies():
+    """Only the original two-list categories have legacy combined indexes."""
+    return [policy for policy in defaults()["policies"] if "bundled" in policy]
+
+
 def _eligible(name, suffixes):
     public, wild, private = suffixes
     labels = name.split(b".")

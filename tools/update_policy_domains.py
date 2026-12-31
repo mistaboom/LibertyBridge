@@ -11,10 +11,10 @@ import urllib.request
 from datetime import UTC, date, datetime
 from pathlib import Path
 
-from libertybridge.catalog_build import _agreement, _pack, defaults
+from libertybridge.catalog_build import _agreement, _pack, defaults, snapshot_policies
 from libertybridge.domain_names import parse_suffixes as _suffixes
 
-BUNDLED = [policy["bundled"] for policy in defaults()["policies"]]
+BUNDLED = [policy["bundled"] for policy in snapshot_policies()]
 FEEDS = {key: defaults()["sources"][key]["url"] for pair in BUNDLED for key in pair}
 FEEDS["psl"] = "https://publicsuffix.org/list/public_suffix_list.dat"
 TARGET = Path(__file__).resolve().parents[1] / "libertybridge" / "policy_data.py"

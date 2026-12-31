@@ -83,7 +83,7 @@ def saved_pair(urls, directory):
     if len(urls) != 2:
         return None
     config = catalog_build.defaults()
-    for policy in config["policies"]:
+    for policy in catalog_build.snapshot_policies():
         category = policy["category"]
         for origin in ("sources", "bundled"):
             pair = [config["sources"][key] for key in policy[origin]]

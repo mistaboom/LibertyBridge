@@ -84,13 +84,24 @@ In **Inbox**, check the person's ID and username in person before using **Help w
 
 #### Policy alerts
 
-Open **Alerts → Domain alerts**. Adult and Gambling start enabled with **All lists** selected. Use **Manage** on either row to rename it, change its lists or matching rule, disable it or confirm deletion. These controls work the same for every policy. Saved settings persist across patrols, and removing a default keeps it removed.
+Open **Alerts → Domain alerts**. New installations start with four editable policies. Each uses **All lists** and counts downloads on a single connection.
+
+| Policy | Starts | Lists required | Download threshold |
+| --- | --- | --- | --- |
+| Adult | Enabled | Both | 64 KiB |
+| Gambling | Enabled | Both | 64 KiB |
+| Piracy | Enabled | One | 256 KiB |
+| VPN / Proxy | Disabled | Both | 256 KiB |
+
+Use **Manage** on any row to change the name, lists, matching rule, exceptions or threshold, or to delete the policy. To turn on VPN / Proxy, select **Enabled** and **Save changes**. You can test it while disabled without generating alerts. Saved settings persist across patrols, and removing a default keeps it removed.
+
+Review the [list sources and exceptions](domain-sources.md#starter-policies) before enabling more alerts. A piracy match can involve legitimate file sharing. A VPN provider's website can offer support or downloads. Neither match establishes a violation.
 
 1. Select **+ Policy** beside the page title. Give the policy a unique name of up to 60 characters.
 2. Enter one blocklist address per line in **Public list URLs**. Use direct public HTTPS links. Scroll horizontally inside the field to see the rest of a long address. Each line counts as one list. **Manual domains** together count as another list and also work on their own. Each policy supports up to eight lists. The appliance supports 16 policies and 20 distinct list URLs.
 3. Choose **Any list**, **All lists** or **At least N lists**. For the last option, enter the required count in **Minimum lists**. For example, requiring two of three sources lets one source miss a domain. Each list gets one vote. Sources can share upstream data.
 4. Add **Exceptions** to ignore specific domains for this policy. Manual domains and exceptions each accept up to 500 registrable names such as `example.org`. The rule also covers child hosts such as `www.example.org`. Enter the parent domain without a wildcard, scheme or path.
-5. Set **Download threshold (KiB)**. The recommended default is **64 KiB** on a single connection. Enter a whole number from 1 to 1,048,576. Lower values can pick up more background activity. Larger values require a bigger transfer before an alert appears.
+5. Set **Download threshold (KiB)**. Policies created with **+ Policy** start at **64 KiB**. Enter a whole number from 1 to 1,048,576. Lower values can pick up more background activity. Larger values require a bigger transfer before an alert appears.
 6. Compare the domain counts under **Domain coverage**. Local previews show the effect of the rule and exceptions. Select **Check lists** to request missing sources or to update the preview without JavaScript. A dash means a count is unavailable. Expand **Manage** after refreshing the page to check individual [source status](domain-sources.md#automatic-updates).
 7. Choose **Save policy**. Saving also queues new lists. An enabled policy needs enough usable lists to meet its match rule. Check **Test a domain** against the saved policies, including disabled policies. It shows which lists matched without visiting the site, recording an alert or sending the domain to a provider.
 
@@ -258,6 +269,8 @@ Schema 16 preserves verified links, existing usage, signatures, and settings. In
 **Schema 21** adds usage alert history and an index for per-person billing totals. Allow disk space and startup time for the index. Install the portal and workers together. Existing domain alerts, reviews, warning settings and signatures carry over. Usage alerts start with current and new conditions. Older reviews did not store the original readings and cannot be reconstructed.
 
 **Schema 22** adds [automatic device matching after approval](#signing-and-approval). Update the portal and workers together. Existing links stay in place. For an account approved before the update with no verified link, open **My usage** once on the device or sign in again. The upgrade cannot infer ownership from earlier traffic.
+
+**Schema 23** adds Piracy (enabled) and VPN / Proxy (disabled) once to installations that still have exactly the original Adult and Gambling settings. Customized or empty policy sets stay unchanged. Use **+ Policy** and the [starter list addresses](domain-sources.md#starter-policies) to add either policy to a customized installation. Published agreements, signatures and previous alerts stay unchanged. Review the monitoring notice under **Settings → Agreement**.
 
 For a portal-only update on a configured workstation, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 

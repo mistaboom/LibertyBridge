@@ -30,7 +30,7 @@ def blank():
 
 
 def initialize(db):
-    # Seed only on creation. Removing or editing a starter policy is permanent.
+    # Only migrations can add defaults to an existing installation.
     if db.execute(
         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='alert_policies'"
     ).fetchone():
@@ -41,7 +41,29 @@ def initialize(db):
         settings TEXT NOT NULL
     )""")
     for seed in catalog_build.defaults()["policies"]:
-        _store(db, dict(blank(), name=seed["name"], urls=_selected_urls(seed["sources"])))
+        _store(db, _starter(seed))
+
+
+def _starter(seed):
+    return dict(
+        blank(),
+        name=seed["name"],
+        enabled=seed["enabled"],
+        urls=_selected_urls(seed["sources"]),
+        threshold_kib=seed.get("threshold_kib", DEFAULT_THRESHOLD_KIB),
+        exceptions="\n".join(seed.get("exceptions", [])),
+    )
+
+
+def migrate_defaults(db, version):
+    """Extend only the unchanged starter set. Keep local monitoring choices intact."""
+    seeds = catalog_build.defaults()["policies"]
+    previous = [_settings(_starter(seed)) for seed in seeds if seed["introduced"] < version]
+    if [_settings(item) for item in read(db)] != previous:
+        return
+    for seed in seeds:
+        if seed["introduced"] == version:
+            _store(db, _starter(seed))
 
 
 def _selected_urls(keys):
@@ -60,8 +82,12 @@ def migrate_lists(db):
         _store(db, item)
 
 
+def _settings(item):
+    return {k: item[k] for k in blank() if k not in ("id", "revision", "coverage")}
+
+
 def _store(db, item):
-    payload = json.dumps({k: item[k] for k in blank() if k not in ("id", "revision", "coverage")})
+    payload = json.dumps(_settings(item))
     if item["id"]:
         db.execute(
             "UPDATE alert_policies SET revision=revision+1,settings=? WHERE id=?",

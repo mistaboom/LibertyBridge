@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from isolated_state import writable_database
 from test_portal import PortalCase
 
 from libertybridge import (
@@ -32,6 +33,16 @@ MANUAL = dict(action="save", name="Research", rule="all", manual="example.org", 
 URL = "https://lists.example.org/one.txt"
 FIRST = "https://lists.example.org/first.txt"
 SECOND = "https://lists.example.org/second.txt"
+STARTERS = [
+    ("Adult", True, 64),
+    ("Gambling", True, 64),
+    ("Piracy", True, 256),
+    ("VPN / Proxy", False, 256),
+]
+
+
+def starter_settings(items):
+    return [(p["name"], p["enabled"], p["threshold_kib"]) for p in items]
 
 
 class IndexTests(unittest.TestCase):
@@ -44,6 +55,33 @@ class IndexTests(unittest.TestCase):
     def feed(self, url, names):
         data = b"".join(sorted(policy_domains._digest(name.encode()) for name in names))
         policy_feeds.publish(url, data, self.directory, datetime.now(UTC))
+
+    def test_starter_feeds_only_alert_for_enabled_policies(self):
+        items = policies.read(writable_database(self))
+        self.assertEqual(starter_settings(items), STARTERS)
+        piracy, vpn = items[2:]
+        (source,) = piracy["urls"].splitlines()
+        first, second = vpn["urls"].splitlines()
+        self.feed(policy_feeds.validate_url(source), ["movies.test", "qbittorrent.org"])
+        self.feed(policy_feeds.validate_url(first), ["proxy.test", "single.test"])
+        self.feed(policy_feeds.validate_url(second), ["proxy.test"])
+        index = policy_index.Index(items, self.directory)
+        snapshot, site = index.match(b"cdn.movies.test")
+        self.assertEqual(site, "movies.test")
+        (match,) = policy_events.matches(snapshot)
+        self.assertEqual((match["name"], match["threshold_kib"]), ("Piracy", 256))
+        self.assertEqual(index.match(b"www.qbittorrent.org"), ("unknown", ""))
+        self.assertEqual(index.match(b"proxy.test"), ("unknown", ""))
+        (preview,) = policy_index.test([vpn], "proxy.test", self.directory)
+        self.assertTrue(preview["matched"])
+        self.assertFalse(preview["enabled"])
+        vpn["enabled"] = True
+        piracy["exceptions"] = ""
+        index.refresh(items)
+        self.assertEqual(index.match(b"www.qbittorrent.org")[1], "qbittorrent.org")
+        self.assertEqual(index.match(b"single.test"), ("unknown", ""))
+        (match,) = policy_events.matches(index.match(b"proxy.test")[0])
+        self.assertEqual((match["name"], match["threshold_kib"]), ("VPN / Proxy", 256))
 
     def test_preview_matches_live_rule_and_domain_tester(self):
         for rule, count in (("any", 5), ("all", 1), ("minimum", 2)):
@@ -158,6 +196,72 @@ class EditorTests(PortalCase):
         with state.database() as db:
             return policies.read(db)
 
+    def test_upgrade_extends_original_starters_once_and_preserves_agreements(self):
+        self.join(self.member)
+        signed = self.row("SELECT * FROM acceptance")
+        terms = self.row("SELECT * FROM terms ORDER BY version DESC LIMIT 1")
+        original = self.items()[:2]
+        with state.database(write=True) as db:
+            db.execute("DELETE FROM alert_policies WHERE id>2")
+            db.execute("PRAGMA user_version=22")
+        state.init()
+        upgraded = self.items()
+        self.assertEqual(upgraded[:2], original)
+        self.assertEqual(starter_settings(upgraded), STARTERS)
+        self.assertEqual(self.row("SELECT * FROM acceptance"), signed)
+        self.assertEqual(self.row("SELECT * FROM terms ORDER BY version DESC LIMIT 1"), terms)
+        for item in upgraded[2:]:
+            self.post(
+                self.admin,
+                PATH,
+                SAVED,
+                action="delete",
+                confirm="yes",
+                id=item["id"],
+                revision=item["revision"],
+            )
+        state.init()
+        self.assertEqual(self.items(), original)
+
+    def test_upgrade_leaves_customized_and_empty_policy_sets_alone(self):
+        adult, gambling = self.items()[:2]
+        custom = policies.validate(dict(MANUAL, name="Piracy", enabled=""))
+        for rows in (
+            [],
+            [adult],
+            [adult, dict(gambling, threshold_kib=96)],
+            [dict(adult, enabled=False), gambling],
+            [adult, gambling, custom],
+        ):
+            with self.subTest(rows=rows):
+                with state.database(write=True) as db:
+                    db.execute("DELETE FROM alert_policies")
+                    for item in rows:
+                        policies._store(db, dict(item, id=""))
+                    db.execute("PRAGMA user_version=22")
+                before = self.items()
+                state.init()
+                self.assertEqual(self.items(), before)
+
+    def test_upgrade_recognizes_original_checkbox_defaults(self):
+        with state.database(write=True) as db:
+            db.execute("DELETE FROM alert_policies")
+            for name, suffix in (("Adult", "a"), ("Gambling", "g")):
+                legacy = dict(
+                    name=name,
+                    known=["sw_" + suffix, "hz_" + suffix],
+                    enabled=True,
+                    rule="all",
+                    minimum=2,
+                    manual="",
+                    exceptions="",
+                    urls="",
+                )
+                db.execute("INSERT INTO alert_policies(settings) VALUES(?)", (json.dumps(legacy),))
+            db.execute("PRAGMA user_version=19")
+        state.init()
+        self.assertEqual(starter_settings(self.items()), STARTERS)
+
     def test_upgrade_moves_only_selected_lists_and_preserves_customizations(self):
         selected = ["hz_g", "sw_a"]
         legacy = dict(
@@ -195,20 +299,21 @@ class EditorTests(PortalCase):
         self.assertEqual(self.items(), [])
 
     def test_url_editor_and_download_threshold_round_trip(self):
+        original = self.items()
         page = self.get(self.admin, PATH).text
         self.assertNotIn("How alerts work", page)
         self.assertNotIn("Policy catalog", page)
         self.assertNotIn('name="known_', page)
-        for policy in self.items():
+        for policy in original:
             self.assertIn(">" + policy["urls"] + "</textarea>", page)
-        self.assertEqual(page.count('name="threshold_kib"'), 3)
+        self.assertEqual(page.count('name="threshold_kib"'), len(original) + 1)
         self.assertIn("64 KiB", page)
         for raw in ("", "0", "-5", "3.5", "1e2", "1048577", "7" * 1000):
             with self.subTest(raw=raw[:10]):
                 result = self.post(self.admin, PATH, 400, **dict(MANUAL, threshold_kib=raw))
                 self.assertIn("whole download threshold", result.text)
                 self.assertIn(">example.org</textarea>", result.text)
-        self.assertEqual(len(self.items()), 2)
+        self.assertEqual(self.items(), original)
         for raw in ("1", "1048576"):
             self.assertEqual(
                 policies.validate(dict(MANUAL, threshold_kib=raw))["threshold_kib"], int(raw)
@@ -270,25 +375,26 @@ class EditorTests(PortalCase):
             TemporaryDirectory() as work,
             patch.object(policy_feeds, "REQUEST", Path(work) / "feeds.json"),
         ):
-            adult, gambling = self.items()
+            adult, *others = self.items()
             original = adult["urls"].splitlines()
             edit = dict(
                 MANUAL, id=adult["id"], revision=adult["revision"], urls=original[1], manual=""
             )
             self.post(self.admin, PATH, SAVED, **edit)
             queue = json.loads(policy_feeds.REQUEST.read_bytes())
-            self.assertEqual(queue["saved"], sorted([original[1], *gambling["urls"].splitlines()]))
+            self.assertEqual(queue["saved"], sorted([original[1], *policies.list_urls(others)]))
             self.assertEqual(self.items()[0]["urls"], original[1])
             self.assertNotIn(original[0], self.get(self.admin, PATH).text)
 
     def test_stale_delete_cannot_adopt_the_new_policy_revision(self):
-        adult, _ = self.items()
+        adult = self.items()[0]
         key = dict(id=adult["id"], revision=adult["revision"])
         self.post(self.admin, PATH, SAVED, **dict(MANUAL, **key))
+        edited = self.items()
         retry = self.post(self.admin, PATH, 409, **key, action="delete", confirm="yes").text
         self.assertIn("Reload policies before deleting", retry)
-        self.assertEqual(retry.count('data-saved="Policy deleted"'), 1)
-        self.assertEqual(len(self.items()), 2)
+        self.assertEqual(retry.count('data-saved="Policy deleted"'), len(edited) - 1)
+        self.assertEqual(self.items(), edited)
 
     def test_defaults_upgrade_edit_remove_and_snapshot(self):
         with state.database(write=True) as db:
@@ -296,9 +402,10 @@ class EditorTests(PortalCase):
             db.execute("PRAGMA user_version=18")
             db.execute("UPDATE terms SET body='Custom agreement'")
         state.init()
-        adult, gambling = self.items()
-        self.assertEqual([p["name"] for p in self.items()], ["Adult", "Gambling"])
-        self.assertTrue(all(p["enabled"] and p["rule"] == "all" for p in self.items()))
+        items = self.items()
+        self.assertEqual(starter_settings(items), STARTERS)
+        adult, gambling, *others = items
+        self.assertTrue(all(p["rule"] == "all" for p in (adult, gambling)))
         edit = dict(MANUAL, id=adult["id"], revision=adult["revision"], enabled="")
         self.post(self.admin, PATH, SAVED, **edit)
         self.post(self.admin, PATH, 409, **edit)
@@ -306,7 +413,8 @@ class EditorTests(PortalCase):
         self.post(self.admin, PATH, 400, **remove)
         self.post(self.admin, PATH, SAVED, **remove, confirm="yes")
         state.init()
-        (remaining,) = self.items()
+        remaining, *untouched = self.items()
+        self.assertEqual(untouched, others)
         self.assertFalse(remaining["enabled"])
         self.assertEqual(remaining["name"], "Research")
         with closing(sqlite3.connect(cli.backup())) as copy:
@@ -317,13 +425,14 @@ class EditorTests(PortalCase):
             )
 
     def test_editor_permissions_previews_and_retries(self):
+        original = self.items()
         self.join(self.member)
         self.post(self.member, PATH, 403, **MANUAL)
         self.post(self.admin, PATH, 403, csrf="invalid", **MANUAL)
         self.assertIn('aria-label="Add policy"', self.get(self.admin, PATH).text)
         result = self.post(self.admin, PATH, 200, **dict(MANUAL, action="fetch")).text
         self.assertIn("1 domain with this rule", result)
-        self.assertEqual(len(self.items()), 2)
+        self.assertEqual(self.items(), original)
         invalid = self.post(self.admin, PATH, 400, **dict(MANUAL, rule="minimum", minimum="2"))
         self.assertIn('id="policy-error"', invalid.text)
         self.assertIn(">example.org</textarea>", invalid.text)

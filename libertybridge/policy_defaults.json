@@ -16,6 +16,18 @@
       "name": "HaGeZi · Gambling",
       "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling-onlydomains.txt"
     },
+    "hz_p": {
+      "name": "HaGeZi · Anti-Piracy",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/anti.piracy-onlydomains.txt"
+    },
+    "sw_t": {
+      "name": "ShadowWhisperer · Tunnels",
+      "url": "https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Tunnels"
+    },
+    "hz_t": {
+      "name": "HaGeZi · DoH/VPN/Tor/Proxy Bypass",
+      "url": "https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/doh-vpn-proxy-bypass-onlydomains.txt"
+    },
     "bl_a": {
       "name": "The Block List Project · Adult",
       "url": "https://raw.githubusercontent.com/blocklistproject/Lists/main/alt-version/porn-nl.txt"
@@ -26,7 +38,47 @@
     }
   },
   "policies": [
-    {"name": "Adult", "category": "adult", "sources": ["sw_a", "hz_a"], "bundled": ["sw_a", "bl_a"]},
-    {"name": "Gambling", "category": "gambling", "sources": ["sw_g", "hz_g"], "bundled": ["sw_g", "bl_g"]}
+    {
+      "name": "Adult",
+      "introduced": 19,
+      "enabled": true,
+      "category": "adult",
+      "sources": ["sw_a", "hz_a"],
+      "bundled": ["sw_a", "bl_a"]
+    },
+    {
+      "name": "Gambling",
+      "introduced": 19,
+      "enabled": true,
+      "category": "gambling",
+      "sources": ["sw_g", "hz_g"],
+      "bundled": ["sw_g", "bl_g"]
+    },
+    {
+      "name": "Piracy",
+      "introduced": 23,
+      "enabled": true,
+      "threshold_kib": 256,
+      "sources": ["hz_p"],
+      "exceptions": [
+        "bittorrent.com",
+        "deluge-torrent.org",
+        "fosstorrents.com",
+        "libtorrent.org",
+        "linuxtracker.org",
+        "qbittorrent.org",
+        "transmissionbt.com",
+        "utorrent.com",
+        "vuze.com",
+        "webtorrent.io"
+      ]
+    },
+    {
+      "name": "VPN / Proxy",
+      "introduced": 23,
+      "enabled": false,
+      "threshold_kib": 256,
+      "sources": ["sw_t", "hz_t"]
+    }
   ]
 }

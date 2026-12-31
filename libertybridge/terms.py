@@ -3,7 +3,7 @@
 MONITORING_NOTICE = """Traffic monitoring and review
 While monitoring is on, LibertyBridge counts internet uploads and downloads, including before sign-in. It uses network addresses, visible connection information and DNS responses to estimate services and sites. It does not decrypt connections or save packet contents. I can ask an administrator to review a device match or an estimate.
 
-My dashboard may show estimated domain usage for this patrol and billing cycle. Administrators can see vessel totals, device conflicts and alerts about substantial transfers associated with domains on the vessel’s alert lists, including any enabled adult or gambling lists. Alerts may include the domain, time, download size, local address and a linked device and account. Administrators may add review notes. A match may come from background activity and cannot establish what anyone viewed.
+My dashboard may show estimated domain usage for this patrol and billing cycle. Administrators can see vessel totals, device conflicts and alerts about substantial transfers associated with domains on the vessel’s alert lists, including any enabled adult, gambling, piracy, VPN or proxy lists. Alerts may include the domain, time, download size, local address and a linked device and account. Administrators may add review notes. A match may come from background activity and cannot establish what anyone viewed.
 
 The live system keeps policy alerts for up to 30 days and device conflict warnings for up to seven days. Both clear when the patrol closes. Detailed personal site totals clear at the next billing reset or patrol closure. Billing and identity records can outlast a patrol. Restricted backups and patrol archives can retain signed agreements, usage and broad service categories under local retention rules."""
 
@@ -14,11 +14,15 @@ def with_notice(body):
         return body
     # Replace only a complete, unedited previous notice in the administrator's draft.
     previous = MONITORING_NOTICE.replace(
+        "adult, gambling, piracy, VPN or proxy lists", "adult or gambling lists"
+    )
+    original = previous.replace(
         "domains on the vessel’s alert lists, including any enabled adult or gambling lists",
         "listed adult or gambling domains",
     ).replace(" Administrators may add review notes.", "")
-    if previous in body:
-        return body.replace(previous, MONITORING_NOTICE, 1)
+    for notice in (previous, original):
+        if notice in body:
+            return body.replace(notice, MONITORING_NOTICE, 1)
     return body.rstrip() + "\n\n" + MONITORING_NOTICE
 
 

@@ -289,7 +289,7 @@ class AccountingTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 22)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 23)
             self.assertEqual(db.execute("SELECT * FROM acceptance").fetchone(), receipt)
             self.assertEqual(list(traffic.allowed(db, state.config(db), *self.policy)), [DEVICE])
             self.assertFalse(manual_devices.watch(db))
@@ -676,7 +676,7 @@ class AccountingTests(unittest.TestCase):
         state.init()
         with state.database(write=True) as db:
             cfg = state.config(db)
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 22)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 23)
             self.assertEqual(attribution.usage_month(db, cfg, 1)[0].key, "example.org")
             live_meter.record(db, cfg, {(*DEVICE, "site"): (3, 5)}, *self.policy, self.owners)
             live_meter.sites(db, cfg, {(DEVICE, "example.org"): (3, 5)}, self.owners)

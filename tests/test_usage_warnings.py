@@ -246,7 +246,7 @@ class WarningUpgradeTests(unittest.TestCase):
         cli.backup()
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 22)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 23)
             self.assertEqual(
                 tuple(
                     db.execute("SELECT unsupported,last_unsupported FROM traffic_state").fetchone()
@@ -297,7 +297,7 @@ class WarningUpgradeTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 22)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 23)
             self.assertTrue(db.execute("PRAGMA index_info(usage_by_person_cycle)").fetchall())
             self.assertEqual(db.execute("SELECT scope FROM usage_reviews").fetchone()[0], scope)
             self.assertFalse(usage_events.recent(db, cfg))

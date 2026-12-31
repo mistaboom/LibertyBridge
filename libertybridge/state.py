@@ -265,6 +265,11 @@ def init():
                 )
                 db.execute("UPDATE traffic_requests SET pending=1")
             db.execute("PRAGMA user_version=22")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 23:
+            from . import policies
+
+            policies.migrate_defaults(db, 23)
+            db.execute("PRAGMA user_version=23")
         if legacy:
             from .patrols import migrate_archives
 

@@ -2,6 +2,23 @@
 
 LibertyBridge tests a visible hostname against local copies of the lists in each [enabled policy](operations.md#policy-alerts). It returns the listed registrable name, matching policy names and list labels. A lookup or handshake can be caused by an ad, prefetch, redirect or background process. It does not establish what anyone viewed or intended. Treat every result as a lead for human review. This classifier has no access to forwarding rules, account status or usage limits.
 
+## Starter policies
+
+All four [starter policies](operations.md#policy-alerts) use **All lists**. The [starter settings](../libertybridge/policy_defaults.json) include the public URLs and editable exceptions. On a customized installation, copy the links for each desired policy into **Public list URLs**, one address per line.
+
+| Policy | Public lists |
+| --- | --- |
+| Adult | [ShadowWhisperer Adult](https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Adult) and [HaGeZi NSFW](https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt) |
+| Gambling | [ShadowWhisperer Gambling](https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Gambling) and [HaGeZi Gambling](https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/gambling-onlydomains.txt) |
+| Piracy | [HaGeZi Anti-Piracy](https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/anti.piracy-onlydomains.txt) |
+| VPN / Proxy | [ShadowWhisperer Tunnels](https://raw.githubusercontent.com/ShadowWhisperer/BlockLists/master/Lists/Tunnels) and [HaGeZi DoH/VPN/Tor/Proxy Bypass](https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/doh-vpn-proxy-bypass-onlydomains.txt) |
+
+Piracy starts with exceptions for ten software and distribution domains, including qBittorrent and FOSS Torrents. To reproduce these settings manually, copy the domains under `exceptions` in the starter settings into **Exceptions**, one per line without quotes or commas. Check additional legitimate uses of file sharing before acting on an alert.
+
+VPN / Proxy starts disabled. The updater still downloads its lists for **Test a domain**. Requiring both sources narrows HaGeZi's broader list, which also covers encrypted DNS. A provider domain match cannot confirm that someone opened a tunnel or bypassed a limit.
+
+The new policies need their first successful list downloads. The packaged two-category fallback covers neither of them.
+
 ## Automatic updates
 
 On a commissioned appliance, `deploy/enable-monitor.sh` starts `libertybridge-catalog.timer` and requests an initial refresh. The daily check runs between 10:25 and 10:55 UTC. Each URL refreshes about once a week. A failed download keeps the last working copy and retries at the next daily check. A missed check runs after boot.

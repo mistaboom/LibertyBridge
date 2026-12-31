@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import unittest
 
+from libertybridge import terms
 from libertybridge.agreements import render_pdf, validate_signature
 
 NAME = "Zoë O'Neil"
@@ -66,6 +67,22 @@ class SignatureTests(unittest.TestCase):
 
 
 class AgreementTests(unittest.TestCase):
+    def test_notice_preview_updates_only_complete_prior_notices(self):
+        previous = terms.MONITORING_NOTICE.replace(
+            "adult, gambling, piracy, VPN or proxy lists", "adult or gambling lists"
+        )
+        original = previous.replace(
+            "domains on the vessel’s alert lists, including any enabled adult or gambling lists",
+            "listed adult or gambling domains",
+        ).replace(" Administrators may add review notes.", "")
+        for notice in (previous, original, terms.MONITORING_NOTICE):
+            self.assertEqual(
+                terms.with_notice("Local terms\n" + notice + "\nSignature"),
+                "Local terms\n" + terms.MONITORING_NOTICE + "\nSignature",
+            )
+        customized = previous.replace("adult or gambling lists", "local lists")
+        self.assertIn(customized, terms.with_notice(customized))
+
     def test_pdf_preview_and_both_signature_types(self):
         for receipt in (None, RECEIPT, dict(RECEIPT, method="drawn", signature=PEN)):
             with self.subTest(receipt=receipt):
