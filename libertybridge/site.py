@@ -12,6 +12,26 @@ _LAN_RANGES = tuple(map(ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0
 _FIELDS = ("title", "url", "icon")
 
 
+def valid_host_labels(name: str) -> bool:
+    """Check the ASCII labels of a host without its port or final root dot."""
+    return (
+        0 < len(name) <= 253
+        and name.isascii()
+        and all(_LABEL.fullmatch(label) for label in name.lower().split("."))
+    )
+
+
+def valid_dns_name(host: str) -> bool:
+    """Exclude loopback names and IPs, including abbreviated and hexadecimal forms."""
+    name = host.removesuffix(".")
+    last = name.rpartition(".")[2].lower()
+    return (
+        valid_host_labels(name)
+        and last != "localhost"
+        and not re.fullmatch(r"[0-9]+|0x[0-9a-f]*", last)
+    )
+
+
 def _authority(parts):
     """Use the same normalized host for the destination and its visible caption."""
     host = parts.hostname
@@ -20,16 +40,7 @@ def _authority(parts):
     try:
         address = ip_address(host)
     except ValueError:
-        labels = host.rstrip(".").split(".")
-        # Browsers may interpret shortened, hexadecimal or integer names as IPs.
-        if (
-            "[" in parts.netloc
-            or len(host) > 253
-            or host.endswith("..")
-            or not all(_LABEL.fullmatch(label) for label in labels)
-            or re.fullmatch(r"[0-9]+|0x[0-9a-f]*", labels[-1])
-            or labels[-1] == "localhost"
-        ):
+        if "[" in parts.netloc or len(host) > 253 or not valid_dns_name(host):
             raise ValueError from None
     else:
         if address.version == 6 and (

@@ -1,4 +1,4 @@
-"""HTTP entry point for direct and diverted LAN requests. No sessions or forms."""
+"""LAN entry redirects and the HTTP listener for direct and diverted requests."""
 
 import socket
 import struct
@@ -35,46 +35,40 @@ def _diverted(sock):
     )
 
 
-def _valid_host(value):
-    """Allow a single bounded HTTP host. Never resolve it or use it in a URL."""
-    name = value.removesuffix(b":80").removesuffix(b".")
-    return (
-        0 < len(name) <= 253
-        and name.isascii()
-        and all(site._LABEL.fullmatch(label) for label in name.decode("ascii").lower().split("."))
-    )
+def entry_redirect(scope, address, *, captive=False):
+    """Redirect only empty requests to a fixed entry point on the configured IP."""
+    if scope["method"] not in ("GET", "HEAD"):
+        return 405, {"allow": "GET, HEAD"}
+    for name, value in scope["headers"]:
+        name = name.lower()
+        if name == b"transfer-encoding" or (name == b"content-length" and value != b"0"):
+            return 400, {}
+
+    path = scope["path"]
+    admin = not captive and (path in ("/operator", "/admin") or path.startswith("/admin/"))
+    return 302, {"location": f"https://{address}/" + ("admin" if admin else "")}
 
 
 def _redirect(scope, captive):
     client = scope.get("client")
     if not client or not is_lan(client[0]):
-        return 403, []
+        return 403, {}
     try:
-        host = portal_address().encode("ascii")
+        address = portal_address()
     except ValueError:
-        return 503, []
+        return 503, {}
 
-    headers = [(name.lower(), value) for name, value in scope["headers"]]
-    hosts = [value for name, value in headers if name == b"host"]
+    hosts = [value for name, value in scope["headers"] if name.lower() == b"host"]
     if len(hosts) != 1:
-        return 400, []
+        return 400, {}
+    host = hosts[0].removesuffix(b":80").decode("latin-1")
     if captive:
-        if not _valid_host(hosts[0]):
-            return 400, []
-    elif hosts[0] not in (host, host + b":80"):
-        return 400, []
-    if scope["method"] not in ("GET", "HEAD"):
-        return 405, [(b"allow", b"GET, HEAD")]
-    if any(
-        name == b"transfer-encoding" or (name == b"content-length" and value != b"0")
-        for name, value in headers
-    ):
-        return 400, []
-
-    path = scope["path"]
-    admin = not captive and (path in ("/operator", "/admin") or path.startswith("/admin/"))
-    destination = b"https://" + host + (b"/admin" if admin else b"/")
-    return 302, [(b"location", destination)]
+        # Diverted connectivity checks can also target an external IP.
+        if not site.valid_host_labels(host.removesuffix(".")):
+            return 400, {}
+    elif host != address and not site.valid_dns_name(host):
+        return 400, {}
+    return entry_redirect(scope, address, captive=captive)
 
 
 async def app(scope, receive, send, *, captive=False):
@@ -89,7 +83,8 @@ async def app(scope, receive, send, *, captive=False):
         await send({"type": "websocket.close", "code": 1008})
         return
 
-    status, headers = _redirect(scope, captive)
+    status, fields = _redirect(scope, captive)
+    headers = [(name.encode("ascii"), value.encode("ascii")) for name, value in fields.items()]
     if captive:
         headers.append((b"connection", b"close"))
     headers.extend([(b"cache-control", b"no-store"), (b"content-length", b"0")])

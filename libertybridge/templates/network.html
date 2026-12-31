@@ -28,8 +28,14 @@
   {% endif %}
   <details>
     <summary>How devices find the portal</summary>
+    <p>For a shortcut, point a local DNS name directly to the appliance. LibertyBridge redirects visitors to its HTTPS IP address. No list of names is needed here. The certificate covers only the IP address.</p>
     <p>LibertyBridge redirects external HTTP checks on the native network and every single-tag VLAN, including new VLANs. Each network needs private IPv4 addresses, working DNS and access to the HTTPS portal. Leave UniFi Hotspot off.</p>
     <p>Optional DHCP option 114 uses the HTTPS API at <code>{% if portal_host %}https://{{portal_host}}{% endif %}/{{portal_api}}</code>. Clients must trust the portal certificate. Never enter credentials through a certificate warning.</p>
+  </details>
+  <details>
+    <summary>When a phone cannot open the portal</summary>
+    <p>Connect the phone to the onboard Wi-Fi. In a regular browser, open {% if portal_host %}<a href="https://{{portal_host}}/health" target="_blank" rel="noopener">https://{{portal_host}}/health</a>{% else %}the appliance’s HTTPS IP address followed by <code>/health</code>{% endif %}. A short status report confirms the phone can reach the portal without DNS or sign-in.</p>
+    <p>If the browser asks for local network access, check that app’s permissions. On Android, look for <strong>Nearby devices</strong>. If access is already allowed, reopen the browser and try the same address in another browser.</p>
   </details>
 {% endcall %}
 

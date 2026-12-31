@@ -2103,6 +2103,85 @@ class DeviceOwnershipCase(PortalCase):
         return page
 
 
+class PortalAliasTests(DeviceOwnershipCase):
+    def test_follow_public_entry_through_to_sign_in(self):
+        # Follow the redirect using the destination host, as a browser does.
+        # Checking only Location misses an empty or rejected final page.
+        alias = "https://crew.example/"
+        with TestClient(self.portal.app, client=(self.tablet[2], next(self.ports))) as browser:
+            with patch.object(state, "database", side_effect=AssertionError):
+                probe = browser.head(alias)
+            self.assertEqual([r.status_code for r in probe.history], [302])
+            self.assertEqual(probe.status_code, 200)
+            self.assertEqual(str(probe.url), self.origin + "/")
+            self.assertEqual(probe.content, b"")
+            self.assertNotIn("content-length", probe.headers)
+            self.assertFalse(browser.cookies)
+
+            page = browser.get(alias)
+            self.assertEqual([r.status_code for r in page.history], [302])
+            self.assertEqual(str(page.url), self.origin + "/")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn('<form action="/login" method="post"', page.text)
+            self.assertIn(self.session(browser)["csrf"], page.text)
+            self.assertIn("Secure", page.headers["set-cookie"])
+            self.assertNotIn("set-cookie", page.history[0].headers)
+
+    def test_dns_names_redirect_before_session_or_device_handling(self):
+        for method, name, path, target in (
+            ("GET", "portal", "/", "/"),
+            ("HEAD", "Crew.Example.:443", "/dashboard?next=https://other.example", "/"),
+            ("GET", "access.example", "/admin/people?filter=active", "/admin"),
+            ("GET", "alternate.example:443", "/operator", "/admin"),
+        ):
+            with (
+                self.subTest(name=name),
+                patch.object(state, "database", side_effect=AssertionError),
+            ):
+                response = self.admin.request(method, path, headers={"host": name})
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.headers["location"], self.origin + target)
+                self.assertEqual(response.headers["cache-control"], "no-store")
+                self.assertNotIn("set-cookie", response.headers)
+                self.assertEqual(response.content, b"")
+        self.get(self.admin, "/admin")
+        self.get(self.member, "/dashboard")
+
+    def assert_rejected(self, response, status=404):
+        self.assertEqual(response.status_code, status)
+        self.assertNotIn("location", response.headers)
+        self.assertNotIn("set-cookie", response.headers)
+        self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_malformed_or_ambiguous_hosts_cannot_redirect_or_open_portal(self):
+        alias = ("host", "portal.example")
+        for headers in (
+            [("host", "[invalid")],
+            [("host", "bad..name")],
+            [("host", "portal.example:80")],
+            [("host", "192.168.3.100")],
+            [("host", "127.1")],
+            [alias, alias],
+            [("host", self.host), alias],
+        ):
+            with self.subTest(headers=headers):
+                self.assert_rejected(self.member.get("/", headers=headers))
+
+    def test_aliases_respect_listener_and_method_restrictions(self):
+        alias = "https://portal.example"
+        self.assert_rejected(self.member.get("http://portal.example/"))
+        self.assert_rejected(self.member.get(alias + "/health"))
+        self.assert_rejected(self.member.post(alias + "/login"), 405)
+        self.assert_rejected(self.member.request("GET", alias + "/", content=b"data"), 400)
+        with patch.object(self.portal, "CREW_ONLY", True):
+            self.assert_rejected(self.member.get(alias + "/admin"))
+            self.assert_rejected(self.member.get(alias + "/operator"))
+        with TestClient(
+            self.portal.app, client=("203.0.113.1", 42000), follow_redirects=False
+        ) as external:
+            self.assert_rejected(external.get(alias + "/"))
+
+
 class DeviceOwnershipTests(DeviceOwnershipCase):
     def test_sign_out_ends_every_browser_on_only_the_shared_device(self):
         first = self.sign_in("morgan")

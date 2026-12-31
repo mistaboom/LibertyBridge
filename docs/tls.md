@@ -16,6 +16,14 @@ For a two-port installation select the bridge device, `br-lb`. The command selec
 
 HTTP only redirects GET and HEAD requests to the HTTPS home page or admin entry point. It rejects form submissions and drops URL parameters. Bookmark the full HTTPS address. An attacker can tamper with the first plain HTTP request. The redirect alone provides no authentication. Only the TLS service serves login pages and sets secure session cookies. Forwarded headers are disabled. The loopback recovery service uses a different session namespace.
 
+## Optional onboard DNS names
+
+On the onboard DNS server, point one or more names directly to the appliance’s private IPv4 address. No hostname list or restart is needed in LibertyBridge. Keep the DNS records current if the address changes. Direct IP access works without DNS.
+
+For example, a visit to `http://crew.example/` redirects to `https://<LAN-IP>/`. The browser shows the IP address, and sign-in and session cookies stay on that address. With LAN administration enabled, `/admin`, admin subpages and `/operator` lead to `https://<LAN-IP>/admin`. Other page visits go to the home page. The redirect drops query parameters and accepts only GET and HEAD requests without a body. Use the HTTPS IP address for health checks and the captive portal API.
+
+The certificate covers the IP address only. If a browser starts with HTTPS or upgrades HTTP to HTTPS, it checks the name **before** LibertyBridge can redirect. Even a device that trusts the onboard issuer can see a name mismatch. If a warning appears, open the verified HTTPS IP address directly.
+
 ## Device trust
 
 The appliance issues its own private certificate with the selected IP as the subject alternative name. Publicly trusted issuers cannot issue a certificate for a [reserved IP address](https://cabforum.org/working-groups/server/baseline-requirements/requirements/). Personal devices need the verified issuer installed and trusted in the client that loads the page. Some devices restrict private trust. Never enter passwords through a certificate warning. Inline operation cannot change a browser's trust decisions.

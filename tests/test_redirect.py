@@ -86,7 +86,7 @@ class RedirectTests(unittest.IsolatedAsyncioTestCase):
         )
         config = Config(app, **options, log_config=None)
         state = ServerState()
-        for address, expected in (("203.0.113.11", b"302"), (HOST.decode(), b"400")):
+        for address, diverted in (("203.0.113.11", True), (HOST.decode(), False)):
             sock = Mock()
             sock.getsockname.return_value = (HOST.decode(), 80)
             sock.getpeername.return_value = ("10.10.1.2", 12345)
@@ -104,10 +104,10 @@ class RedirectTests(unittest.IsolatedAsyncioTestCase):
             )
             await asyncio.gather(*state.tasks)
             response = b"".join(call.args[0] for call in transport.write.call_args_list)
-            self.assertTrue(response.startswith(b"HTTP/1.1 " + expected))
-            if expected == b"302":
-                self.assertIn(b"location: " + BASE + b"/\r\n", response.lower())
-                self.assertIn(b"connection: close\r\n", response.lower())
+            self.assertTrue(response.startswith(b"HTTP/1.1 302"))
+            destination = BASE + (b"/" if diverted else b"/admin")
+            self.assertIn(b"location: " + destination + b"\r\n", response.lower())
+            self.assertEqual(b"connection: close\r\n" in response.lower(), diverted)
             self.assertNotIn(b"probe.example", response)
             protocol.connection_lost(None)
 
@@ -146,14 +146,43 @@ class RedirectTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(headers[b"location"], BASE + b"/")
 
-    async def test_missing_duplicate_or_alternate_host_rejected(self):
+    async def test_direct_dns_names_use_only_the_configured_https_address(self):
+        for name in (
+            b"portal",
+            b"CREW.Example.:80",
+            b"xn--bcher-kva.example",
+            HOST + b".other.example",
+            b".".join([b"a" * 63] * 3 + [b"b" * 61]),
+        ):
+            with self.subTest(name=name):
+                fields = [(b"host", name), (b"x-forwarded-host", b"elsewhere.example")]
+                response = await self.request(302, path="//other.example/", headers=fields)
+                self.assertEqual(response[b"location"], BASE + b"/")
+                response = await self.request(302, method="HEAD", path="/admin", headers=fields)
+                self.assertEqual(response[b"location"], BASE + b"/admin")
+        alias = (b"host", b"portal.example")
+        await self.request(405, method="POST", headers=[alias])
+        await self.request(400, headers=[alias, (b"transfer-encoding", b"chunked")])
+        await self.request(403, headers=[alias], client=("203.0.113.5", 1000))
+
+    async def test_missing_duplicate_malformed_or_other_ip_host_rejected(self):
         for values in (
             [],
             [HOST, HOST],
             [HOST, b"other.example"],
+            [b"portal.example", b"portal.example"],
             [HOST + b":443"],
-            [HOST + b".other.example"],
-            [b"other.example"],
+            [b"portal.example:443"],
+            [b"portal..example"],
+            [b"portal.example.."],
+            [b"a" * 64 + b".example"],
+            [b".".join([b"a" * 63] * 4)],
+            [b"crew@portal.example"],
+            [b"\xff"],
+            [b"localhost"],
+            [b"127.1"],
+            [b"0x7f000001"],
+            [b"[::1]"],
             [b"10.10.10.10"],
             [HOST + b" "],
         ):
@@ -184,8 +213,9 @@ class RedirectTests(unittest.IsolatedAsyncioTestCase):
     async def test_address_is_selected_by_deployment(self):
         with patch.dict(os.environ, LB_CREW_HOST="172.20.10.5"):
             await self.request(400)
-            headers = await self.request(302, headers=[(b"host", b"172.20.10.5")])
-            self.assertEqual(headers[b"location"], b"https://172.20.10.5/")
+            for name in (b"172.20.10.5", b"portal.example"):
+                headers = await self.request(302, headers=[(b"host", name)])
+                self.assertEqual(headers[b"location"], b"https://172.20.10.5/")
 
     async def test_lifespan_and_websocket(self):
         events = iter(({"type": "lifespan.startup"}, {"type": "lifespan.shutdown"}))

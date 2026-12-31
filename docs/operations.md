@@ -166,7 +166,17 @@ Every verified handoff is audited and reopens the warning. Other conflict types 
 
 For manual sign-in, enter the appliance’s HTTPS address in a browser. It works without internet access, including when an allowance is exhausted. Verify [device trust](tls.md#device-trust) before signing in. A device that cannot verify the certificate may suppress the sign-in window. Never enter credentials through a certificate warning.
 
+For an easy-to-remember shortcut, point an [onboard DNS name](tls.md#optional-onboard-dns-names) directly to the appliance. The browser changes to the HTTPS IP address on redirect. Keep the IP address available in case the browser checks the name against the IP certificate before it can follow the redirect. These shortcuts work even with automatic prompts off.
+
 Open **Administration → Network → Captive portal**. In **Automatic sign-in prompts**, choose **Off** or **On for all devices** and confirm with your administrator password. This setting controls prompts independently of internet access. **Monitor only** and **Block all internet** keep prompts inactive. In **Enforce quotas**, only devices without a current grant or infrastructure exception are prompted. Allow a few seconds for a change to reach the bridge.
+
+### If a phone cannot open the portal
+
+Keep the phone connected to the onboard Wi-Fi. Open a regular browser and enter `https://<LAN-IP>/health` in the address bar. Find the address on the LAN console under **Network → Captive portal → When a phone cannot open the portal**. This check works in every internet mode. If the IP triggers a certificate warning, stop and [verify the issuer](tls.md#device-trust).
+
+- **Local network permission prompt.** On Android, check **Settings → Apps → [browser] → Permissions → Nearby devices** if available. [Android controls local network access per app](https://developer.android.com/privacy-and-security/local-network-permission). A browser may also have a [permission for the individual site](https://support.google.com/chrome/answer/114662?co=GENIE.Platform%3DAndroid&hl=en). Only grant access to a browser and site you trust. If you already allowed access, close and reopen the browser, then try the same address in another browser on that phone. Check permissions separately in each.
+- **A short status report appears.** The phone reached LibertyBridge. Open `https://<LAN-IP>/` in that browser. If only a shortcut fails, check that onboard DNS points the name to the appliance. A browser using HTTPS can stop at the name check before the redirect because the certificate covers only the IP.
+- **Both browsers fail.** Note the exact error code and whether the address bar shows the name or the IP. Compare with another device on the same Wi-Fi and check access to TCP 443. If the phone switches networks, temporarily turn off mobile data for this test and restore it afterward. On Galaxy phones, check [Samsung’s Intelligent Wi-Fi settings](https://www.samsung.com/us/support/answer/ANS10002546/).
 
 ### Testing a prompt
 

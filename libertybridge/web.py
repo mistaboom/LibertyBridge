@@ -51,6 +51,7 @@ from . import (
     portal_settings,
     reset_requests,
     settings,
+    site,
     state,
     traffic,
     updates,
@@ -62,6 +63,7 @@ from .agreements import render_pdf
 from .identity import Problem, check
 from .portal import is_lan, portal_address
 from .portal_assets import PortalAssets
+from .redirect import entry_redirect
 from .state import HERE, digest
 
 
@@ -175,14 +177,23 @@ def verify_operator(db, operator, password):
 @app.middleware("http")
 async def protections(request, call_next):
     if CREW_HOST:
+        path = request.scope["path"]
+        hosts = request.headers.getlist("host")
         if (
             not request.client
             or not is_lan(request.client.host)
-            or request.headers.get("host") not in (CREW_HOST, f"{CREW_HOST}:443")
-            or request.url.scheme != "https"
-            or (CREW_ONLY and request.url.path.startswith(("/admin", "/operator")))
+            or request.scope["scheme"] != "https"
+            or len(hosts) != 1
+            or (CREW_ONLY and path.startswith(("/admin", "/operator")))
         ):
             return Response(status_code=404, headers={"Cache-Control": "no-store"})
+        host = hosts[0].removesuffix(":443")
+        if host != CREW_HOST:
+            # Aliases stop here. Only the configured IP reaches sessions, forms and APIs.
+            if path in ("/health", f"/{captive.API_PATH}") or not site.valid_dns_name(host):
+                return Response(status_code=404, headers={"Cache-Control": "no-store"})
+            status, headers = entry_redirect(request.scope, CREW_HOST)
+            return Response(status_code=status, headers={"Cache-Control": "no-store", **headers})
     resp = await call_next(request)
     resp.headers.setdefault("Cache-Control", "no-store")
     resp.headers.update(
@@ -1089,6 +1100,15 @@ def run(req, path, form, credential=None):
         if hasattr(req.state, "initial_cookie"):
             resp.headers.append("set-cookie", req.state.initial_cookie)
         return resp
+
+
+@app.head("/")
+async def check_portal_entry():
+    """Let clients follow a HEAD redirect without creating a guest session."""
+    response = HTMLResponse()
+    # The size of the sign-in page depends on the current portal settings.
+    del response.headers["content-length"]
+    return response
 
 
 @app.get("/health")
