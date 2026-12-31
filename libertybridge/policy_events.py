@@ -280,8 +280,8 @@ _VISIBLE = "e.first>=?2 AND EXISTS (SELECT 1 FROM policy_event_scope WHERE patro
 _PENDING = "AND e.reviewed_count<e.count"
 
 
-def pending_count(db, cfg, limit):
-    """Stop at the requested limit, without loading domains or review notes."""
+def pending_count(db, cfg, limit=-1):
+    """Count pending groups without loading evidence. Banners may limit the scan."""
     return db.execute(
         f"""SELECT count(*) FROM (
                 SELECT 1 FROM policy_events e WHERE {_VISIBLE} {_PENDING} LIMIT ?3

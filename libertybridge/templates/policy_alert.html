@@ -48,7 +48,7 @@
           <input type="hidden" name="id" value="{{event.id}}">
           <input type="hidden" name="token" value="{{event.token}}">
           <label>Review note (optional, up to 500 characters)
-            <textarea name="note" rows="3" maxlength="500">{{policy_note if retry else ''}}</textarea>
+            <textarea name="note" data-review-note="{{event.id}}" rows="3" maxlength="500">{{policy_note if retry else ''}}</textarea>
           </label>
           <small>All administrators can see your username, review time and note in alert history until the alert expires.</small>
           <div class="actions">

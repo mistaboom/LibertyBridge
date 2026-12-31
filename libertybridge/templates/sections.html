@@ -34,11 +34,13 @@
   </a>
 {% endmacro %}
 
-{% macro disclosure(title, id='', meta='', opened=false, refresh='') %}
-  <details class="panel disclosure"{% if id %} id="{{id}}"{% endif %}{% if refresh %} data-refresh="{{refresh}}"{% endif %}{% if opened %} open{% endif %}>
-    <summary class="chevron">
-      <h2>{{title}}</h2>
+{% macro disclosure(title, id='', meta='', opened=false, refresh='', count=none, shortcut=none, attention=false, remember=false) %}
+  <details class="panel disclosure{% if attention %} attention{% endif %}"{% if id %} id="{{id}}"{% endif %}
+           {%- if refresh %} data-refresh="{{refresh}}"{% endif %}{% if remember %} data-remember-open{% endif %}{% if opened %} open{% endif %}>
+    <summary class="chevron"{% if remember %} data-poll-focus="{{id}}"{% endif %}>
+      <h2>{{title}}{% if count is not none %} <span class="tag">{{count}}</span>{% endif %}</h2>
       {% if meta %}<small>{{meta}}</small>{% endif %}
+      {% if shortcut %}<a href="{{shortcut.link}}">{{shortcut.action}} →</a>{% endif %}
     </summary>
     <div class="stack">{{caller()}}</div>
   </details>

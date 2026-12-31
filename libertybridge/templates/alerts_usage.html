@@ -1,44 +1,71 @@
 {% from "feedback.html" import feedback %}
-{% set near = warning_form.percent ~ '% of allowance' if warning_form.percent else 'Near limit off' %}
-{% set rapid = warning_form.rapid_gb ~ ' GB in ' ~ warning_form.minutes ~ ' min' if warning_form.rapid_gb else 'Rapid use off' %}
-<section class="panel stack" id="warning-settings" data-refresh="warning-settings admin-tabs">
-  <div class="line">
-    <h2>Rapid use and allowance warnings</h2>
-    <small>{{rapid}} · {{near}}</small>
-  </div>
-  <form class="stack" method="post" action="/admin/alerts/usage#warning-settings" data-saved="Usage warning settings saved">
-    {{csrf()}}
-    <input type="hidden" name="previous" value="{{warning_form.previous}}"{% if warning_stale|default(false) %} disabled{% endif %}>
-    <p>Alert the shared Inbox when one account reaches the threshold across all its devices. Rapid use includes uploads and downloads, even for unlimited accounts.</p>
+{% set failed = warning_section|default(none) %}
+{% macro warning_card(key, title, summary) %}
+  {% set form = warning_forms[key] %}
+  {% set retry = warning_error is defined and failed in (none, key) %}
+  {% set stale = retry and warning_stale %}
+  <section class="panel stack" id="{{key}}" data-refresh="{{key}} admin-tabs">
+    <div class="line">
+      <h2>{{title}}</h2>
+      {% if not retry %}<small>{{summary}}</small>{% endif %}
+    </div>
+    <form class="stack" method="post" action="/admin/alerts/usage#{{key}}" data-saved="{{title}} settings saved" novalidate>
+      {{csrf()}}
+      <input type="hidden" name="section" value="{{key}}">
+      <input type="hidden" name="previous" value="{{form.previous}}"{% if stale %} disabled{% endif %}>
+      {{caller(form)}}
+      {% if stale %}
+        <a href="/admin/alerts/usage">Reload saved settings</a>
+      {% else %}
+        <button>Save {{title|lower}}</button>
+      {% endif %}
+    </form>
+    {% if retry and failed == key %}
+      {% call feedback('Check ' ~ title|lower ~ ' settings', 'warning-error') %}{{warning_error}}{% endcall %}
+    {% endif %}
+  </section>
+{% endmacro %}
+{% macro toggle(label, name, mode, help) %}
+  <label>{{label}}
+    <select name="{{name}}" required aria-describedby="{{help}}">
+      <option value="on"{% if mode == 'on' %} selected{% endif %}>On</option>
+      <option value="off"{% if mode == 'off' %} selected{% endif %}>Off</option>
+    </select>
+  </label>
+{% endmacro %}
+<div id="warning-settings">
+  <p>These alerts go to the shared Inbox. They leave internet access and billing unchanged.</p>
+  {% if warning_error is defined and failed not in warning_forms %}
+    {% call feedback('Check usage warning settings', 'warning-error') %}{{warning_error}}{% endcall %}
+  {% endif %}
+  {% set rapid = warning_forms['rapid-use'] %}
+  {% set summary = rapid.rapid_gb ~ ' GB in ' ~ rapid.minutes ~ ' min' if rapid.rapid_gb else 'Rapid use off' %}
+  {% call(form) warning_card('rapid-use', 'Rapid use', summary) %}
+    <p>Alert when an account reaches the threshold within the time window. Uploads and downloads count across all devices, even on unlimited accounts.</p>
     <div class="grid stats">
-      <label>Rapid use alerts
-        <select name="rapid_mode" required aria-describedby="rapid-help">
-          <option value="on"{% if warning_form.rapid_mode == 'on' %} selected{% endif %}>On</option>
-          <option value="off"{% if warning_form.rapid_mode == 'off' %} selected{% endif %}>Off</option>
-        </select>
-      </label>
+      {{toggle('Rapid use alerts', 'rapid_mode', form.rapid_mode, 'rapid-help')}}
       <label>Data threshold (GB)
         <input type="number" inputmode="decimal" name="rapid_gb" min="0.001" max="10000" step="0.001"
-               value="{{warning_form.rapid_gb}}" placeholder="Enter GB" aria-describedby="rapid-help">
+               value="{{form.rapid_gb}}" placeholder="Enter GB" aria-describedby="rapid-help">
       </label>
       <label>Time window (minutes)
         <input type="number" inputmode="numeric" name="minutes" min="1" max="1440" step="1"
-               value="{{warning_form.minutes}}" required aria-describedby="rapid-help">
+               value="{{form.minutes}}" required aria-describedby="rapid-help">
       </label>
     </div>
-    <small id="rapid-help">Choose 0.001–10,000 GB in 1–1,440 minutes. The window includes the current minute. Turning alerts off clears the GB threshold.</small>
-    <label>Near limit (% of allowance)
-      <input type="number" inputmode="numeric" name="percent" min="1" max="99" step="1"
-             value="{{warning_form.percent}}" placeholder="Off" aria-describedby="warning-help">
-    </label>
-    <small id="warning-help">Choose 1–99% or leave blank to turn off the near-limit warning. Reaching the allowance always triggers a separate warning. These settings leave internet access and billing unchanged.</small>
-    {% if warning_stale|default(false) %}
-      <a href="/admin/alerts/usage">Reload saved settings</a>
-    {% else %}
-      <button>Save warning settings</button>
-    {% endif %}
-  </form>
-  {% if warning_error is defined %}
-    {% call feedback('Check usage warning settings', 'warning-error') %}{{warning_error}}{% endcall %}
-  {% endif %}
-</section>
+    <small id="rapid-help">Choose 0.001–10,000 GB in 1–1,440 minutes. The window includes the current minute. Turning rapid use off clears the GB threshold.</small>
+  {% endcall %}
+  {% set percent = warning_forms.allowance.percent %}
+  {% set summary = percent ~ '% of allowance' if percent else 'Near limit off' %}
+  {% call(form) warning_card('allowance', 'Allowance', summary) %}
+    <p>Warn when a capped account nears its allowance this billing cycle. The <strong>Allowance reached</strong> alert at 100% is always on and replaces any near-limit warning.</p>
+    <div class="grid">
+      {{toggle('Near-limit alerts', 'near_mode', form.near_mode, 'allowance-help')}}
+      <label>Near limit (% of allowance)
+        <input type="number" inputmode="numeric" name="percent" min="1" max="99" step="1"
+               value="{{form.percent}}" placeholder="Enter %" aria-describedby="allowance-help">
+      </label>
+    </div>
+    <small id="allowance-help">Choose a whole percentage from 1 to 99. Turning near-limit alerts off clears the percentage.</small>
+  {% endcall %}
+</div>

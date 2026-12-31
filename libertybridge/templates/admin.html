@@ -28,8 +28,7 @@
         {% for key, label in pages.items() %}
         <a href="{{paths[key]}}"{% if key==scope %} aria-current="page"{% endif %}>
           {{label}}
-          {% if key=='inbox' and notices %}<span class="pending-count" aria-label="{{notices|length}} notification groups">{{notices|length}}</span>{% endif %}
-          {% if key=='people' and pending %}<span class="pending-count" aria-label="{{pending|length}} pending">{{pending|length}}</span>{% endif %}
+          {% if key=='inbox' and inbox_count %}<span class="pending-count" aria-label="{{inbox_count}} pending alert{{'s' if inbox_count != 1 else ''}}">{{inbox_count}}</span>{% endif %}
         </a>
         {% endfor %}
       </div>

@@ -16,9 +16,11 @@ class AlertDetailsTests(PortalCase):
             self.member, username="river", middle_name="Kai", typed="Morgan Kai Stone"
         )
 
-    def section(self, title):
+    def section(self, title, count=1):
         page = self.get(self.admin, "/admin/inbox").text
-        return page.split(f"<h2>{title}</h2>", 1)[1].split("</section>", 1)[0]
+        heading = f'<h2>{title} <span class="tag">{count}</span></h2>'
+        self.assertEqual(page.count(heading), 1)
+        return page.split(heading, 1)[1].split("</details>", 1)[0]
 
     def check_identity(self, section):
         self.assertIn("MORGAN KAI STONE", section)
@@ -28,13 +30,13 @@ class AlertDetailsTests(PortalCase):
     def test_requests_show_the_oldest_applicant_and_link_to_the_complete_queue(self):
         self.join(self.browser(), username="second", last_name="Field", typed="Morgan Field")
         with patch.object(inbox, "REQUEST_PREVIEW", 1):
-            preview = self.section("2 accounts pending approval")
+            preview = self.section("Account approvals", 2)
         self.check_identity(preview)
         self.assertIn("Requested ", preview)
         self.assertIn("Showing the oldest 1.", preview)
         self.assertNotIn("MORGAN FIELD", preview)
         self.assertIn("/admin/people?status=pending", preview)
-        self.assertIn("MORGAN FIELD", self.section("2 accounts pending approval"))
+        self.assertIn("MORGAN FIELD", self.section("Account approvals", 2))
 
     def test_rapid_warning_reports_only_the_current_window_after_an_upgrade(self):
         person = self.approve(self.uid)
@@ -46,14 +48,14 @@ class AlertDetailsTests(PortalCase):
             db.execute("UPDATE accounts SET quota_mode='unlimited' WHERE id=?", (self.uid,))
             db.execute("PRAGMA user_version=19")
         state.init()
-        rapid = self.section("Rapid use · 1 account")
+        rapid = self.section("Rapid use")
         self.check_identity(rapid)
         self.assertIn("3.00 GB used", rapid)
         self.assertIn("1.00 GB uploaded · 2.00 GB downloaded", rapid)
         self.assertIn("2.00 GB threshold", rapid)
         self.assertIn("last 60 minutes", rapid)
         self.assertIn("Last recorded " + web.date(recorded.isoformat(), cfg["plan"].zone), rapid)
-        self.assertIn('href="/admin/alerts/usage"', rapid)
+        self.assertIn('href="/admin/alerts/usage#rapid-use"', rapid)
         self.assertNotIn("remaining", rapid)
         self.get(self.member, "/admin/inbox", 403)
         self.assertNotIn("Rapid use", self.get(self.member, "/dashboard").text)
@@ -69,24 +71,25 @@ class AlertDetailsTests(PortalCase):
             db.execute(
                 "INSERT INTO usage VALUES(?,?,?,?,?)", (person, device, state.now(), 3 * GB, 5 * GB)
             )
-        near = self.section("1 account nearing allowance")
+        near = self.section("Near limit")
         self.check_identity(near)
+        self.assertIn('href="/admin/alerts/usage#allowance"', near)
         for text in ("80% used", "2.00 GB remaining", "Next reset", "10.00 GB allowed"):
             self.assertIn(text, near)
         with state.database(write=True) as db:
             db.execute("UPDATE usage SET downloaded=?", (7 * GB,))
-        reached = self.section("1 account at or over allowance")
+        reached = self.section("Allowance reached")
         self.check_identity(reached)
         self.assertIn("Allowance reached", reached)
         with state.database(write=True) as db:
             db.execute("UPDATE usage SET downloaded=?", (8 * GB,))
-        over = self.section("1 account over allowance")
+        over = self.section("Allowance reached")
         self.check_identity(over)
         self.assertIn("1.00 GB over allowance", over)
         self.assertIn("110% used", over)
         with state.database(write=True) as db:
             db.execute("UPDATE accounts SET custom_bytes=0 WHERE id=?", (self.uid,))
-        zero = self.section("1 account over allowance")
+        zero = self.section("Allowance reached")
         self.assertNotIn("% used", zero)
         self.assertIn("11.00 GB over allowance", zero)
 
@@ -99,7 +102,7 @@ class AlertDetailsTests(PortalCase):
                 inbox._record(db, event)
             inbox._record(db, event)
             db.execute("UPDATE traffic_state SET capture=unixepoch(),controller=0")
-        conflict = self.section("1 device conflict")
+        conflict = self.section("Device conflicts")
         self.assertIn("First seen " + web.date(first.isoformat(), cfg["plan"].zone), conflict)
         self.assertIn("Last seen " + web.date(state.now(), cfg["plan"].zone), conflict)
         self.assertIn("2 observations", conflict)

@@ -1,4 +1,5 @@
 {% from "feedback.html" import feedback %}
+{% from "sections.html" import disclosure %}
 {% from "account_actions.html" import reset with context %}
 {% from "policy_alert.html" import policy_alert with context %}
 {% from "alert_details.html" import account, network, observations, usage_amounts %}
@@ -12,17 +13,20 @@
 <div id="inbox" data-refresh="inbox admin-tabs" data-poll>
   <div class="line">
     <small>Shared by administrators · Checked {{cfg.as_of.isoformat()|date(plan.zone)}} · {{plan.zone}}</small>
-    <a href="/admin/inbox">Refresh</a>
+    <a href="/admin/inbox" data-switch>Refresh</a>
   </div>
   {% if review_error is defined %}
     {% call feedback('Check this review', 'review-error') %}{{review_error}}{% endcall %}
   {% endif %}
+  {% set review_kind = review_kind|default('') %}
   {% for notice in notices %}
-    <section class="panel"{% if notice.policy %} id="policy-reviews"{% endif %}>
-      <div class="line">
-        <h2>{{notice.title}}</h2>
-        {% if notice.link %}<a href="{{notice.link}}">{{notice.action}} →</a>{% endif %}
-      </div>
+    {% set retry_group = (notice.resets and reset_retry is defined) or
+                         (notice.conflicts and review_kind == 'conflict') or
+                         (notice.policy and review_kind == 'policy') or
+                         (notice.details and review_kind == notice.details[0].kind) %}
+    {% call disclosure(notice.title, id=notice.key, meta=notice.summary, count=notice.count,
+                       shortcut=notice if notice.link and not notice.details else none,
+                       attention=notice.worker_issue, opened=retry_group, remember=true) %}
       <p>{{notice.message}}</p>
       {% if notice.worker_issue %}{{worker_heartbeats()}}{% endif %}
       {% for applicant in notice.applicants %}
@@ -62,6 +66,7 @@
           </form>
         </article>
       {% endfor %}
+      {% if notice.details %}<a class="usage-settings-link" href="{{notice.link}}">{{notice.action}} →</a>{% endif %}
       {% for event in notice.policy %}{{policy_alert(event, review=true)}}{% endfor %}
       {% for conflict in notice.conflicts %}
         {% set handoff = conflict.kind == 'owner' %}
@@ -124,7 +129,7 @@
           {% endif %}
         </article>
       {% endfor %}
-    </section>
+    {% endcall %}
   {% else %}
     <section class="panel"><h2>All caught up</h2><p>No requests or warnings to review.</p></section>
   {% endfor %}

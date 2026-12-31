@@ -636,15 +636,16 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             except Problem as exc:
                 if inline(req):
                     raise
-                draft = {key: form.get(key, "") for key in usage_warnings.read(db).form()}
                 ctx.update(
                     status_code=exc.status,
                     warning_error=exc.message,
                     warning_stale=exc.status == 409,
-                    warning_form=draft,
+                    warning_section=form.get("section"),
+                    warning_forms=usage_warnings.read(db).cards(form),
                 )
                 return admin_page(db, req, ctx, path)
-            return redirect("/admin/alerts/usage?saved=1#warning-settings")
+            anchor = form.get("section", "warning-settings")
+            return redirect(f"/admin/alerts/usage?saved=1#{anchor}")
         if path == "admin/inbox/review":
             try:
                 if form.get("kind") == "policy":
@@ -656,7 +657,11 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             except Problem as exc:
                 if inline(req):
                     raise
-                ctx.update(status_code=exc.status, review_error=exc.message)
+                ctx.update(
+                    status_code=exc.status,
+                    review_error=exc.message,
+                    review_kind=form.get("kind", "conflict"),
+                )
                 if form.get("kind") == "policy" and exc.status == 400:
                     ctx.update(policy_retry=form.get("id"), policy_note=form.get("note", ""))
                 if form.get("action") == "remove" and exc.status == 400:

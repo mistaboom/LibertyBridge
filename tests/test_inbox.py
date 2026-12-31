@@ -3,6 +3,7 @@
 import re
 import unittest
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from isolated_state import writable_database
@@ -10,12 +11,18 @@ from test_portal import PortalCase
 
 from libertybridge import (
     accounts,
+    admin_pages,
     device_ownership,
     inbox,
     manual_devices,
+    policy_events,
+    recent_usage,
+    reset_requests,
     state,
     traffic,
+    usage_warnings,
 )
+from libertybridge.billing import GB
 from libertybridge.identity import Problem
 
 SERVER = "00:00:5e:00:53:01"
@@ -40,6 +47,88 @@ class InboxTests(unittest.TestCase):
 
     def events(self):
         return list(self.db.execute("SELECT * FROM device_conflicts ORDER BY id"))
+
+    def page_context(self, cfg, section="inbox", **info):
+        ctx = {"cfg": cfg, "traffic": {"enabled": False, **info}}
+        return admin_pages.context(self.db, SimpleNamespace(query_params={}), ctx, section, "")
+
+    def test_counts_include_all_requests_and_distinct_conflicts(self):
+        cfg = state.config(self.db)
+        self.assertEqual(self.page_context(cfg)["inbox_count"], 0)
+        total = inbox.REQUEST_PREVIEW + 2
+        self.db.executemany(
+            """INSERT INTO accounts(patrol,username,full_name,name_key,created,status)
+               VALUES(1,?,'Test Applicant','test applicant',?,'pending')""",
+            ((f"crew{index}", state.now()) for index in range(total)),
+        )
+        for username in ("crew0", "crew1", "crew1"):
+            reset_requests.submit(self.db, cfg, {"username": username})
+        for _ in range(2):
+            self.observe((1, SERVER, "10.0.1.2"), (2, SERVER, "10.0.2.2"))
+        ctx = self.page_context(cfg, enabled=True, healthy=False, error="Controller unavailable")
+        self.assertEqual(ctx["inbox_count"], total + 5)
+        self.assertEqual(
+            [(item.key, item.count) for item in ctx["notices"]],
+            [
+                ("internet-controls", 1),
+                ("account-approvals", total),
+                ("password-resets", 2),
+                ("device-conflicts", 2),
+            ],
+        )
+        health, requests, *_ = ctx["notices"]
+        self.assertEqual(health.summary, "Controller unavailable")
+        self.assertEqual(len(requests.applicants), inbox.REQUEST_PREVIEW)
+        self.assertEqual(requests.review.title, f"{total} accounts pending approval")
+
+    def test_domain_count_is_exact_beyond_preview_and_banner_limits(self):
+        cfg = state.config(self.db)
+        total = inbox.POLICY_BATCH + 3
+        client = (1, OTHER, "10.0.1.2")
+        events = [(client, "adult", "tls", f"site{n}.test", 81920) for n in range(total)]
+        policy_events.record(
+            self.db, cfg, events * 2, {}, policy_match=lambda name: ("adult", name.decode("ascii"))
+        )
+        ctx = self.page_context(cfg)
+        (group,) = ctx["notices"]
+        self.assertEqual((group.key, group.count), ("policy-reviews", total))
+        self.assertEqual(len(group.policy), inbox.POLICY_BATCH)
+        self.assertEqual(ctx["inbox_count"], total)
+        self.assertEqual(group.review.title, f"{inbox.POLICY_BATCH}+ policy alerts")
+        self.assertEqual(inbox.pending_review(self.db, cfg, "alerts"), group.review)
+        policy_events.review(self.db, cfg, "operator", dict(group.policy[0], confirm="yes"))
+        with patch.object(policy_events, "recent", side_effect=AssertionError):
+            self.assertEqual(self.page_context(cfg, "plan")["inbox_count"], total - 1)
+        cfg["as_of"] += timedelta(days=31)
+        self.assertEqual(self.page_context(cfg)["inbox_count"], 0)
+
+    def test_each_account_and_usage_type_counts_once(self):
+        cfg = state.config(self.db)
+        self.create_accounts()
+        self.db.execute("UPDATE accounts SET quota_mode='custom',custom_bytes=?", (10 * GB,))
+        for uid, used in ((1, 8 * GB), (2, 10 * GB)):
+            person = self.db.execute("SELECT person FROM accounts WHERE id=?", (uid,)).fetchone()[0]
+            device = accounts.bind_browser(self.db, uid, f"browser{uid}", "Tablet")
+            self.db.execute(
+                "INSERT INTO usage VALUES(?,?,?,0,?)", (person, device, cfg["start"], used)
+            )
+            recent_usage.record(self.db, cfg, {person: (GB, GB)})
+        ctx = self.page_context(cfg)
+        self.assertEqual(ctx["inbox_count"], 4)
+        self.assertEqual(
+            [(item.key, item.count) for item in ctx["notices"]],
+            [("allowance-reached", 1), ("rapid-use", 2), ("near-limit", 1)],
+        )
+        reached, rapid, near = ctx["notices"]
+        self.assertEqual(reached.link, near.link)
+        self.assertEqual(near.link, "/admin/alerts/usage#allowance")
+        self.assertEqual(rapid.link, "/admin/alerts/usage#rapid-use")
+        self.assertIn("80%", near.summary)
+        self.assertEqual(rapid.summary, "2 GB in 60 minutes")
+        usage_warnings.review(
+            self.db, cfg, "operator", {"id": 1, "kind": "near", "token": near.details[0].token}
+        )
+        self.assertEqual(self.page_context(cfg, "plan")["inbox_count"], 3)
 
     def test_simultaneous_address_network_and_shared_ip_warnings(self):
         self.assertEqual(self.watched, {SERVER, OTHER})

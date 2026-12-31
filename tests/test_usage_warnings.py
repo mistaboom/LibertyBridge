@@ -84,6 +84,49 @@ class WarningTests(unittest.TestCase):
         self.assertEqual(blocked.exception.status, 409)
         self.assertEqual(usage_warnings.read(self.db).revision, 3)
 
+    def test_cards_concurrently_save_only_their_own_fields(self):
+        forms = usage_warnings.read(self.db).cards()
+        rapid = forms["rapid-use"] | {"rapid_gb": "0.125", "minutes": "25"}
+        allowance = forms["allowance"] | {"percent": "68"}
+        usage_warnings.save(self.db, "first", rapid | {"percent": "100"})
+        self.assertEqual(usage_warnings.read(self.db).percent, 80)
+        usage_warnings.save(self.db, "second", allowance | {"rapid_mode": "off"})
+        settings = usage_warnings.read(self.db)
+        self.assertEqual(
+            (settings.percent, settings.rapid_bytes, settings.minutes), (68, 125_000_000, 25)
+        )
+        for original in forms.values():
+            with self.assertRaises(Problem) as stale:
+                usage_warnings.save(self.db, "stale", original)
+            self.assertEqual(stale.exception.status, 409)
+        self.assertEqual(usage_warnings.read(self.db), settings)
+
+    def test_cards_require_explicit_modes_and_valid_enabled_thresholds(self):
+        original = usage_warnings.read(self.db)
+        rapid, allowance = original.form("rapid-use"), original.form("allowance")
+        for invalid in (
+            rapid | {"section": "unknown"},
+            rapid | {"rapid_gb": ""},
+            allowance | {"near_mode": "invalid"},
+            allowance | {"percent": ""},
+            allowance | {"percent": "100"},
+            {key: value for key, value in allowance.items() if key != "near_mode"},
+            {key: value for key, value in rapid.items() if key != "rapid_mode"},
+        ):
+            with self.assertRaises(Problem) as invalid_form:
+                usage_warnings.save(self.db, "editor", invalid)
+            self.assertEqual(invalid_form.exception.status, 400)
+        self.assertEqual(usage_warnings.read(self.db), original)
+        usage_warnings.save(self.db, "editor", allowance | {"near_mode": "off"})
+        settings = usage_warnings.read(self.db)
+        self.assertIsNone(settings.percent)
+        self.assertEqual(settings.form("rapid-use"), rapid)
+        self.assertEqual(settings.form("allowance")["near_mode"], "off")
+        usage_warnings.save(
+            self.db, "editor", settings.form("allowance") | {"near_mode": "on", "percent": "90"}
+        )
+        self.assertEqual(usage_warnings.read(self.db).percent, 90)
+
     def test_exact_threshold_review_escalation_and_cycle_rollover(self):
         self.db.execute(
             "INSERT INTO usage VALUES(1,1,?,?,?)", (self.cfg["start"], 3 * GB, 5 * GB - 1)

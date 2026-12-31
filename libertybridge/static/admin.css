@@ -128,6 +128,43 @@ summary.button::-webkit-details-marker { display: none; }
 .row-detail form { max-width: 36rem; }
 .row-detail code { overflow-wrap: anywhere; }
 
+/* The stack title toggles its contents. The shortcut stays available when closed. */
+#inbox > .disclosure { margin-top: 12px; }
+#inbox > .disclosure > summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 3px 16px;
+  padding-block: 15px;
+}
+#inbox > .disclosure > summary::after { grid-area: 1 / 1 / 3; }
+#inbox > .disclosure > summary h2 {
+  grid-area: 1 / 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#inbox > .disclosure > summary small { grid-area: 2 / 2; text-align: left; }
+#inbox > .disclosure > summary a {
+  grid-area: 1 / 3 / 3;
+  display: flex;
+  align-items: center;
+  min-height: var(--compact-height);
+}
+#inbox > .attention > summary :is(h2, .tag), #inbox > .attention > summary::after {
+  color: var(--rust);
+}
+#inbox > .attention > summary .tag { background: var(--surface); }
+#inbox > .disclosure > .stack { gap: 10px; }
+#inbox > .disclosure > .stack > p { font-size: var(--text-small); }
+#inbox .row { margin-top: 4px; }
+.usage-settings-link { align-self: start; margin-top: 8px; font-size: var(--text-small); }
+@media (max-width: 600px) {
+  #inbox > .disclosure > summary { gap: 4px 9px; grid-template-columns: auto minmax(0, 1fr); }
+  #inbox > .disclosure > summary::after { grid-row: 1; }
+  #inbox > .disclosure > summary a { grid-area: 3 / 2; justify-self: start; }
+  #inbox > .disclosure > summary:has(a) { padding-bottom: 6px; }
+}
+
 /* Keep names, usage and review controls aligned across warning groups. */
 @media (min-width: 741px) {
   .usage-warning {

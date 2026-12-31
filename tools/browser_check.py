@@ -20,6 +20,7 @@ from libertybridge import (
     policy_events,
     policy_index,
     recent_usage,
+    reset_requests,
     samples,
     state,
     updates,
@@ -416,6 +417,7 @@ def exercise_policies(page):
         category, domain = index.match(b"cdn.example.org")
         event = ((0, "00:00:5e:00:53:01", "192.0.2.3"), category, "tls", domain, 70000)
         assert policy_events.record(db, state.config(db), [event], {}, policy_match=index.match)
+        reset_requests.submit(db, state.config(db), {"username": "applicant"})
     # A new policy match should surface while a different policy is being edited.
     name.fill("Keep this edit")
     banner = page.locator(".pending-banner")
@@ -426,7 +428,7 @@ def exercise_policies(page):
     name.fill("Adult")
     banner.click()
     page.wait_for_url("**/admin/inbox#policy-reviews")
-    assert page.locator("#policy-reviews").is_visible()
+    page.locator("#policy-reviews[open]").wait_for()
     assert page.locator('#policy-reviews a[href="/admin/alerts/history"]').is_visible()
     alert = page.locator(".transfer-row").filter(has_text="Example policy")
     confirm = alert.get_by_role("button", name="Mark reviewed for all admins")
@@ -438,6 +440,12 @@ def exercise_policies(page):
     alert.locator("summary").click()
     assert not alert.locator("[name=note]").input_value()
     alert.locator("[name=note]").fill("Checked in the lab")
+    # Reviewing a different stack must leave this pending observation and draft intact.
+    page.locator("#password-resets > summary").click()
+    page.locator("#password-resets").get_by_role("button", name="Dismiss request").click()
+    page.locator("#password-resets").wait_for(state="detached")
+    assert alert.locator("[name=note]").input_value() == "Checked in the lab"
+    assert confirm.is_visible()
     check_layout(page)
     confirm.click()
     alert.wait_for(state="detached")
@@ -452,13 +460,31 @@ def exercise_policies(page):
 
 def exercise_inbox(page):
     page.set_viewport_size({"width": 320, "height": 740})
-    assert page.locator("#inbox").get_by_text("Review requests", exact=False).count() == 1
+    assert not page.locator("#inbox > details[open]").count()
+    shortcut = page.locator('#account-approvals a[href="/admin/people?status=pending"]')
+    assert shortcut.is_visible()
+    inbox_url = page.url
+    shortcut.click()
+    page.wait_for_url("**/people?status=pending")
+    page.goto(inbox_url)
+    assert page.locator('#device-conflicts a[href="/admin/network"]').is_visible()
+    assert not page.locator('.admin-nav a[href="/admin/people"] .pending-count').count()
+    badge = page.locator('.admin-nav a[href="/admin/inbox"] .pending-count')
+    counts = page.locator("#inbox > details > summary .tag")
+    total = sum(map(int, counts.all_text_contents()))
+    assert total > counts.count() and int(badge.text_content()) == total
+    check_layout(page)
+    page.locator("#account-approvals > summary").press("Enter")
+    page.locator("#device-conflicts > summary").click()
+    assert page.locator("#inbox > details[open]").count() == 2
+    check_layout(page)
     assert not page.locator("#warning-settings").count()
     settings = page.context.browser.new_page(storage_state=page.context.storage_state())
     settings.set_default_timeout(6000)
     settings.set_viewport_size({"width": 320, "height": 740})
     settings.goto(page.url.replace("/inbox", "/alerts/usage"))
     panel = settings.locator("#warning-settings")
+    assert panel.locator(":scope > .panel form").count() == 2
     assert settings.locator(".page-heading h1").inner_text() == "Usage alerts"
     assert not settings.locator("#domain-alerts, #alert-history").count()
     check_layout(settings)
@@ -468,9 +494,14 @@ def exercise_inbox(page):
     rapid = panel.locator("[name=rapid_gb]")
     assert float(rapid.input_value()) == 2
     rapid.fill("0.125")
-    conflict = page.locator("#inbox form:has([name=first_seen]) button")
+    conflict = page.locator("#device-conflicts form:has([name=first_seen]) button")
+    conflict.first.click()
+    page.locator("#device-conflicts[open] h2 .tag").filter(has_text="1").wait_for()
+    assert int(badge.text_content()) == total - 1
+    assert page.locator("#account-approvals[open]").is_visible()
     conflict.click()
     conflict.wait_for(state="detached")
+    assert page.locator("#account-approvals[open]").is_visible()
     assert rapid.is_visible() and rapid.input_value() == "0.125"
 
     # Another tab keeps its own revision, including when JavaScript is unavailable.
@@ -478,6 +509,10 @@ def exercise_inbox(page):
         java_script_enabled=False, storage_state=page.context.storage_state()
     )
     basic.set_default_timeout(5000)
+    basic.goto(inbox_url)
+    assert basic.locator('#account-approvals a[href="/admin/people?status=pending"]').is_visible()
+    basic.locator("#account-approvals > summary").click()
+    assert basic.locator("#account-approvals article").is_visible()
     basic.goto(settings.url)
     fallback = basic.locator("#warning-settings")
     fallback.locator("[name=percent]").fill("95")
@@ -486,39 +521,61 @@ def exercise_inbox(page):
             "SELECT person FROM accounts WHERE administrator='browser-check'"
         ).fetchone()[0]
         recent_usage.record(db, state.config(db), {person: (65_000_000, 70_000_000)})
-    save = panel.get_by_role("button", name="Save warning settings")
+    # Each card saves only its own values, even with an invalid sibling draft.
+    percent = panel.locator("[name=percent]")
+    percent.fill("101")
+    save = panel.get_by_role("button", name="Save rapid use")
     save.click()
-    settings.locator("#saved-message").filter(has_text="Usage warning settings saved").wait_for()
+    settings.locator("#saved-message").filter(has_text="Rapid use settings saved").wait_for()
+    assert percent.input_value() == "101"
+    allowance = panel.get_by_role("button", name="Save allowance")
+    allowance.click()
+    check_feedback(panel.locator("#allowance [role=alert]"))
+    percent.fill("88")
+    panel.locator("[name=minutes]").fill("35")
+    allowance.click()
+    settings.locator("#saved-message").filter(has_text="Allowance settings saved").wait_for()
+    assert panel.locator("[name=minutes]").input_value() == "35"
     page.reload()
     review = page.locator('#inbox form:has([value="rapid"]) button')
+    assert not review.is_visible()
+    page.locator("#rapid-use > summary").click()
     review.wait_for()
-    assert page.locator('#inbox a[href="/admin/alerts/usage"]').is_visible()
+    assert page.locator('#inbox a[href="/admin/alerts/usage#rapid-use"]').is_visible()
     assert "135.00 MB used" in page.locator("#inbox").inner_text()
     assert rapid.is_visible() and rapid.input_value() == "0.125"
     # An already-open inbox should clear too, without losing its settings draft.
     other = page.context.browser.new_page(storage_state=page.context.storage_state())
     other.clock.install()
     other.goto(page.url)
-    panel.locator("[name=minutes]").fill("35")
+    other.locator("#account-approvals > summary").click()
+    other.locator("#rapid-use > summary").click()
     other_warning = other.locator('#inbox [value="rapid"]')
     assert other_warning.count() == 1
     review.click()
     review.wait_for(state="detached")
     other.clock.fast_forward(16000)
     other_warning.wait_for(state="detached", timeout=5000)
+    assert other.locator("#account-approvals[open]").is_visible()
     assert panel.locator("[name=minutes]").input_value() == "35"
     other.close()
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
-    fallback.get_by_role("button", name="Save warning settings").click()
+    fallback.get_by_role("button", name="Save allowance").click()
     check_feedback(fallback.locator("[role=alert]"))
     assert fallback.locator("[name=percent]").input_value() == "95"
     fallback.get_by_text("Reload saved settings").click()
+    assert fallback.locator("[name=percent]").input_value() == "88"
     assert fallback.locator("[name=rapid_gb]").input_value() == "0.125"
     assert not basic.locator('#inbox [value="rapid"]').count()
-    fallback.locator("[name=percent]").fill("")
+    fallback.locator("[name=near_mode]").select_option("off")
+    fallback.get_by_role("button", name="Save allowance").click()
+    basic.wait_for_url("**/usage?saved=1#allowance")
+    assert not fallback.locator("[name=percent]").input_value()
+    assert fallback.locator("[name=rapid_gb]").input_value() == "0.125"
     fallback.locator("[name=rapid_mode]").select_option("off")
-    fallback.get_by_role("button", name="Save warning settings").click()
+    fallback.get_by_role("button", name="Save rapid use").click()
+    basic.wait_for_url("**/usage?saved=1#rapid-use")
     basic.locator("[data-saved-banner]").wait_for()
     basic.locator(".admin-nav").get_by_role("link", name="Alert history").click()
     basic.wait_for_url("**/admin/alerts/history")
@@ -816,7 +873,7 @@ def exercise_accounts(page, password):
     def usernames():
         return rows.evaluate_all("rows => rows.map(row => row.dataset.username)")
 
-    assert badge.inner_text().strip() == "1"
+    assert not badge.count()
     assert "1 account pending approval" in banner.inner_text().lower()
     assert not duplicates.is_visible()
     assert not page.locator('form[action="/admin/test-crew"]').count()
@@ -892,7 +949,7 @@ def exercise_accounts(page, password):
     page.evaluate("window.sameDirectory = true")
     page.locator("tbody[data-username=test_pending]").wait_for()
     assert page.url.endswith("/admin/people")
-    assert badge.inner_text().strip() == "2"
+    assert not badge.count()
     assert "2 accounts pending approval" in banner.inner_text().lower()
     assert rows.count() == 9
     assert not page.locator("select[name=status] [value=denied]").count()
@@ -1019,7 +1076,8 @@ def exercise_accounts(page, password):
     first.get_by_text("Approve", exact=True).click()
     page.locator("tbody[data-username=applicant][data-status=active]").wait_for(state="attached")
     assert page.url.endswith("/admin/people?status=pending")
-    assert badge.inner_text().strip() == "1"
+    assert not badge.count()
+    assert "1 account pending approval" in banner.inner_text().lower()
     assert usernames() == ["test_pending"]
 
     page.set_viewport_size({"width": 390, "height": 844})
@@ -1035,7 +1093,7 @@ def exercise_accounts(page, password):
     assert not first.locator(".delete-account").count()
     first.get_by_text("Deny request", exact=True).click()
     banner.wait_for(state="hidden")
-    assert not badge.is_visible() and not usernames()
+    assert not badge.count() and not usernames()
     assert not duplicates.is_visible()
     reset.click()
     page.wait_for_url("**/people")
@@ -1358,8 +1416,8 @@ def exercise(browser, url):
     for section in ("plan", "agreement", "patrol", "network", "site", "alerts", "inbox", "people"):
         if section == "inbox":
             with state.database(write=True) as db:
-                mac = "02:10:20:30:40:50"
-                inbox.observe(db, {(0, mac, str(LAB_NETWORK[i])) for i in (5, 6)}, {mac}, ())
+                for mac in ("02:10:20:30:40:50", "02:10:20:30:40:51"):
+                    inbox.observe(db, {(0, mac, str(LAB_NETWORK[i])) for i in (5, 6)}, {mac}, ())
         result = admin.goto(url + "/admin/" + section)
         assert result.status == 200
         if section == "agreement":

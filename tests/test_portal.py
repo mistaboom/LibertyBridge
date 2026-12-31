@@ -676,10 +676,11 @@ class PortalTests(PortalCase):
         with state.database(write=True) as db:
             inbox.observe(db, [(1, mac, "10.1.0.2"), (1, mac, "10.1.0.3")], {mac}, ())
         page = self.get(self.admin, path).text
-        self.assertEqual(page.count("2 accounts pending approval"), 1)
-        self.assertIn("1 device conflict", page)
+        self.assertEqual(page.count('Account approvals <span class="tag">2</span>'), 1)
+        self.assertIn('Device conflicts <span class="tag">1</span>', page)
         self.assertIn(mac.upper(), page)
-        self.assertIn("2 notification groups", page)
+        self.assertIn('aria-label="3 pending alerts">3</span>', page)
+        self.assertEqual(page.count('class="pending-count"'), 1)
         form = dict(self.row("SELECT id,first_seen FROM device_conflicts"))
         self.post(self.member, path + "/review", 403, **form)
         self.post(self.admin, path + "/review", 403, csrf="invalid", **form)
@@ -693,19 +694,53 @@ class PortalTests(PortalCase):
             )
         page = self.get(self.admin, path).text
         self.assertNotIn(mac.upper(), page)
-        self.assertIn("1 account pending approval", page)
-        self.assertIn("1 account over allowance", page)
+        self.assertIn('Account approvals <span class="tag">1</span>', page)
+        self.assertIn('Allowance reached <span class="tag">1</span>', page)
+        self.assertIn('aria-label="2 pending alerts">2</span>', page)
         self.assertIn("30.00 GB used", page)
         with state.database(write=True) as db:
             db.execute("UPDATE accounts SET quota_mode='unlimited' WHERE id=?", (first,))
-        self.assertNotIn("over allowance", self.get(self.admin, path).text)
+        self.assertNotIn('id="allowance-reached"', self.get(self.admin, path).text)
 
-    def test_rapid_use_settings_from_inbox_and_html_retry(self):
+    def test_usage_alert_cards_save_and_retry_independently(self):
+        path = "/admin/alerts/usage"
+        page = self.get(self.admin, path).text
+
+        def card(html, key):
+            return html.split(f'id="{key}"', 1)[1].split("</section>", 1)[0]
+
+        def draft(key, **fields):
+            section = card(page, key)
+            self.assertIn(f'action="{path}#{key}"', section)
+            self.assertIn(f'name="section" value="{key}"', section)
+            previous = re.search(r'name="previous" value="([^"]+)"', section)[1]
+            return dict(section=key, previous=previous, **fields)
+
+        self.assertNotIn('name="percent"', card(page, "rapid-use"))
+        self.assertNotIn('name="rapid_gb"', card(page, "allowance"))
+        rapid = draft("rapid-use", rapid_mode="on", rapid_gb="0.25", minutes="15")
+        near = draft("allowance", near_mode="on", percent="87")
+        self.post(self.admin, path, path + "?saved=1#rapid-use", **rapid)
+        retry = self.post(self.admin, path, 400, **(near | {"percent": "100"})).text
+        self.assertIn('id="warning-error"', card(retry, "allowance"))
+        self.assertIn('value="100"', card(retry, "allowance"))
+        self.assertIn("0.25 GB in 15 min", card(retry, "rapid-use"))
+        self.post(self.admin, path, path + "?saved=1#allowance", **near)
+        stale = self.post(self.admin, path, 409, **(rapid | {"minutes": "30"})).text
+        self.assertIn("Reload saved settings", card(stale, "rapid-use"))
+        self.assertIn('value="30"', card(stale, "rapid-use"))
+        self.assertNotIn("Save rapid use", card(stale, "rapid-use"))
+        self.assertIn("Save allowance", card(stale, "allowance"))
+        self.assertIn("87% of allowance", card(stale, "allowance"))
+        self.assertIn("0.25 GB in 15 min", self.get(self.admin, path).text)
+
+    def test_legacy_usage_settings_post_and_html_retry(self):
         path = "/admin/alerts/usage"
         target = "/admin/alerts/usage?saved=1#warning-settings"
         page = self.get(self.admin, path).text
         self.assertIn("warning-settings", page)
-        self.assertIn("Rapid use and allowance warnings", page)
+        self.assertIn("<h2>Rapid use</h2>", page)
+        self.assertIn("<h2>Allowance</h2>", page)
         self.assertIn("2 GB in 60 min", page)
         self.assertIn('<option value="on" selected>On', page)
         form = dict(previous="1", rapid_mode="off", rapid_gb="2", minutes="60", percent="80")
@@ -743,9 +778,9 @@ class PortalTests(PortalCase):
         other = self.browser()
         self.post(other, "/login", "/dashboard", username="second-reviewer", password=PASSWORD)
         uid = self.join(self.member)
-        self.assertIn("1 account pending approval", self.get(other, path).text)
+        self.assertIn('id="account-approvals"', self.get(other, path).text)
         person = self.approve(uid)
-        self.assertNotIn("pending approval", self.get(other, path).text)
+        self.assertNotIn('id="account-approvals"', self.get(other, path).text)
         device = self.session(self.member)["device"]
         with state.database(write=True) as db:
             db.execute(
@@ -775,16 +810,18 @@ class PortalTests(PortalCase):
             "Reload saved settings", self.post(other, "/admin/alerts/usage", 409, **form).text
         )
         page = self.get(other, path).text
-        self.assertIn("1 account nearing allowance", page)
-        self.assertIn("Rapid use · 1 account", page)
+        self.assertIn('id="near-limit"', page)
+        self.assertIn('aria-label="2 pending alerts"', page)
+        self.assertIn('Rapid use <span class="tag">1</span>', page)
         token = re.search(r'name="kind" value="near".*?name="token" value="([^"]+)"', page, re.S)[1]
         review = {"kind": "near", "id": str(uid), "token": token}
         self.post(self.member, path + "/review", 403, **review)
         self.post(other, path + "/review", 409, **(review | {"kind": "rapid"}))
         self.post(other, path + "/review", saved, **review)
         after = self.get(self.admin, path).text
-        self.assertNotIn("nearing allowance", after)
-        self.assertIn("Rapid use · 1 account", after)
+        self.assertNotIn('id="near-limit"', after)
+        self.assertIn('aria-label="1 pending alert"', after)
+        self.assertIn('Rapid use <span class="tag">1</span>', after)
         self.post(self.admin, path + "/review", 409, **review)
         self.assertEqual(
             self.row("SELECT actor FROM audit WHERE event LIKE 'Reviewed allowance%'")[0],
@@ -848,7 +885,8 @@ class PortalTests(PortalCase):
         self.get(self.member, queue, 403)
         overview = self.get(self.admin, "/admin").text
         self.assertIn('href="/admin/people?status=pending"', overview)
-        self.assertIn('class="pending-count"', overview)
+        self.assertEqual(overview.count('class="pending-count"'), 1)
+        self.assertRegex(overview, r'href="/admin/inbox">\s*Inbox\s*<span class="pending-count"')
         page = self.get(self.admin, queue).text
         self.assertIn("2 accounts pending approval", page)
         self.assertIn('aria-sort="ascending"', page)

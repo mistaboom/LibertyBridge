@@ -63,7 +63,7 @@ class ResetRequestTests(PortalCase):
         self.assertIsNone(self.row("SELECT * FROM password_setup"))
         inbox = self.get(self.admin, "/admin/inbox").text
         for item in (
-            "1 password reset request",
+            'Password reset requests <span class="tag">1</span>',
             "MORGAN STONE",
             "Issue one-time setup code",
             "Dismiss request",
@@ -77,6 +77,7 @@ class ResetRequestTests(PortalCase):
         self.post(self.admin, "/admin/setup", 403, csrf="invalid", verified="yes", **fields)
         retry = self.post(self.admin, "/admin/setup", 400, **fields)
         self.assertIn('id="review-error"', retry.text)
+        self.assertRegex(retry.text, r'<details[^>]+id="password-resets"[^>]* open>')
         self.assertIn("<details open><summary>Help with password setup", retry.text)
         self.assertIsNone(self.row("SELECT * FROM password_setup"))
         receipt = self.post(self.admin, "/admin/setup", 200, **fields, verified="yes").text
@@ -84,7 +85,7 @@ class ResetRequestTests(PortalCase):
         code = re.search('id="setup-code" class="box">([^<]+)', receipt)[1]
         self.assertIsNone(self.pending())
         inbox = self.get(self.admin, "/admin/inbox").text
-        self.assertNotIn("password reset request", inbox)
+        self.assertNotIn('id="password-resets"', inbox)
         self.assertNotIn(code, inbox)
         self.post(self.admin, "/admin/setup", 409, **fields, verified="yes")
         self.post(

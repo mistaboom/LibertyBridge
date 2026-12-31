@@ -8,6 +8,11 @@ from . import recent_usage, state
 from .data_amounts import capacity, gb_input
 from .identity import check
 
+_FIELDS = {
+    "rapid-use": ("rapid_mode", "rapid_gb", "minutes"),
+    "allowance": ("near_mode", "percent"),
+}
+
 
 @dataclass(frozen=True, slots=True)
 class Settings:
@@ -16,15 +21,35 @@ class Settings:
     rapid_bytes: int | None
     minutes: int
 
-    def form(self):
+    def form(self, section=None):
         amount = gb_input(self.rapid_bytes) if self.rapid_bytes else ""
-        return {
-            "previous": str(self.revision),
+        values = {
             "percent": str(self.percent or ""),
             "rapid_mode": "on" if self.rapid_bytes else "off",
             "rapid_gb": amount,
             "minutes": str(self.minutes),
         }
+        if section is None:
+            # Tabs opened before the cards were separated submit both settings.
+            return {"previous": str(self.revision), **values}
+        values["near_mode"] = "on" if self.percent else "off"
+        fields = {key: values[key] for key in _FIELDS[section]}
+        # A change on one card must not invalidate an open draft on the other.
+        previous = state.digest(repr((section, fields)))
+        return {"section": section, "previous": previous, **fields}
+
+    def cards(self, draft=None):
+        """Restore only the editable fields of the submitted card on an HTML retry."""
+        cards = {section: self.form(section) for section in _FIELDS}
+        if draft:
+            for section, fields in _FIELDS.items():
+                if draft.get("section", section) == section:
+                    cards[section].update({key: draft[key] for key in fields if key in draft})
+            if "section" not in draft:
+                cards["allowance"]["near_mode"] = "on" if draft.get("percent") else "off"
+                if "rapid_mode" not in draft:
+                    cards["rapid-use"]["rapid_mode"] = "on" if draft.get("rapid_gb") else "off"
+        return cards
 
 
 def read(db):
@@ -35,29 +60,24 @@ def read(db):
     )
 
 
-def save(db, operator, form):
-    current = read(db)
-    check(
-        form.get("previous") == str(current.revision),
-        "Another administrator changed these settings. Reload the usage alerts page before editing.",
-        409,
-    )
-    check(
-        all(field in form for field in ("percent", "rapid_gb", "minutes")),
-        "Check the allowance, data amount and time window.",
-    )
-    percent, amount, minutes = (form[key].strip() for key in ("percent", "rapid_gb", "minutes"))
-    # Older forms used a blank amount to turn rapid use off.
+def _near_limit(form):
+    percent = form["percent"].strip()
+    mode = form.get("near_mode", "on" if percent else "off")
+    check(mode in ("on", "off"), "Choose On or Off for near-limit alerts.")
+    if mode == "off":
+        return None
+    check(re.fullmatch(r"[1-9][0-9]?", percent), "Enter a whole percentage from 1 to 99.")
+    return int(percent)
+
+
+def _rapid_use(form):
+    amount, minutes = form["rapid_gb"].strip(), form["minutes"].strip()
     mode = form.get("rapid_mode", "on" if amount else "off")
     check(mode in ("on", "off"), "Choose On or Off for rapid use alerts.")
     if mode == "off":
         amount = ""
     else:
         check(amount, "Enter a data threshold in GB to enable rapid use alerts.")
-    check(
-        not percent or re.fullmatch(r"[1-9][0-9]?", percent),
-        "Enter a whole percentage from 1 to 99 or leave it blank.",
-    )
     check(
         re.fullmatch(r"[0-9]{1,4}", minutes) and 1 <= int(minutes) <= recent_usage.MAX_MINUTES,
         f"Enter a time window of 1 to {recent_usage.MAX_MINUTES} whole minutes.",
@@ -69,9 +89,26 @@ def save(db, operator, form):
         or (re.fullmatch(r"[0-9]{1,5}(?:[.][0-9]{1,3})?", amount) and 0 < Decimal(amount) <= 10000),
         "Enter 0.001 to 10,000 GB with up to three decimal places.",
     )
-    percent = int(percent) if percent else None
-    rapid = capacity(amount, "GB") if amount else None
-    minutes = int(minutes)
+    return (capacity(amount, "GB") if amount else None), int(minutes)
+
+
+def save(db, operator, form):
+    current = read(db)
+    section = form.get("section")
+    check(section is None or section in _FIELDS, "Choose a usage alert to edit.")
+    check(
+        form.get("previous") == current.form(section)["previous"],
+        "Another administrator changed these settings. Reload the usage alerts page before editing.",
+        409,
+    )
+    required = _FIELDS.get(section, ("percent", "rapid_gb", "minutes"))
+    check(all(key in form for key in required), "Check the usage alert settings.")
+    percent = current.percent
+    rapid, minutes = current.rapid_bytes, current.minutes
+    if section != "rapid-use":
+        percent = _near_limit(form)
+    if section != "allowance":
+        rapid, minutes = _rapid_use(form)
     if (percent, rapid, minutes) == (current.percent, current.rapid_bytes, current.minutes):
         return
     db.execute(
@@ -87,7 +124,7 @@ def save(db, operator, form):
             db.execute("DELETE FROM usage_reviews WHERE kind=?", (kind,))
             db.execute("UPDATE usage_events SET active=0 WHERE active=1 AND kind=?", (kind,))
     near = f"{percent}%" if percent else "off"
-    burst = f"{amount} GB in {minutes} min" if rapid else "off"
+    burst = f"{gb_input(rapid)} GB in {minutes} min" if rapid else "off"
     state.audit(db, operator, f"Changed inbox warnings · allowance {near} · rapid use {burst}")
 
 

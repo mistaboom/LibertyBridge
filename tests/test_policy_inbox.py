@@ -111,6 +111,7 @@ class PolicyInboxTests(PortalCase):
         self.assertEqual(form.pop("confirm"), "yes")
         retry = self.post(self.admin, REVIEW, 400, **form, note="A <draft> note").text
         self.assertIn('id="review-error"', retry)
+        self.assertRegex(retry, r'<details[^>]+id="policy-reviews"[^>]* open>')
         self.assertIn("A &lt;draft&gt; note</textarea>", retry)
         self.assertRegex(retry, r"<details[^>]* open>\s*<summary[^>]*>Review</summary>")
         form["confirm"] = "yes"
@@ -156,7 +157,7 @@ class PolicyInboxTests(PortalCase):
         self.activity("adult")
         self.activity("adult")
         page = self.get(self.admin, INBOX).text
-        self.assertIn("1 policy alert", page)
+        self.assertIn('Domain alerts <span class="tag">1</span>', page)
         self.assertEqual(page.count('name="kind" value="policy"'), 1)
         self.assertIn("adult.test", page)
         self.assertIn("MORGAN STONE", page)
@@ -186,7 +187,7 @@ class PolicyInboxTests(PortalCase):
         self.assertIn("adult.test", history)
         self.assertNotIn('name="kind" value="policy"', history)
         self.activity("adult")
-        self.assertIn("1 policy alert", self.get(other, INBOX).text)
+        self.assertIn('id="policy-reviews"', self.get(other, INBOX).text)
 
     def test_alerts_link_and_bounded_batch_for_unassigned_downloads(self):
         self.assertIn("alerts", web.ADMIN_GROUPS["Alerts"])
@@ -195,14 +196,15 @@ class PolicyInboxTests(PortalCase):
         self.activity("gambling", assigned=False)
         with patch.object(inbox, "POLICY_BATCH", 1):
             page = self.get(self.admin, INBOX).text
-            self.assertIn("1+ policy alerts", page)
+            self.assertIn('Domain alerts <span class="tag">2</span>', page)
+            self.assertIn('aria-label="2 pending alerts"', page)
             self.assertIn("gambling.test", page)
             self.assertIn(CLIENT[2], page)
             self.assertIn("Unassigned", page)
             self.assertNotIn("adult.test", page)
             self.post(self.admin, REVIEW, INBOX + "?saved=1", **self.review_form(page))
             updated = self.get(self.admin, INBOX).text
-            self.assertIn("1 policy alert", updated)
+            self.assertIn('Domain alerts <span class="tag">1</span>', updated)
             self.assertIn("adult.test", updated)
             self.assertNotIn("gambling.test", updated)
 

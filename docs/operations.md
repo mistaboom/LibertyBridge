@@ -72,7 +72,14 @@ Check the management address before narrowing **Unmetered networks**. Add a cove
 
 ### Administrator inbox
 
-Open **Administration → Inbox** to see current issues. The badge counts groups. Every administrator shares the same queue. An open inbox checks for changes every 15 seconds when visible and idle. Use **Refresh** for an immediate check or when JavaScript is unavailable. The approval group previews the five oldest applicants and links to the full queue. Account alerts identify the person by full name, username and account number when available. Follow **View account** for the registration. Allowance warnings show the balance or overage and next reset. Rapid use shows the threshold, window, total, upload and download split, and last recorded minute. Worker alerts show the last reports from the meter and controller. Approving or denying the last request clears the group for everyone. Bridge faults stay visible until the workers report a healthy confirmed state. **Check bridge** links to the problem.
+Open **Administration → Inbox** to see the queue shared by all administrators. **Inbox** is the only menu item with a badge. It counts every outstanding item, including those beyond the previews. For example, three pending applications and two rapid-use warnings add five to the badge. One account can contribute to several cards.
+
+Expand a card to see individual items and their actions. You can keep several cards open. Opening or closing a card leaves its items pending. When the last item clears, the card disappears for everyone. The Inbox checks for changes every 15 seconds while visible and idle. Use **Refresh** for an immediate check or when JavaScript is unavailable.
+
+- **Check internet controls** keeps the fault and **Check bridge** shortcut visible. Expand the card for the last reports from the meter and controller. The fault clears when the workers confirm a healthy state.
+- **Account approvals** previews the five oldest applicants. Select **Review requests** for the [full queue](#reviewing-accounts) even when the card is closed. Account alerts show the full name, username and account number when available. **View account** opens the registration.
+- Expand **Password reset requests** to issue a setup code or dismiss a request. **Device conflicts** and **Domain alerts** keep the **Review network** and **View alert history** shortcuts visible even when closed.
+- **Rapid use** shows the threshold, time window, total, upload and download split, and last recorded minute. **Near limit** and **Allowance reached** show the balance or overage and next reset. Rapid use can appear alongside either allowance warning for the same account.
 
 **Monitor only** records usage while allowing internet access without sign-in. LibertyBridge does not enforce allowances in this mode. A historical unsupported frame count stays visible under **Live traffic this cycle**. Older versions did not record the last report time. New unsupported copies trigger a five-minute advisory there. See [monitoring](monitoring.md) for the distinction between service estimates and forwarded byte counts.
 
@@ -80,7 +87,7 @@ Open **Administration → Inbox** to see current issues. The badge counts groups
 
 Crew can choose **Set or reset password → Request a password reset** on the sign-in page and enter their username. The public reply is the same for an unknown username. Pending and active crew can have one open request each. A request leaves the password and access unchanged.
 
-In **Inbox**, check the person's ID and username in person before using **Help with password setup → Issue one-time setup code**. Give the ten-minute code directly to the verified applicant. Anyone can enter a username, so use **Dismiss request** if the person did not request help. Issuing a code here or through **Accounts** clears the request for everyone. On their device the applicant enters the username, code and new password. This signs out previous sessions and revokes previous device registrations. Administrator passwords stay separate from crew recovery.
+In **Inbox**, expand **Password reset requests**. Check the person's ID and username in person before using **Help with password setup → Issue one-time setup code**. Give the ten-minute code directly to the verified applicant. Anyone can enter a username, so use **Dismiss request** if the person did not request help. Issuing a code here or through **Accounts** clears the request for everyone. On their device the applicant enters the username, code and new password. This signs out previous sessions and revokes previous device registrations. Administrator passwords stay separate from crew recovery.
 
 #### Policy alerts
 
@@ -111,7 +118,7 @@ The monitor picks up saved rules between capture batches. Downloaded lists can t
 
 When alerts need attention, select **Review in Inbox** above the [policy table](policy-preview.png) to go straight to the unreviewed downloads. The card disappears when the queue is clear. With JavaScript enabled, Domain alerts and Overview check their review cards about every 10 seconds while the page is visible. Without JavaScript, reload to update the count.
 
-In **Inbox**, the most recent 25 unreviewed alert groups appear first. A download can show several policy names together. Review the matched lists, transfer evidence and associated full name, account and device. **Unassigned** shows the local address when there was no reliable account link. Embedded content and background activity can also trigger alerts. A match alone cannot establish what a person viewed.
+In **Inbox**, expand **Domain alerts** to review the 25 most recent unreviewed groups. The card shows the full count. Each group counts once, even when a download matches several policies. Review the matched lists, transfer evidence and associated full name, account and device. **Unassigned** shows the local address when there was no reliable account link. Embedded content and background activity can also trigger alerts. A match alone cannot establish what a person viewed.
 
 Select **Review** to open the confirmation. Enter an optional note of up to 500 characters, then choose **Mark reviewed for all admins**. **Cancel** leaves the alert pending. No password is required. This clears only the displayed activity for everyone. New activity reopens the alert, even in the same 15-minute group. Reviews leave access and usage unchanged.
 
@@ -119,7 +126,10 @@ Select **Review** to open the confirmation. Enter an optional note of up to 500 
 
 #### Usage warning settings
 
-Open **Alerts → Usage alerts** or follow **Usage alert settings** from the Inbox. Choose **On**, set the data threshold in GB and the time window in minutes, then choose **Save warning settings**. **Off** clears the rapid-use threshold and keeps the window. For near-limit warnings, leave the percentage blank to disable them. These settings apply to the shared Inbox for all administrators. Access and billing stay unchanged. If another administrator saved first, reload before retrying.
+Open **Alerts → Usage alerts** or expand a usage warning in **Inbox** and select **Usage alert settings** to jump to the relevant card. Each card saves independently. The settings apply to all administrators and leave access and billing unchanged. If another administrator changed the same card, reload the saved settings before retrying.
+
+- Under **Rapid use**, choose **On**, set the threshold in GB and the time window in minutes, then select **Save rapid use**. Saving **Off** clears the threshold and keeps the window.
+- Under **Allowance**, choose **On** for the near-limit warning, enter a whole percentage from 1 to 99, then select **Save allowance**. Saving **Off** clears the percentage. The warning at 100% stays on.
 
 | Warning | Default and range | What counts |
 | --- | --- | --- |
@@ -143,7 +153,7 @@ The appliance retains up to 20,000 domain groups and 20,000 usage alerts for up 
 
 Conflict warnings cover registered and manually requested MACs and infrastructure bypasses. They flag simultaneous IPv4 address or VLAN conflicts during one observation interval, a personal sign-in on an infrastructure address, or reassignment of a registered MAC to another account. A shared device, a server with several addresses or a lease change can explain a warning. An identical cloned connection may be indistinguishable. Verify the device and switch or access point before taking action.
 
-**Inbox** identifies the previous owner and current registrations by full name, username and account number. Follow the account links to check the details. If the owner has changed again, compare the owner at the time with the current registrations. Check the MAC, network, device name and connection status. A normal handoff on a shared laptop can trigger this warning.
+In **Inbox**, expand **Device conflicts** to see the previous owner and current registrations by full name, username and account number. Follow the account links to check the details. If the owner has changed again, compare the owner at the time with the current registrations. Check the MAC, network, device name and connection status. A normal handoff on a shared laptop can trigger this warning.
 
 - Choose **Keep current owner** or **Keep current registrations** when the handoff is correct. This clears the warning for everyone.
 - To disconnect a device, expand **Remove device**. When several registrations exist for the same MAC, choose the affected account and network or **All accounts on all networks**. Confirm the removal. A former owner who already lost the registration has nothing left to remove. If the registrations change before confirmation, refresh and review them again.
@@ -337,7 +347,7 @@ After **End patrol**, administrator credentials and console access continue. The
 
 **Administration** displays personal names in uppercase, including in the crew usage ranking, account reviews, policy alerts and signed agreement list. Usernames stay as shown at sign-in. **My usage** and signed PDFs keep the capitalization the person entered. Search by name in either case.
 
-The **Accounts** link shows the number waiting for approval. Select the banner above the table or **Review requests** on Overview to see only pending requests, oldest first. Choose **Review** to check the request number, signed PDF and possible matches. Verify the ID in person before approving. Approving or denying a request in this view keeps the queue open. **Show all** returns to the full list. Reviewing or clearing a filter leaves the keyboard closed until you tap a text field. The count and banner disappear when the queue is empty.
+The banner above the **Accounts** table shows the number waiting for approval. Select the banner or **Review requests** on Overview or in the Inbox to see only pending requests, oldest first. Choose **Review** to check the request number, signed PDF and possible matches. Verify the ID in person before approving. Approving or denying a request in this view keeps the queue open. **Show all** returns to the full list. Reviewing or clearing a filter leaves the keyboard closed until you tap a text field. The banner disappears when the queue is empty.
 
 Leave **Status → Pending** selected during enrollment. While visible, the page checks for changes every 10 seconds and keeps your filters, search, sort order and scroll position. An empty queue fills automatically. An unchanged queue skips usage calculations and page rendering. When approved accounts are visible, balances are checked about once per minute. Close an open review or editor to resume updates. Save any hidden edits or select **Discard hidden edits**. Without JavaScript, use **Review requests** and reload for new arrivals.
 

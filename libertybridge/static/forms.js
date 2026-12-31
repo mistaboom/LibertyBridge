@@ -12,6 +12,15 @@
     let timeout;
     let saving = false;
 
+    // A link from another page can point straight to a collapsed group.
+    function revealGroup() {
+        const target = document.getElementById(location.hash.slice(1));
+        const group = target?.closest("details[data-remember-open]");
+        if (group) group.open = true;
+    }
+    revealGroup();
+    window.addEventListener("hashchange", revealGroup);
+
     function notify(text) {
         clearTimeout(timeout);
         toast.textContent = text;
@@ -80,7 +89,8 @@
         return region.querySelector("[aria-busy], :active, [data-draft]") ||
             [...region.querySelectorAll(".form-result")].some(result => !result.closest("[hidden]")) ||
             region.querySelector(region.querySelector("[data-table]") ?
-                "[data-row]:not([hidden]) [data-expand][aria-expanded=true]" : "details[open]") ||
+                "[data-row]:not([hidden]) [data-expand][aria-expanded=true]" :
+                "details[open]:not([data-remember-open])") ||
             (region.contains(active) && !active.hasAttribute("data-poll-focus"));
     }
 
@@ -93,6 +103,23 @@
         next.focus({preventScroll: true});
         if (previous.selectionStart != null) {
             next.setSelectionRange(previous.selectionStart, previous.selectionEnd);
+        }
+    }
+
+    // Reading an expanded group doesn't pause polling. Only carry an unsent
+    // note across a sibling action if the exact observation is still pending.
+    function restoreGroups(previous, current) {
+        for (const group of previous.querySelectorAll("details[data-remember-open][open]")) {
+            const next = current.querySelector(`details[data-remember-open]#${CSS.escape(group.id)}`);
+            if (next) next.open = true;
+        }
+        for (const note of previous.querySelectorAll("textarea[data-review-note]")) {
+            if (!note.value || note.form.hasAttribute("aria-busy")) continue;
+            const next = current.querySelector(`textarea[data-review-note="${CSS.escape(note.dataset.reviewNote)}"]`);
+            if (next && next.form.elements.token.value === note.form.elements.token.value) {
+                next.value = note.value;
+                next.closest("details").open = note.closest("details").open;
+            }
         }
     }
 
@@ -139,6 +166,7 @@
             const {previous, current} = detail;
             if (background && previous.isEqualNode(current)) continue;
             if (previous.matches("details[open]")) current.open = true;
+            restoreGroups(previous, current);
             const focused = background && previous.contains(document.activeElement) && document.activeElement;
             previous.replaceWith(current);
             document.dispatchEvent(new CustomEvent("lb:updated", {detail}));
@@ -164,7 +192,7 @@
     // A newly verified browser can join an existing device while the dashboard is open.
     document.addEventListener("lb:refresh", event => {
         const region = event.target.closest("[data-refresh]");
-        if (!region || region.querySelector("details[open]")) return;
+        if (!region || region.querySelector("details[open]:not([data-remember-open])")) return;
         refresh(region, new URL(location.href), undefined, true).catch(() => {});
     });
 

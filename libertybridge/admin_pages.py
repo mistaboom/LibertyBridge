@@ -279,6 +279,7 @@ def context(db, req, ctx, section, portal_host):
         db, cfg, ctx["traffic"], len(pending), members, details=section == "inbox"
     )
     ctx["notices"] = notices
+    ctx["inbox_count"] = sum(item.count for item in notices)
     ctx["review"] = next(
         (item.review for item in notices if item.review and section in item.review.sections), None
     )
@@ -291,8 +292,8 @@ def context(db, req, ctx, section, portal_host):
     elif section == "alerts":
         _domain_alerts(db, ctx)
     elif section == "alerts/usage":
-        if "warning_form" not in ctx:
-            ctx["warning_form"] = usage_warnings.read(db).form()
+        if "warning_forms" not in ctx:
+            ctx["warning_forms"] = usage_warnings.read(db).cards()
     elif section == "alerts/history":
         current = (warning for notice in notices for warning in notice.details)
         ctx["alerts"] = alert_history(db, cfg, current)
