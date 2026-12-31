@@ -59,6 +59,22 @@ class CounterTests(unittest.TestCase):
         for forbidden in ("delete table", "delete set", "create set", "flush", " drop"):
             self.assertNotIn(forbidden, commands)
 
+    def test_each_frame_dispatches_after_its_own_exclusions_in_cutoff_order(self):
+        cutoff = int(LATER.timestamp())
+        rules = list(counters._filters(PORTS, (), CURRENT, NEXT, cutoff))
+        for tag in ("", "vlan", "8021ad"):
+            for protocol in ("ip", "ip6"):
+                frame = counters.frame_match(tag, protocol)
+                scoped = [rule for rule in rules if rule.startswith(frame + " ")]
+                self.assertEqual(sum("iifname" in r and r.endswith("return") for r in scoped), 4)
+                self.assertIn(f"meta time >= {cutoff}", scoped[-2])
+                self.assertNotIn("meta time", scoped[-1])
+                for rule, generation in zip(scoped[-2:], (NEXT, CURRENT)):
+                    self.assertIn(f'"inside" . "outside" : goto u_{generation}', rule)
+                    self.assertIn(f'"outside" . "inside" : goto d_{generation}', rule)
+        first_vlan = next(i for i, rule in enumerate(rules) if "vlan" in rule)
+        self.assertEqual(sum("vmap" in r for r in rules[:first_vlan]), 4)
+
     def test_tagged_and_native_cumulative_values_and_unattributed_fallback(self):
         chains, sets, rules = {}, {}, {}
         for direction in ("u", "d"):

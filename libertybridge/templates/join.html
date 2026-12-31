@@ -1,9 +1,10 @@
 {% extends "base.html" %}
+{% from "assets.html" import load %}
 {% from "feedback.html" import feedback %}
 {% from "identity.html" import identity_fields %}
 {% block title %}Create an account{% endblock %}
 
-{% block assets %}<script src="/static/signature.js" defer></script>{% endblock %}
+{% block assets %}{{load('signature.js')}}{% endblock %}
 {% block body %}
   <div class="narrow">
     <a class="back" href="/">← Back to sign-in</a>

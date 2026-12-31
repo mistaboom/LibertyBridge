@@ -30,15 +30,7 @@ function setupAllowance(panel) {
     const form = panel.querySelector("[data-allowance][novalidate]");
     if (!form) return;
     const {mode, amount} = form.elements;
-    function updateAmount() {
-        const custom = mode.value === "custom";
-        amount.closest("label").hidden = !custom;
-        amount.disabled = !custom;
-        amount.required = custom;
-    }
-    mode.addEventListener("change", updateAmount);
-    form.addEventListener("reset", () => queueMicrotask(updateAmount));
-    updateAmount();
+    requireWhen(mode, "custom", amount);
     setupRoleFields(form);
     form.noValidate = false;
 }

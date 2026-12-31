@@ -331,11 +331,14 @@ def allowance(cfg, account):
 
 
 def balance(db, cfg, account):
-    limit = allowance(cfg, account)
     t = totals(db, cfg, account["person"]) if account["person"] else {"up": 0, "down": 0}
-    return dict(
-        **t, used=t["up"] + t["down"], limit=limit, left=remaining(limit, t["up"], t["down"])
-    )
+    return balance_from_totals(cfg, account, t["up"], t["down"])
+
+
+def balance_from_totals(cfg, account, up, down):
+    """Apply the same allowance to a ledger query or an existing cycle summary."""
+    limit = allowance(cfg, account)
+    return dict(up=up, down=down, used=up + down, limit=limit, left=remaining(limit, up, down))
 
 
 def gigabytes(amount):
@@ -358,53 +361,52 @@ def day_ranges(zone_name, start, end):
             ranges.append((day.isoformat(), lower.isoformat(), upper.isoformat()))
             lower = upper
         day = tomorrow
-    values = ",".join(["(?,?,?)"] * len(ranges))
-    return f"WITH days(day,lo,hi) AS (VALUES {values}) ", tuple(x for row in ranges for x in row)
+    return tuple(ranges)
 
 
-def daily_query(db, cfg, sql, *params):
+def _period_query(db, ranges, sql, *params):
     # SQL is a fixed query from the caller. Keep all dates and keys parameterized.
-    prefix, boundaries = day_ranges(cfg["plan"].zone, cfg["start"], cfg["end"])
+    values = ",".join(["(?,?,?)"] * len(ranges))
+    prefix = f"WITH days(day,lo,hi) AS (VALUES {values}) "
+    boundaries = (x for row in ranges for x in row)
     return db.execute(prefix + sql, (*boundaries, *params))
 
 
-def device_totals(db, cfg, person):
-    """The dashboard only needs cycle totals for the device list."""
-    rows = db.execute(
-        """SELECT device, SUM(uploaded), SUM(downloaded) FROM usage
-           WHERE person=? AND stamp>=? AND stamp<? GROUP BY device""",
-        (person, cfg["start"], cfg["end"]),
+def daily_query(db, cfg, sql, *params):
+    return _period_query(db, day_ranges(cfg["plan"].zone, cfg["start"], cfg["end"]), sql, *params)
+
+
+def device_periods(db, person, ranges):
+    """Aggregate each [lo, hi) UTC interval across current and historical devices."""
+    return _period_query(
+        db,
+        ranges,
+        """SELECT day, device, sum(uploaded), sum(downloaded)
+           FROM days CROSS JOIN usage
+           WHERE person=? AND stamp>=lo AND stamp<hi GROUP BY day,device""",
+        person,
     )
-    return {device: up + down for device, up, down in rows}
+
+
+def device_totals(db, cfg, person):
+    """Read just the cycle totals when a caller does not need a pace graph."""
+    rows = device_periods(db, person, ((0, cfg["start"], cfg["end"]),))
+    return {device: up + down for _, device, up, down in rows}
 
 
 def breakdown(db, cfg, person):
     """Group in SQLite so the portal only materializes one row per day and device."""
     days = {}
     devices = {}
-    # The ledger key is (person,device,stamp). Enumerate even revoked devices
-    # with earlier usage, then seek into each time interval using that same key.
-    rows = daily_query(
-        db,
-        cfg,
-        """
-        , ids AS (SELECT DISTINCT device FROM usage WHERE person=?)
-        SELECT day, u.device, sum(uploaded), sum(downloaded)
-        FROM ids CROSS JOIN days CROSS JOIN usage u
-        WHERE u.person=? AND u.device=ids.device AND stamp>=lo AND stamp<hi
-        GROUP BY day,u.device ORDER BY day DESC
-        """,
-        person,
-        person,
-    )
-    for stamp, device, up, down in rows:
+    ranges = day_ranges(cfg["plan"].zone, cfg["start"], cfg["end"])
+    for stamp, device, up, down in device_periods(db, person, ranges):
         day = date.fromisoformat(stamp)
         entry = days.setdefault(day, {"up": 0, "down": 0, "total": 0})
         entry["up"] += up
         entry["down"] += down
         entry["total"] += up + down
         devices[device] = devices.get(device, 0) + up + down
-    return dict(days=days, devices=devices)
+    return dict(days=dict(sorted(days.items(), reverse=True)), devices=devices)
 
 
 def volume(n):

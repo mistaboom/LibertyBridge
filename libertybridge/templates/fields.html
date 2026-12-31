@@ -1,0 +1,17 @@
+{# A native control for short, fixed choices. The saved or retried value is
+   explicit so the same control can appear in an editor or a row template. #}
+{% macro select_field(label, name, options, selected, required=false, help='', row_value='') -%}
+  <label>{{label}}
+    <select name="{{name}}"{% if required %} required{% endif %}
+            {%- if help %} aria-describedby="{{help}}"{% endif %}
+            {%- if row_value %} data-row-value="{{row_value}}"{% endif %}>
+      {% for value, title in options %}
+        <option value="{{value}}"{% if selected == value %} selected{% endif %}>{{title}}</option>
+      {% endfor %}
+    </select>
+  </label>
+{%- endmacro %}
+
+{% macro toggle(label, name, selected, help) -%}
+  {{select_field(label, name, [('on', 'On'), ('off', 'Off')], selected, required=true, help=help)}}
+{%- endmacro %}

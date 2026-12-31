@@ -69,8 +69,10 @@ class Evidence:
 class DatagramEvidence:
     """Bound detector state independently from the QUIC transfer cache."""
 
-    def __init__(self, detectors):
+    def __init__(self, detectors, candidates=None, any_header_ports=()):
         self.detectors = detectors
+        self.candidates = candidates
+        self.any_header_ports = any_header_ports
         self.flows = OrderedDict()
 
     def clear(self):
@@ -87,6 +89,18 @@ class DatagramEvidence:
         """Return the detail and an optional token for provisional accounting."""
         flows = self.flows
         flow = flows.get(key)
+        detectors = self.detectors
+        # A detector with remembered state may need to invalidate it on a
+        # nonmatching packet. Always run the full chain for those flows.
+        if (
+            self.candidates is not None
+            and (flow is None or not flow.state)
+            and server not in self.any_header_ports
+            and 0 <= start < end <= len(frame)
+        ):
+            detectors = self.candidates[frame[start]]
+            if not detectors and flow is None:
+                return "unknown", None
         if flow is None or now - flow.seen > _IDLE:
             flow = flows[key] = Evidence()
             if len(flows) > _MAX_FLOWS:
@@ -95,7 +109,7 @@ class DatagramEvidence:
         flow.seen = now
         flow.down = down
         flow.start = None
-        for detect in self.detectors:
+        for detect in detectors:
             label = detect(flow, frame, start, end, server, down, now)
             if label:
                 return label, flow.start[1] if flow.start and flow.start[0] == label else None

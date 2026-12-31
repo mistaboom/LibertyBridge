@@ -8,6 +8,9 @@ import struct
 
 from .datagram_evidence import turn_channel
 
+# DTLS, TURN ChannelData and RTP / RTCP version 2.
+FIRST_BYTES = {*range(20, 24), *range(64, 80), *range(128, 192)}
+
 LABELS = {
     "proto_rtp": "Real-time media (RTP/SRTP)",
     "proto_rtcp": "Media control (RTCP)",

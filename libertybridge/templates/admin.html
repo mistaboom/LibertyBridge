@@ -1,21 +1,22 @@
 {% extends "base.html" %}
-{% from "sections.html" import page_heading %}
+{% from "assets.html" import load, usage %}
+{% from "sections.html" import page_heading, pending_count %}
 {% block title %}{{heading}} · Administration{% endblock %}
 {% block assets %}
-<link rel="stylesheet" href="/static/admin.css">
-{% if scope in ('people', 'network', 'alerts', 'alerts/history', 'agreement') %}
-  <link rel="stylesheet" href="/static/table.css">
-  {% if scope == 'people' %}<script src="/static/accounts.js" defer></script>{% endif %}
-  <script src="/static/table.js" defer></script>
-{% endif %}
-{% if scope == 'plan' %}<script src="/static/calculator.js" defer></script>{% endif %}
-{% if scope == 'overview' %}
-  <link rel="stylesheet" href="/static/pace.css">
-  <link rel="stylesheet" href="/static/usage_ranking.css">
-  <script src="/static/pace.js" defer></script>
-{% endif %}
-{% if scope == 'status' %}<script src="/static/updates.js" defer></script>{% endif %}
-{% if scope == 'alerts' %}<script src="/static/policies.js" defer></script>{% endif %}
+  {{load('admin.css')}}
+  {% if scope in ('people', 'network', 'alerts', 'alerts/history', 'agreement') %}
+    {{load('table.css')}}
+    {% if scope == 'people' %}{{load('accounts.css', 'accounts.js')}}{% endif %}
+    {% if scope == 'alerts' %}{{load('policies.css', 'policies.js')}}{% endif %}
+    {{load('table.js')}}
+  {% elif scope == 'plan' %}
+    {{load('calculator.js')}}
+  {% elif scope == 'overview' %}
+    {{usage()}}
+    {{load('usage_ranking.css')}}
+  {% elif scope == 'status' %}
+    {{load('updates.js')}}
+  {% endif %}
 {% endblock %}
 {% block body %}
 <div class="admin-layout">
@@ -28,7 +29,7 @@
         {% for key, label in pages.items() %}
         <a href="{{paths[key]}}"{% if key==scope %} aria-current="page"{% endif %}>
           {{label}}
-          {% if key=='inbox' and inbox_count %}<span class="pending-count" aria-label="{{inbox_count}} pending alert{{'s' if inbox_count != 1 else ''}}">{{inbox_count}}</span>{% endif %}
+          {% if key=='inbox' %}{{pending_count(inbox_count)}}{% endif %}
         </a>
         {% endfor %}
       </div>

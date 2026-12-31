@@ -1,8 +1,10 @@
 {% extends "base.html" %}
+{% from "assets.html" import load %}
 {% from "feedback.html" import feedback %}
 {% from "identity.html" import login_fields %}
 {% from "sections.html" import disclosure %}
 
+{% block assets %}{{load('home.css')}}{% endblock %}
 {% block body %}
   <div class="hero">
     <section class="art">

@@ -24,6 +24,17 @@ _PROMPT_MARK = "0x4c424350"
 _MODES = ("monitor", "quota", "block")
 # Two missed three-second reconciliations leave no grants in the kernel.
 LEASE_SECONDS = 7
+FRAME_TAGS = ("", "vlan", "8021ad")
+
+
+def frame_match(tag, protocol):
+    """Select the actual payload, including a tag delivered as NIC metadata."""
+    return f"ether type {tag} vlan type {protocol}" if tag else f"ether type {protocol}"
+
+
+def attachment_key(tagged, protocol, field):
+    """Use identical VLAN, client MAC and address keys for grants and counters."""
+    return ("vlan id . " if tagged else "") + f"ether {field} . {protocol} {field}"
 
 
 @dataclass(frozen=True)
@@ -158,9 +169,9 @@ def _sets(allowed, bypass):
     for tagged in (False, True):
         for version in (4, 6):
             name = ("tagged" if tagged else "native") + str(version)
-            prefix = "vlan id . " if tagged else ""
             field = "ip" if version == 4 else "ip6"
-            lines.append(f"set {name} {{ typeof {prefix}ether saddr . {field} saddr; }}")
+            key = attachment_key(tagged, field, "saddr")
+            lines.append(f"set {name} {{ typeof {key}; }}")
             if keys := groups.get((tagged, version)):
                 entries.append((name, sorted(keys)))
     return lines, entries
@@ -170,16 +181,20 @@ def _direction(mode, upload):
     """Compare only the remote endpoint to LAN prefixes. Scope grants to the client."""
     local, remote = ("saddr", "daddr") if upload else ("daddr", "saddr")
     rules = []
-    for tag in ("", "vlan", "8021ad"):
+    for tag in FRAME_TAGS:
         if tag:
             rules.append(f"ether type {tag} vlan type {{ vlan, 8021ad }} drop")
         for version, proto, multicast in (
             (4, "ip", "{ 224.0.0.0/4, 255.255.255.255 }"),
             (6, "ip6", "ff00::/8"),
         ):
-            # Explicitly select the inner protocol even when the NIC delivered
-            # the 802.1Q header as metadata. Never apply a native grant to a trunk.
-            match = (f"ether type {tag} vlan type " if tag else "ether type ") + proto
+            match = frame_match(tag, proto)
+            if mode == "quota":
+                # A current grant already permits local and external traffic.
+                # Require the same live lease as the infrastructure path.
+                name = ("tagged" if tag else "native") + str(version)
+                key = attachment_key(bool(tag), proto, local)
+                rules.append(f"{match} iifname @lease {key} @{name} accept")
             rules.append(f"{match} {proto} daddr {multicast} accept")
             rules.append(f"{match} {proto} {remote} @local{version} accept")
             if version == 4:
@@ -193,9 +208,6 @@ def _direction(mode, upload):
             if mode == "quota":
                 rules.append(f"{match} iifname != @lease drop")
                 rules.append(f"{match} ether {local} @exempt accept")
-                name = ("tagged" if tag else "native") + str(version)
-                key = ("vlan id . " if tag else "") + f"ether {local} . {proto} {local}"
-                rules.append(f"{match} {key} @{name} accept")
             rules.append(f"{match} drop")
     return rules
 
@@ -223,12 +235,9 @@ def _prompts(lan, networks, prompt):
         "ether saddr @exempt return",
     ]
     for tag, mark in [("", _PROMPT_MARK), *((t, m) for t, _, m, _ in portal_vlan.TAGS)]:
-        frame = f"ether type {tag} vlan type ip" if tag else "ether type ip"
-        grant = (
-            "vlan id . ether saddr . ip saddr @tagged4"
-            if tag
-            else "ether saddr . ip saddr @native4"
-        )
+        frame = frame_match(tag, "ip")
+        key = attachment_key(bool(tag), "ip", "saddr")
+        grant = f"{key} @{'tagged' if tag else 'native'}4"
         # Save the original TCI on LAN ingress. Only the copy sent to the
         # local IP stack is converted to a priority frame (VID zero).
         strip = "vlan id set 0 " if tag else ""

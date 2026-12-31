@@ -7,10 +7,13 @@ function setupPace(card) {
   const cursor = plot.querySelector(".pace-cursor");
   const actual = plot.querySelector(".pace-used");
   const expected = plot.querySelector(".pace-expected");
-  let position = last;
+  const positions = rows.map(row => Number(row.x));
+  let position = -1;
 
   function show(index, hidden = false) {
-    position = Math.max(0, Math.min(last, index));
+    const next = Math.max(0, Math.min(last, index));
+    if (position === next && tip.hidden === hidden) return;
+    position = next;
     const {x, y, guide, label, used, target, delta} = rows[position];
     cursor.setAttribute("x1", x + "%");
     cursor.setAttribute("x2", x + "%");
@@ -38,8 +41,8 @@ function setupPace(card) {
   function select(event) {
     const box = plot.getBoundingClientRect();
     const pct = (event.clientX - box.left) * 100 / box.width;
-    const distance = i => Math.abs(Number(rows[i].x) - pct);
-    show(rows.reduce((best, _, i) => distance(i) <= distance(best) ? i : best, 0));
+    const distance = i => Math.abs(positions[i] - pct);
+    show(positions.reduce((best, _, i) => distance(i) <= distance(best) ? i : best, 0));
   }
   plot.addEventListener("pointermove", select);
   plot.addEventListener("pointerdown", select);

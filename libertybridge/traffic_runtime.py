@@ -25,7 +25,7 @@ from . import (
     traffic_rules,
 )
 from .network import canonical_mac
-from .observe import Observer
+from .capture_pool import ParallelObserver
 from .portal import portal_address
 
 LOG = logging.getLogger("libertybridge.traffic")
@@ -109,8 +109,12 @@ def _log_frame_details(source):
         LOG.info("Unsupported frame details since last report: %s", details)
 
 
+def _changed_watches(before, after):
+    return {mac for mac, registration in after.items() if before.get(mac) != registration}
+
+
 def _observe_ports(ports, stop):
-    from . import inbox, policies, policy_index
+    from . import domain_names, inbox, policies, policy_index, providers
 
     with state.database() as db:
         cfg = state.config(db)
@@ -123,23 +127,31 @@ def _observe_ports(ports, stop):
         watch_macs = inbox.watch_macs(db, watched, bypass).union(approved)
         configured = policies.read(db)
         revision = policies.revision(db)
+    # Avoid first-packet file and decompression stalls. Forked readers inherit
+    # the same read-only data as the supervisor.
+    providers.prepare()
+    domain_names._public()
     index = policy_index.Index(configured)
     next_check = time.monotonic() + 60
-    source = Observer(
+    prior_owners = {}
+    changed_watches = set()
+    readers = int(os.environ.get("LB_INSPECTION_WORKERS", "1"))
+    source = ParallelObserver(
+        readers,
         ports.lan,
         ports.address,
-        router=ports.router,
-        local_macs=(*ports.macs, ports.bridge_mac),
-        buffered=True,
-        policy_match=index.match,
+        ports.router,
+        (*ports.macs, ports.bridge_mac),
+        index=index,
     )
+    LOG.info("Using %d packet inspection reader(s)", readers)
     last_log = last_drops = last_bad = uploaded = downloaded = 0
     LOG.info("Metering started. Policy matches stay in the restricted local event log.")
     try:
         while not stop.is_set():
             delay = _poll_delay(datetime.now(UTC), datetime.fromisoformat(cfg["end"]), checkpoint)
             source.watch_macs = watch_macs
-            intervals = source.poll_billing(networks, delay)
+            intervals = source.poll_billing(networks, delay, changed=changed_watches)
             captured_at = int(time.time())
             # Packet sockets follow interface indices, not names or MACs. A
             # re-enumerated adapter can otherwise look like an idle network.
@@ -163,6 +175,7 @@ def _observe_ports(ports, stop):
                     owners,
                     policy_match=index.match,
                     same_patrol=same_patrol,
+                    prior_owners=prior_owners,
                 )
                 new_unsupported = source.unsupported - last_bad
                 db.execute(
@@ -197,13 +210,18 @@ def _observe_ports(ports, stop):
                 finally:
                     db.execute("RELEASE discovery")
                 inbox.observe(db, source.attachments, watch_macs, networks)
+                old_manual, old_approved = watched, approved
                 watched = manual_devices.match(
                     db, watched, source.attachments, networks, bypass, pending=pending
                 )
                 approved = approval_devices.match(
                     db, approved, source.attachments, networks, bypass, pending=pending, cfg=fresh
                 )
+                changed_watches = _changed_watches(old_manual, watched) | _changed_watches(
+                    old_approved, approved
+                )
                 watch_macs = inbox.watch_macs(db, watched, bypass).union(approved)
+                prior_owners = owners
                 owners = traffic.bindings(db, fresh, networks, bypass)
                 cfg = fresh
                 current = policies.revision(db)
@@ -213,6 +231,7 @@ def _observe_ports(ports, stop):
             if reload_lists:
                 # Keep file checks and index loading outside the meter commit.
                 index.refresh(configured)
+                source.refresh(configured)
                 revision = current
                 next_check = time.monotonic() + 60
             last_drops, last_bad = source.drops, source.unsupported
@@ -227,9 +246,11 @@ def _observe_ports(ports, stop):
                         f" {key}={n}" for key, n in sorted(source.unsupported_reasons.items())
                     )
                 LOG.info(
-                    "Classified packet copies since start: up=%d down=%d capture_drops=%d unsupported=%d%s",
+                    "Classified packet copies since start: up=%d down=%d inspected=%s "
+                    "capture_drops=%d unsupported=%d%s",
                     uploaded,
                     downloaded,
+                    source.packets,
                     last_drops,
                     last_bad,
                     reasons,

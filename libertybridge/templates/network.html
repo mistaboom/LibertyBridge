@@ -1,7 +1,8 @@
+{% from "fields.html" import select_field %}
 {% from "identity.html" import confirm_operator %}
-{% from 'sections.html' import disclosure %}
+{% from "sections.html" import disclosure, reading %}
 {% from 'feedback.html' import feedback %}
-{% from 'traffic_status.html' import portal_status with context %}
+{% from 'traffic_panels.html' import portal_status with context %}
 {% if applied %}
   <p data-saved-banner role="status" class="notice success">Network files verified. Static DNS changes apply immediately. IP and gateway changes take effect at the next boot.</p>
 {% endif %}
@@ -14,13 +15,7 @@
   <form method="post" class="stack" action="/admin/captive-portal#captive-portal" data-saved="Captive portal settings saved">
     {{csrf()}}
     <input type="hidden" name="previous" value="{{portal.mode}}"{% if portal_stale|default(false) %} disabled{% endif %}>
-    <label>Automatic sign-in prompts
-      <select name="mode">
-        {% for key, label in portal_modes.items() %}
-          <option value="{{key}}"{% if key==portal_mode|default(portal.mode) %} selected{% endif %}>{{label}}</option>
-        {% endfor %}
-      </select>
-    </label>
+    {{select_field('Automatic sign-in prompts', 'mode', portal_modes.items(), portal_mode|default(portal.mode))}}
     {% if portal_stale|default(false) %}
       <a href="/admin/network?portal=1#captive-portal">Reload saved settings</a>
     {% else %}
@@ -46,12 +41,8 @@
       {{csrf()}}
       {% set choice = address_choice|default(traffic.hardware_only|int|string) %}
       <input type="hidden" name="previous" value="{{traffic.hardware_only|int}}"{% if address_stale|default(false) %} disabled{% endif %}>
-      <label>In quota mode
-        <select name="hardware_only">
-          <option value="1" {% if choice == '1' %}selected{% endif %}>Require hardware address</option>
-          <option value="0" {% if choice == '0' %}selected{% endif %}>Allow private addresses</option>
-        </select>
-      </label>
+      {{select_field('In quota mode', 'hardware_only',
+                     [('1', 'Require hardware address'), ('0', 'Allow private addresses')], choice)}}
       {% if address_stale|default(false) %}
         <a href="/admin/network#address-policy">Reload saved settings</a>
       {% else %}
@@ -68,9 +59,9 @@
 {% macro settings_summary(title, config) %}
   <div class="stack">
     <h3>{{title}}</h3>
-    <div class="line">Address at boot <b>{{(config.address ~ '/' ~ config.prefix) if config.mode=='static' else 'DHCP'}}</b></div>
-    <div class="line">Gateway <b>{{config.gateway or 'Automatic or unset'}}</b></div>
-    <div class="line">DNS <b>{{config.nameservers|join(', ') or 'System managed'}}</b></div>
+    {{reading('Address at boot', (config.address ~ '/' ~ config.prefix) if config.mode=='static' else 'DHCP')}}
+    {{reading('Gateway', config.gateway or 'Automatic or unset')}}
+    {{reading('DNS', config.nameservers|join(', ') or 'System managed')}}
   </div>
 {% endmacro %}
 

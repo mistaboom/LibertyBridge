@@ -3,7 +3,6 @@
 from . import accounts, admins, identity, state
 from .identity import check
 
-_NAMES = ("first_name", "middle_name", "last_name")
 _FIELDS = (
     "id",
     "status",
@@ -12,7 +11,7 @@ _FIELDS = (
     "administrator",
     "quota_mode",
     "custom_bytes",
-    *_NAMES,
+    *identity.NAME_FIELDS,
 )
 _STALE = "The account changed. Refresh Accounts and review it again."
 
@@ -44,7 +43,7 @@ def _rename(db, account, profile):
 def _edit(db, account, operator, form, confirm):
     check(form.get("revision") == revision(account), _STALE, 409)
     username = account["username"]
-    renamed = any(form.get(key, "") != account[key] for key in _NAMES)
+    renamed = any(form.get(key, "") != account[key] for key in identity.NAME_FIELDS)
     # A quota-only edit must still work for names saved before stricter validation.
     profile = identity.registration(dict(form, username=username), existing_identity=not renamed)
     mode, value = accounts.quota(form)

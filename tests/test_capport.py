@@ -161,9 +161,10 @@ class CapportTests(unittest.TestCase):
                 "INSERT INTO traffic_links VALUES(?,?,?,?)",
                 [(1, 7, MAC, CLIENT[0]), (2, 7, OTHER, "10.1.0.9")],
             )
-        with patch.object(grants, "eligible_device", wraps=grants.eligible_device) as query:
+        with patch.object(grants, "eligible_links", wraps=grants.eligible_links) as query:
             self.check(blocked=False)
             self.assertEqual(query.call_count, 1)
+            self.assertEqual(query.call_args.args[-1], (7, MAC, CLIENT[0]))
         with state.database(write=True) as db:
             portal_peers.record(db, {CLIENT: (8, MAC)})
         self.check()

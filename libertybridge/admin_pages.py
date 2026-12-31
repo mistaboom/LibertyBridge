@@ -75,16 +75,8 @@ def review_filter(value):
     return value if value in ("pending", "duplicates") else ""
 
 
-def directory_revision(db, cfg, members):
+def directory_revision(cfg, members, signed):
     """Detect roster, allowance and signature changes without scanning usage or reading PDFs."""
-    signed = [
-        tuple(row)
-        for row in db.execute(
-            """SELECT account,version FROM acceptance JOIN crew_accounts ON id=account
-               WHERE patrol=? ORDER BY account,version""",
-            (cfg["patrol"],),
-        )
-    ]
     return state.digest(
         repr((cfg["patrol"], cfg["start"], cfg["plan"], cfg["terms"]["version"], members, signed))
     )
@@ -101,22 +93,29 @@ def _directory(db, req, ctx):
     enabled = {a["username"] for a in admins.directory(db) if a["enabled"]}
     for member in members:
         member["management_enabled"] = member["administrator"] in enabled
-    revision = directory_revision(db, cfg, members)
+    versions = accounts.signature_versions(db, cfg)
+    revision = directory_revision(cfg, members, versions)
     if req.headers.get("x-directory-revision") == revision:
         # Most polls, including the Pending queue, need no ledger reads.
         balances = req.headers.get("x-balance-revision")
-        if not balances or balances == balance_revision(accounts.cycle_usage(db, cfg)):
+        if not balances:
             return False
+    else:
+        balances = None
+    used = accounts.cycle_usage(db, cfg)
+    current = balance_revision(used)
+    if current == balances:
+        return False
     for member in members:
         member["revision"] = account_editor.revision(member)
-    matches = accounts.directory_details(db, cfg, members)
+    matches = accounts.directory_details(db, cfg, members, versions=versions, used=used)
     # Review links also work without client-side filtering.
     reviewing = review_filter(query.get("status"))
     ctx.update(
         reviewing=reviewing,
         matches=matches,
         directory_revision=revision,
-        balance_revision=balance_revision({a["id"]: a["balance"]["used"] for a in members}),
+        balance_revision=current,
         expanded_account=ctx.get("edit_id") or ctx.get("delete_id", query.get("account", "")),
     )
     if reviewing:
@@ -246,12 +245,8 @@ def _patrol(db, ctx):
     )
 
 
-def context(db, req, ctx, section, portal_host):
-    """Populate page content and shared navigation, or return None for an unchanged poll."""
-    check(section in ADMIN_PAGES, "Page not found.", 404)
-    cfg = ctx["cfg"]
-    query = req.query_params
-    members = [
+def _roster(db, cfg):
+    return [
         dict(a)
         for a in db.execute(
             """SELECT id,first_name,middle_name,last_name,full_name,username,person,name_key,
@@ -260,26 +255,36 @@ def context(db, req, ctx, section, portal_host):
             (cfg["patrol"],),
         )
     ]
-    pending = [a for a in members if a["status"] == "pending"]
+
+
+def context(db, req, ctx, section, portal_host):
+    """Populate page content and shared navigation, or return None for an unchanged poll."""
+    check(section in ADMIN_PAGES, "Page not found.", 404)
+    cfg = ctx["cfg"]
+    query = req.query_params
     ctx.update(
-        members=members,
-        pending=pending,
         scope=section,
         groups=ADMIN_GROUPS,
         paths=MODE_PAGES,
         heading=ADMIN_PAGES[section],
         saved=query.get("saved") == "1",
     )
-    # Both pages populate balances used by the Inbox. Avoid reading usage twice.
-    if section == "people" and not _directory(db, req, ctx):
-        return None
-    if section == "overview":
-        _overview(db, query, ctx)
-    notices = inbox.notices(
-        db, cfg, ctx["traffic"], len(pending), members, details=section == "inbox"
-    )
+    if section in ("people", "overview", "inbox"):
+        members = _roster(db, cfg)
+        pending = [a for a in members if a["status"] == "pending"]
+        ctx.update(members=members, pending=pending)
+        # Reuse directory and overview balances in the Inbox.
+        if section == "people" and not _directory(db, req, ctx):
+            return None
+        if section == "overview":
+            _overview(db, query, ctx)
+        notices = inbox.notices(
+            db, cfg, ctx["traffic"], len(pending), members, details=section == "inbox"
+        )
+    else:
+        notices = inbox.summary(db, cfg, ctx["traffic"])
     ctx["notices"] = notices
-    ctx["inbox_count"] = sum(item.count for item in notices)
+    ctx["inbox_count"] = inbox.count(notices)
     ctx["review"] = next(
         (item.review for item in notices if item.review and section in item.review.sections), None
     )

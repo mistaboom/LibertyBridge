@@ -8,11 +8,13 @@ import base64
 import hashlib
 import re
 from functools import lru_cache
+from struct import Struct
 
 _UNKNOWN = ("unknown", "")
 _LABEL = re.compile(rb"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 _CATEGORIES = ("adult", "gambling")
 _WIDTH = 13  # 96-bit SHA-256 prefix followed by one category byte.
+_KEY = Struct(f"{_WIDTH - 1}s")
 _MAX_LABELS = 6
 
 # Conservatively exclude both shared platforms and their hosted subdomains.
@@ -71,20 +73,29 @@ def _snapshot():
     return base64.b64decode(ENCODED)
 
 
-def _find(data, name):
-    key = _digest(name)
-    begin, end = 0, len(data) // _WIDTH
+def find_digest(data, key, stride=_KEY.size):
+    """Return the exact byte offset in a sorted plain or category-tagged index."""
+    begin, end = 0, len(data) // stride
     while begin < end:
         mid = (begin + end) // 2
-        offset = mid * _WIDTH
-        candidate = data[offset : offset + _WIDTH - 1]
+        offset = mid * stride
+        candidate = _KEY.unpack_from(data, offset)[0]
         if candidate == key:
-            return _CATEGORIES[data[offset + _WIDTH - 1]]
+            return offset
         if candidate < key:
             begin = mid + 1
         else:
             end = mid
-    return ""
+    return None
+
+
+def category(data, key):
+    offset = find_digest(data, key, _WIDTH)
+    return "" if offset is None else _CATEGORIES[data[offset + _KEY.size]]
+
+
+def _find(data, name):
+    return category(data, _digest(name))
 
 
 def match(host: bytes, data: bytes | None = None) -> tuple[str, str]:

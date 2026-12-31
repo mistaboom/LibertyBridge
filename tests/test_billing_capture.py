@@ -177,6 +177,38 @@ class CaptureBillingTests(unittest.TestCase):
         self.assertEqual(list(new.readings.values()), [[40 + len(data), 0]])
         self.assertEqual(next(iter(new.readings))[-1], "youtube")
 
+    def test_owner_change_during_write_cannot_inherit_prefetched_sites_or_alerts(self):
+        def sample(domain, offset, *, prefetched):
+            return observe.Interval(
+                self.cutoff + timedelta(seconds=offset),
+                {(*DEVICE, "site"): (0, 10)},
+                {(DEVICE, "adult", "tls", domain): 66_000},
+                {(DEVICE, domain): (0, 10)},
+                prefetched=prefetched,
+            )
+
+        prior = {DEVICE: (1, {"account": 2, "person": 2})}
+        live_meter.record_evidence(
+            self.db,
+            self.new,
+            (sample("example.com", 1, prefetched=True), sample("example.org", 2, prefetched=False)),
+            *self.policy,
+            self.owners,
+            prior_owners=prior,
+            policy_match=lambda name: ("adult", name.decode()),
+            same_patrol=True,
+        )
+        self.assertEqual(
+            dict(self.db.execute("SELECT site,account FROM policy_events")),
+            {"example.com": None, "example.org": 1},
+        )
+        self.assertEqual(
+            dict(self.db.execute("SELECT domain,device FROM site_estimates")), {"example.org": 1}
+        )
+        self.assertEqual(
+            self.db.execute("SELECT sum(downloaded) FROM service_estimates").fetchone()[0], 20
+        )
+
     def test_previous_cycle_delivery_preserves_current_indexes_and_site_detail(self):
         old = self.cutoff - timedelta(seconds=1)
         key = (*DEVICE, "site")
@@ -303,3 +335,42 @@ class CaptureBillingTests(unittest.TestCase):
         )
         self.assertEqual(state.totals(self.db, self.new, 1), {"up": 6, "down": 94})
         self.assertFalse(list(traffic.allowed(self.db, self.new, *self.policy)))
+
+    def test_detail_insert_failure_preserves_usage_and_never_reuses_failed_labels(self):
+        # Exercise both a new usage row and an existing hourly anchor. Site
+        # details can have been written before the service insert fails.
+        batch = observe.Interval(
+            self.cutoff,
+            {(*DEVICE, "site"): (2, 30)},
+            sites={(DEVICE, "example.org"): (2, 30)},
+        )
+        self.db.execute("""CREATE TEMP TRIGGER missing BEFORE INSERT ON service_usage
+                           BEGIN SELECT RAISE(ABORT,'unavailable'); END""")
+        for amount in (30, 60):
+            with self.assertLogs(kernel_meter.LOG, "WARNING"):
+                self.save((batch,), current={DEVICE: (amount // 15, amount)})
+            self.assertEqual(
+                state.totals(self.db, self.new, 1), {"up": amount // 15, "down": amount}
+            )
+            for table in ("service_usage", "service_estimates", "site_estimates", "personal_sites"):
+                self.assertIsNone(self.db.execute(f"SELECT 1 FROM {table}").fetchone())
+        self.db.execute("DROP TRIGGER missing")
+        self.save((), current={DEVICE: (6, 90)})
+        self.save((batch,), current={DEVICE: (8, 120)})
+        self.save(())  # Retrying this checkpoint must not bill twice.
+        info = traffic.status(self.db, self.new, totals=True)
+        self.assertEqual((info["observed"], info["classified"]), (128, 32))
+        self.assertEqual(state.totals(self.db, self.new, 1), {"up": 8, "down": 120})
+        self.assertFalse(list(traffic.allowed(self.db, self.new, *self.policy)))
+
+    def test_invalid_label_allocation_cannot_shift_or_erase_counter_bytes(self):
+        for i, result in enumerate(
+            ({}, {(*GUEST, "site"): (1, 3)}, {(*DEVICE, "steam"): (3, 1)}), 1
+        ):
+            with (
+                patch.object(kernel_meter.service_estimates, "reconcile", return_value=result),
+                self.assertLogs(kernel_meter.LOG, "WARNING"),
+            ):
+                self.save((), current={DEVICE: (i, 3 * i)})
+        self.assertEqual(state.totals(self.db, self.new, 1), {"up": 3, "down": 9})
+        self.assertEqual(traffic.status(self.db, self.new, totals=True)["unidentified"], 12)

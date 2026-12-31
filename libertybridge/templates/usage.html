@@ -1,4 +1,4 @@
-{% from "sections.html" import disclosure %}
+{% from "sections.html" import disclosure, reading %}
 {% from "ranking.html" import ranking %}
 <section class="panel balance" aria-labelledby="balance-title">
   <div>
@@ -11,8 +11,8 @@
     {% if balance.left==0 %}<strong class="warning">Allowance exhausted</strong>{% endif %}
   </div>
   <div>
-    <div class="line">Downloads <b>{{balance.down|volume}}</b></div>
-    <div class="line">Uploads <b>{{balance.up|volume}}</b></div>
+    {{reading('Downloads', balance.down|volume)}}
+    {{reading('Uploads', balance.up|volume)}}
     <small>Resets {{cfg.end|date(plan.zone)}}</small>
   </div>
 </section>

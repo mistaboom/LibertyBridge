@@ -20,6 +20,7 @@ from types import MappingProxyType
 from . import traffic_rules
 from .network import canonical_mac, local_prefixes
 from .portal_vlan import interface
+from .traffic_rules import FRAME_TAGS, attachment_key, frame_match
 
 TABLE = "libertybridge_accounting"
 _OWNER = "LibertyBridge accounting v1"
@@ -27,7 +28,6 @@ _FAMILY = f"bridge {TABLE}"
 _LIMIT = 4096  # per direction, address family and native/tagged group
 _GRACE = 300  # seconds for the ledger to collect the final, inactive snapshot
 _MAX_GROUPS = 8
-_TAGS = ("", "vlan", "8021ad")
 _PROTOCOLS = {4: "ip", 6: "ip6"}
 _SKIP = {
     4: ("0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/3"),
@@ -60,10 +60,6 @@ def _set_names(generation):
                 yield direction, v, tagged, f"{direction}{v}{'t' if tagged else 'n'}_{generation}"
 
 
-def _frame(tag, protocol):
-    return f"ether type {tag} vlan type {protocol}" if tag else f"ether type {protocol}"
-
-
 def _new(generation, start):
     """A failed dynamic update skips the rest of its rule, including return.
 
@@ -76,13 +72,13 @@ def _new(generation, start):
         chain = f"{direction}_{generation}"
         protocol = _PROTOCOLS[v]
         field = "saddr" if direction == "u" else "daddr"
-        key = ("vlan id . " if tagged else "") + f"ether {field} . {protocol} {field}"
+        key = attachment_key(tagged, protocol, field)
         yield (
             f"create set {_FAMILY} {name} {{ typeof {key}; flags dynamic; "
             f"counter; size {_LIMIT}; }}"
         )
-        for tag in _TAGS[1:] if tagged else _TAGS[:1]:
-            match = f"add rule {_FAMILY} {chain} {_frame(tag, protocol)}"
+        for tag in FRAME_TAGS[1:] if tagged else FRAME_TAGS[:1]:
+            match = f"add rule {_FAMILY} {chain} {frame_match(tag, protocol)}"
             yield f"{match} update @{name} {{ {key} }} return"
             yield f"{match} counter return"
 
@@ -98,7 +94,7 @@ def _cidrs(addresses):
     return "{ " + ", ".join(map(str, collapse_addresses(addresses))) + " }"
 
 
-def _filters(ports, networks):
+def _filters(ports, networks, current, following, cutoff):
     """Match only forwarded unicast traffic. The access gate runs at priority 0."""
     lan, router = interface(ports.lan), interface(ports.router)
     if lan == router:
@@ -110,35 +106,44 @@ def _filters(ports, networks):
     for field in ("saddr", "daddr"):
         yield f"ether {field} & {group_bit} != {zero} return"
         yield f"ether {field} {{ {', '.join(sorted(macs))} }} return"
-    for v, protocol in _PROTOCOLS.items():
+
+    # A two-port verdict map selects the direction and also verifies both
+    # bridge ports. Always test the kernel clock before the default bank.
+    def directions(bank):
+        return (
+            f'iifname . oifname vmap {{ "{lan}" . "{router}" : goto u_{bank}, '
+            f'"{router}" . "{lan}" : goto d_{bank} }}'
+        )
+
+    prefixes = {}
+    for v in _PROTOCOLS:
         skip = list(map(ip_network, _SKIP[v]))
         local = skip + list(local_prefixes(v, networks))
         client = skip + ([ip_network(ports.address)] if v == 4 else [])
-        for tag in _TAGS:
-            frame = _frame(tag, protocol)
-            if tag:
-                yield f"{frame} vlan id 4095 return"
+        prefixes[v] = _cidrs(client), _cidrs(local)
+    # Dispatch as soon as the exclusions for this frame have been checked.
+    # Native IP no longer traverses either VLAN protocol's address checks.
+    for tag in FRAME_TAGS:
+        if tag:
+            yield f"ether type {tag} vlan id 4095 return"
+        for v, protocol in _PROTOCOLS.items():
+            frame = frame_match(tag, protocol)
             if v == 6:
                 yield (
                     f"{frame} ip6 hoplimit 255 meta l4proto ipv6-icmp "
                     "icmpv6 type { 133, 134, 135, 136, 137 } return"
                 )
+            client, local = prefixes[v]
             for port, near, far in ((lan, "saddr", "daddr"), (router, "daddr", "saddr")):
-                match = f'iifname "{port}" {frame} {protocol}'
-                yield f"{match} {near} {_cidrs(client)} return"
-                yield f"{match} {far} {_cidrs(local)} return"
+                match = f'{frame} iifname "{port}" {protocol}'
+                yield f"{match} {near} {client} return"
+                yield f"{match} {far} {local} return"
+            yield f"{frame} meta time >= {cutoff} {directions(following)}"
+            yield f"{frame} {directions(current)}"
 
 
 def _dispatch(ports, networks, current, following, cutoff):
-    filters = list(_filters(ports, networks))
-    for direction, src, dst in (("u", ports.lan, ports.router), ("d", ports.router, ports.lan)):
-        pair = f'iifname "{src}" oifname "{dst}"'
-        filters.extend(
-            [
-                f"{pair} meta time >= {cutoff} goto {direction}_{following}",
-                f"{pair} goto {direction}_{current}",
-            ]
-        )
+    filters = list(_filters(ports, networks, current, following, cutoff))
     digest = hashlib.sha256("\n".join(filters).encode()).hexdigest()[:32]
     fingerprint = f"{len(filters)} {digest}"
     return fingerprint, [
@@ -184,7 +189,7 @@ def _snapshot(generation, chains, sets, rules):
     unattributed = [0, 0]
     for direction in ("u", "d"):
         checks = rules[f"{direction}_{generation}"]
-        if len(checks) != 2 * len(_TAGS) * len(_PROTOCOLS):
+        if len(checks) != 2 * len(FRAME_TAGS) * len(_PROTOCOLS):
             raise ValueError
         for update, check in zip(checks[::2], checks[1::2]):
             if update[-2]["set"]["op"] != "update" or "return" not in update[-1]:

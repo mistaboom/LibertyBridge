@@ -1,5 +1,5 @@
 {% from "identity.html" import confirm_operator %}
-{% from "sections.html" import disclosure %}
+{% from "sections.html" import disclosure, reading %}
 {% from "feedback.html" import feedback %}
 {% macro progress(phase) %}
   <div role="status" data-reconnecting hidden>
@@ -25,10 +25,10 @@
                    opened=show_updates or pending or update_error is defined,
                    refresh='software-updates') %}
   <div class="grid readings">
-    <div class="line">Installed version <b>{{installed_version}}</b></div>
+    {{reading('Installed version', installed_version)}}
     {% if available %}
-      <div class="line">Available version <b>{{update.version}}</b></div>
-      <div class="line">Download size <b>{{update.size|volume}}</b></div>
+      {{reading('Available version', update.version)}}
+      {{reading('Download size', update.size|volume)}}
       {% if update.notes_url %}
         <a href="{{update.notes_url}}" target="_blank" rel="noopener noreferrer">Release notes on GitHub ↗</a>
       {% endif %}

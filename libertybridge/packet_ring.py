@@ -8,8 +8,9 @@ import logging
 import mmap
 import socket
 import struct
-from array import array
 from operator import itemgetter
+
+from .packet_fanout import _ATTACH_FILTER as _ATTACH_FILTER, _OUTGOING, attach
 
 _SOL_PACKET = 263
 _PACKET_VERSION = 10
@@ -25,7 +26,6 @@ _HEADER = struct.Struct("=IIIIIIH6xI")
 _KIND = 48 + 10  # TPACKET_ALIGN(sizeof(tpacket3_hdr)) + sockaddr_ll.sll_pkttype
 _USER = 1
 _VLAN = 1 << 4
-_ATTACH_FILTER = getattr(socket, "SO_ATTACH_FILTER", 26)
 
 
 def _outgoing_only(sock):
@@ -35,18 +35,8 @@ def _outgoing_only(sock):
     skb packet type, compare with PACKET_OUTGOING, keep the entire copy on
     equality. The regular direction check in drain also covers older kernels.
     """
-    instructions = (
-        (0x20, 0, 0, -4096 + 4),  # LD W ABS, SKF_AD_OFF + SKF_AD_PKTTYPE
-        (0x15, 0, 1, socket.PACKET_OUTGOING),  # JEQ K
-        (0x06, 0, 0, -1),  # RET K, full frame
-        (0x06, 0, 0, 0),  # RET K, skip the copy
-    )
-    # sock_fprog has a native pointer to the array of sock_filter records.
-    # setsockopt copies the instructions while the backing array is alive.
-    code = array("B", b"".join(struct.pack("=HBBi", *row) for row in instructions))
-    program = struct.pack("@HP", len(instructions), code.buffer_info()[0])
     try:
-        sock.setsockopt(socket.SOL_SOCKET, _ATTACH_FILTER, program)
+        attach(sock, _OUTGOING)
     except OSError:
         logging.getLogger(__name__).warning(
             "Using software direction checks on the router capture queue"

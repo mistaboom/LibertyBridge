@@ -246,14 +246,17 @@ def policy_review(size):
         )
 
 
+def _pending_requests(db, cfg):
+    return db.execute(
+        "SELECT count(*) FROM crew_accounts WHERE patrol=? AND status='pending'",
+        (cfg["patrol"],),
+    ).fetchone()[0]
+
+
 def pending_review(db, cfg, section):
     """Return only the link for a polling page, never its full directory or history."""
     if section == "overview":
-        count = db.execute(
-            "SELECT count(*) FROM crew_accounts WHERE patrol=? AND status='pending'",
-            (cfg["patrol"],),
-        ).fetchone()[0]
-        return account_review(count)
+        return account_review(_pending_requests(db, cfg))
     check(section == "alerts", "Unknown review section.", 404)
     return policy_review(policy_events.pending_count(db, cfg, POLICY_BATCH + 1))
 
@@ -278,7 +281,7 @@ class Notice:
     worker_issue: bool = False
 
 
-def _health(db, cfg, info, pending, members):
+def _health(info):
     if info["enabled"] and not info["healthy"]:
         target = "traffic-error" if info["error"] else "traffic-control"
         return Notice(
@@ -293,20 +296,21 @@ def _health(db, cfg, info, pending, members):
         )
 
 
-def _resets(db, cfg, info, pending, members):
-    requests = reset_requests.pending(db, cfg)
-    if requests:
+def _resets(db, cfg, *, details):
+    requests = reset_requests.pending(db, cfg) if details else ()
+    count = len(requests) if details else reset_requests.pending_count(db, cfg)
+    if count:
         return Notice(
             key="password-resets",
             title="Password reset requests",
-            count=len(requests),
+            count=count,
             summary="Verify identity in person",
             message="Anyone can enter a username. Check ID in person before giving out a one-time code.",
             resets=requests,
         )
 
 
-def _requests(db, cfg, info, pending, members):
+def _requests(pending, members):
     link = account_review(pending)
     if link:
         applicants = sorted(
@@ -327,15 +331,42 @@ def _requests(db, cfg, info, pending, members):
         )
 
 
-def _conflicts(db, cfg, info, pending, members):
+_OPEN_CONFLICTS = "WHERE c.reviewed=0 AND c.last_seen>=?"
+
+
+def _conflicts(db, cfg, members, *, details):
+    args = ((cfg["as_of"] - RETENTION).isoformat(),)
+    if details:
+        issues = _conflict_details(db, args, members)
+        count = len(issues)
+    else:
+        issues = ()
+        count = db.execute(
+            f"SELECT count(*) FROM device_conflicts c {_OPEN_CONFLICTS}", args
+        ).fetchone()[0]
+    if count:
+        return Notice(
+            key="device-conflicts",
+            title="Device conflicts",
+            count=count,
+            summary="Check device registrations",
+            message="Shared adapters and address changes can trigger warnings. Check the current "
+            "registrations before removing a device.",
+            link="/admin/network",
+            action="Review network",
+            conflicts=issues,
+        )
+
+
+def _conflict_details(db, args, members):
     rows = db.execute(
-        """SELECT c.*, p.label FROM device_conflicts c LEFT JOIN policy p
-           ON p.category='infrastructure' AND p.address=upper(c.mac)
-           WHERE c.reviewed=0 AND c.last_seen>=? ORDER BY c.last_seen DESC, c.id DESC""",
-        ((cfg["as_of"] - RETENTION).isoformat(),),
+        f"""SELECT c.*, p.label FROM device_conflicts c LEFT JOIN policy p
+            ON p.category='infrastructure' AND p.address=upper(c.mac)
+            {_OPEN_CONFLICTS} ORDER BY c.last_seen DESC, c.id DESC""",
+        args,
     ).fetchall()
     if not rows:
-        return
+        return ()
     people = {member["id"]: member for member in members}
     active = _registrations(db)
     issues = []
@@ -354,17 +385,7 @@ def _conflicts(db, cfg, info, pending, members):
                 snapshot=_snapshot(row, registrations),
             )
         )
-    return Notice(
-        key="device-conflicts",
-        title="Device conflicts",
-        count=len(issues),
-        summary="Check device registrations",
-        message="Shared adapters and address changes can trigger warnings. Check the current "
-        "registrations before removing a device.",
-        link="/admin/network",
-        action="Review network",
-        conflicts=tuple(issues),
-    )
+    return tuple(issues)
 
 
 def _policy(db, cfg, *, details):
@@ -440,12 +461,31 @@ def _usage(db, cfg, members):
         )
 
 
-SOURCES = (_health, _requests, _resets, _conflicts)
-
-
 def notices(db, cfg, info, pending, members, *, details=True):
-    items = [notice for source in SOURCES if (notice := source(db, cfg, info, pending, members))]
-    if notice := _policy(db, cfg, details=details):
-        items.append(notice)
-    items.extend(_usage(db, cfg, members))
-    return items
+    """Keep all counts live. Load evidence and action targets only for an open Inbox."""
+    groups = (
+        _health(info),
+        _requests(pending, members if details else ()),
+        _resets(db, cfg, details=details),
+        _conflicts(db, cfg, members, details=details),
+        _policy(db, cfg, details=details),
+        *_usage(db, cfg, members),
+    )
+    return [notice for notice in groups if notice]
+
+
+def summary(db, cfg, info):
+    """Resolve navigation from the same sources without loading the full directory."""
+    return notices(
+        db,
+        cfg,
+        info,
+        _pending_requests(db, cfg),
+        usage_warnings.active_members(db, cfg),
+        details=False,
+    )
+
+
+def count(groups):
+    """Each actionable item counts once, even when a preview is truncated."""
+    return sum(group.count for group in groups)

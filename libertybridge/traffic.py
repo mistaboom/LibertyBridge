@@ -409,18 +409,29 @@ def link_browser(db, request, vlan, mac, address, bypass):
 def bindings(db, cfg, networks, bypass, *, attachment=None):
     """Eligible linked users only. A grant is always scoped to VLAN, MAC and IP."""
     result = {}
-    query = "SELECT * FROM traffic_links"
-    if attachment is not None:
-        query += " WHERE vlan=? AND mac=? AND address=?"
-    for device, vlan, mac, address in db.execute(query, attachment or ()):
+    for record in grants.eligible_links(db, cfg, attachment):
+        mac, address = record["mac"], record["address"]
         if mac in bypass or not client_address(address, networks):
             continue
-        record = grants.eligible_device(
-            db, device, cfg["patrol"], cfg["terms"]["version"], cfg["as_of"]
-        )
-        if record is not None and not record["is_sample"]:
-            result[vlan, mac, address] = device, record
+        result[record["vlan"], mac, address] = record["device"], record
     return result
+
+
+def stable_bindings(db, cfg, networks, bypass, previous):
+    """Return eligible registrations with the same attachment and account at both polls."""
+    if not previous:
+        return {}
+    return unchanged_bindings(previous, bindings(db, cfg, networks, bypass))
+
+
+def unchanged_bindings(previous, current):
+    """Keep registrations present under the same account at both observations."""
+    return {
+        key: link
+        for key, link in current.items()
+        if key in previous
+        and (link[0], link[1]["account"]) == (previous[key][0], previous[key][1]["account"])
+    }
 
 
 def hardware_required(db):
@@ -449,9 +460,12 @@ def allowed(db, cfg, networks, bypass, *, attachment=None):
         if require_hardware and local_address(link[1]):
             continue
         person = account["person"]
+        if account["quota_mode"] == "unlimited":
+            yield link
+            continue
         if person not in balances:
             balances[person] = state.balance(db, cfg, account)["left"]
-        if balances[person] is None or balances[person] > 0:
+        if balances[person] is not None and balances[person] > 0:
             yield link
 
 

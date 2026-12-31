@@ -115,7 +115,7 @@ def open_administration(page):
     assert not page.locator("#usage-stats[open]").count()
     page.locator("#usage-stats > summary").click()
     check_personal_chart(page, "Standard allowance")
-    page.locator("header").get_by_text("Administration", exact=True).click()
+    page.locator('header a[href="/admin"]').click()
     page.wait_for_url("**/admin")
     page.get_by_role("heading", name="Overview").wait_for()
 
@@ -473,6 +473,12 @@ def exercise_inbox(page):
     counts = page.locator("#inbox > details > summary .tag")
     total = sum(map(int, counts.all_text_contents()))
     assert total > counts.count() and int(badge.text_content()) == total
+    menu = page.locator(".menu-toggle")
+    repeated = menu.locator(".pending-count")
+    assert repeated.is_visible() and int(repeated.text_content()) == total
+    menu.click()
+    assert repeated.is_hidden() and badge.is_visible()
+    menu.click()
     check_layout(page)
     page.locator("#account-approvals > summary").press("Enter")
     page.locator("#device-conflicts > summary").click()
@@ -498,6 +504,7 @@ def exercise_inbox(page):
     conflict.first.click()
     page.locator("#device-conflicts[open] h2 .tag").filter(has_text="1").wait_for()
     assert int(badge.text_content()) == total - 1
+    assert int(repeated.text_content()) == total - 1
     assert page.locator("#account-approvals[open]").is_visible()
     conflict.click()
     conflict.wait_for(state="detached")
@@ -1398,6 +1405,8 @@ def exercise(browser, url):
             (str(LAB_NETWORK[1]),),
         )
     login(admin, "browser-check", password)
+    badge = admin.locator('header a[href="/admin"] .pending-count')
+    assert badge.is_visible() and badge.get_attribute("aria-label") == "1 pending alert"
     admin.locator("header .mode-switch").click()
     admin.locator(".mode-options details summary").last.click()
     confirmation = admin.locator(".mode-options details[open] input[type=password]")

@@ -87,11 +87,14 @@ def import_usage(db: sqlite3.Connection, samples: Iterable[Sample]) -> int:
     try:
         cfg = state.config(db)
         cycles = set()
+        window = None
         added = 0
         for sample in samples:
             stamp = _validate(sample)
             if _insert(db, sample, stamp, cfg):
-                cycles.add(cycle_bounds(cfg["plan"], stamp))
+                if window is None or not window[0] <= stamp < window[1]:
+                    window = cycle_bounds(cfg["plan"], stamp)
+                    cycles.add(window)
                 added += 1
         # Protect the dashboard's signed 64-bit SQLite sums from overflow.
         for start, end in cycles:

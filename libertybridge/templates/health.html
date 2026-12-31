@@ -1,16 +1,16 @@
 {% set warning = health.backup_warning(cfg.as_of) %}
-{% from "sections.html" import disclosure %}
+{% from "sections.html" import disclosure, reading %}
 {% set issue = warning or health.low_space or health.synchronized is false %}
 {% call disclosure("Appliance health", meta="Check status" if issue else "", opened=issue) %}
   <div class="grid readings">
-    <div class="line">Provider time <b>{{cfg.as_of.isoformat()|date(plan.zone)}}</b></div>
-    <div class="line">Next reset <b>{{cfg.end|date(plan.zone)}}</b></div>
-    <div class="line">Clock sync <b{% if health.synchronized is not true %} class="warning"{% endif %}>{{health.clock}}</b></div>
-    <div class="line">Latest local snapshot <b>{{health.latest.isoformat()|date(plan.zone) if health.latest else '—'}}</b></div>
-    <div class="line">Free disk space <b>{% if health.free is not none %}{{health.size(health.free)}} of {{health.size(health.total)}}{% else %}Unknown{% endif %}</b></div>
-    <div class="line">Database <b>{{health.size(health.database)}}</b></div>
-    <div class="line"><a href="/admin/patrol">ZIPs in database</a> <b>{{health.size(health.archives)}}</b></div>
-    <div class="line">Local snapshots <b>{{health.size(health.backups)}}</b></div>
+    {{reading('Provider time', cfg.as_of.isoformat()|date(plan.zone))}}
+    {{reading('Next reset', cfg.end|date(plan.zone))}}
+    {{reading('Clock sync', health.clock, warning=health.synchronized is not true)}}
+    {{reading('Latest local snapshot', health.latest.isoformat()|date(plan.zone) if health.latest else '—')}}
+    {{reading('Free disk space', health.size(health.free) ~ ' of ' ~ health.size(health.total) if health.free is not none else 'Unknown')}}
+    {{reading('Database', health.size(health.database))}}
+    {{reading('ZIPs in database', health.size(health.archives), href='/admin/patrol')}}
+    {{reading('Local snapshots', health.size(health.backups))}}
   </div>
   {% if warning %}<small class="warning">{{warning}}</small>{% endif %}
   {% if health.low_space %}<small class="warning">Low disk space. Review storage before the next backup.</small>{% endif %}

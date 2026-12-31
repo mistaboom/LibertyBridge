@@ -1,3 +1,4 @@
+{% from "fields.html" import select_field %}
 {% from "feedback.html" import feedback %}
 {% if not draft or edit_ip %}
 {% set ip = settings_form|default(cfg.ipconfig) %}
@@ -11,12 +12,8 @@
   <div class="grid">
     <fieldset class="stack">
       <legend>Management interface</legend>
-      <label>IPv4 configuration
-        <select name="mode" required>
-          <option value="dhcp" {% if ip.mode == 'dhcp' %}selected{% endif %}>Automatic (DHCP)</option>
-          <option value="static" {% if ip.mode == 'static' %}selected{% endif %}>Static IPv4</option>
-        </select>
-      </label>
+      {{select_field('IPv4 configuration', 'mode', [('dhcp', 'Automatic (DHCP)'), ('static', 'Static IPv4')],
+                     ip.mode, required=true)}}
       <div class="pair">
         <label>IPv4 address<input name="address" value="{{ip.address}}" maxlength="15" spellcheck="false"></label>
         <label>Prefix length<input type="number" name="prefix" value="{{ip.prefix or ''}}" min="1" max="32"></label>

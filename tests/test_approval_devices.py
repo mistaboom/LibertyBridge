@@ -54,7 +54,7 @@ class ApprovalDeviceTests(DeviceOwnershipCase):
         source.take_frame_details.return_value = ""
         source.peers.return_value = {}
 
-        def poll(networks, delay):
+        def poll(networks, delay, *, changed):
             if source.poll_billing.call_count == 1:
                 self.assertNotIn(self.laptop[1], source.watch_macs)
                 self.approve(self.uid)
@@ -67,7 +67,7 @@ class ApprovalDeviceTests(DeviceOwnershipCase):
         source.poll_billing.side_effect = poll
         self.enterContext(patch.object(policy_index, "Index"))
         self.enterContext(patch.object(runtime.Ports, "load", return_value=ports))
-        self.enterContext(patch.object(runtime, "Observer", return_value=source))
+        self.enterContext(patch.object(runtime, "ParallelObserver", return_value=source))
         runtime.observe(ports, stop)
         self.check_access({self.phone: self.member, self.laptop: self.applicant})
         self.assertIsNone(self.row("SELECT 1 FROM approval_devices"))

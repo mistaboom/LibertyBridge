@@ -28,8 +28,9 @@
 
     refreshViews.watch(10000, async signal => {
         const previous = control();
-        if (document.hidden || previous.querySelector("details[open], [aria-busy]")) return;
+        if (previous.querySelector("details[open], [aria-busy]")) return;
         const portalStatus = document.getElementById("portal-status");
+        const current = document.getElementById("traffic-totals");
         const doc = await refreshViews.read(
             "/admin/traffic-status?section=" + encodeURIComponent(previous.dataset.section), {signal}
         );
@@ -37,20 +38,14 @@
         if (!next || next.dataset.section !== previous.dataset.section) throw Error();
         // Keep unrelated drafts, an open confirmation and in-flight changes intact.
         if (!previous.isConnected || previous.querySelector("details[open], [aria-busy]")) return;
-        const focused = previous.contains(document.activeElement);
-        previous.replaceWith(next);
-        if (focused) next.querySelector("summary").focus({preventScroll: true});
+        refreshViews.replace(previous, next, "summary");
         // Refresh the saved prompt status without disturbing an operator's draft.
-        const portal = doc.getElementById("portal-status");
-        if (portal && portalStatus?.isConnected) portalStatus.replaceWith(portal);
+        refreshViews.replace(portalStatus, doc.getElementById("portal-status"));
         const totals = doc.getElementById("traffic-totals");
-        if (totals) {
-            const current = document.getElementById("traffic-totals");
-            if (current?.querySelector(".service-summary[open]")) {
-                totals.querySelector(".service-summary")?.setAttribute("open", "");
-            }
-            if (!current?.contains(document.activeElement)) current?.replaceWith(totals);
+        if (totals && current?.querySelector(".service-summary[open]")) {
+            totals.querySelector(".service-summary")?.setAttribute("open", "");
         }
+        refreshViews.replace(current, totals);
     }, () => {
         control().querySelector("[data-stale]").hidden = false;
     });

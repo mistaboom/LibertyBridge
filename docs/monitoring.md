@@ -53,11 +53,33 @@ Every three seconds, the controller reads cumulative counts by VLAN, device MAC,
 
 The controller sets up the next cycle in advance. At the configured reset instant, Linux switches to a separate set of counters even if the database writer is busy. The controller retains the previous set for five minutes after switching so it can collect the last increments. Check the system clock before testing.
 
-The observer continuously reads packet copies and normally sends two batches of estimates per three-second counter interval. It aims to commit the second batch just before the controller checks usage. If the controller falls behind, the observer keeps running. It stages recent estimates for up to eight seconds while both workers run. The controller limits each estimate to the counted bytes for that device and direction. Missing labels become Unclassified. A late label may miss the interval. The system does not delay or drop crew traffic to wait for a service match.
+The observer continuously reads packet copies and normally reports twice per three-second counter interval. Readers keep scanning while the monitor writes the last report. Only time-stamped summaries cross the process boundary. It aims to commit the second batch just before the controller checks usage. If the controller falls behind, the observer keeps running. It stages recent estimates for up to eight seconds while both workers run. The controller limits each estimate to the counted bytes for that device and direction. Missing labels become Unclassified. A late label may miss the interval. The system does not delay or drop crew traffic to wait for a service match.
 
 Each counter set holds up to 4,096 attachments per direction, IP family and native or tagged group. If an update fails, separate counters retain those bytes as Unassigned. The controller rotates a full set, reports a warning and withholds grants for the affected update. A failed read or invalid checkpoint also stops grant renewal in quota mode. Monitor only remains open. A stopped observer still affects sign-in, device matching and permission renewal.
 
 A controller restart can recover unsaved increments from intact counters. A new or restored database takes the first reading as a baseline. Power loss or a cleared kernel table can erase traffic since the last successful commit. A physical bypass is invisible to the bridge. Provider framing, padding, hardware offloads and packets lost after the forwarding decision can cause differences. Compare uploads and downloads with the provider before enforcing quotas.
+
+### Tuning packet inspection
+
+Start with the default single reader. Test on isolated ports using the [classifier and worker labs](lab.md#classifier-load-tests). If the packet reader is CPU bound and other cores are available, additional readers can divide the work across clients. Linux directs both directions for a client IP to the same reader, keeping DNS and connection evidence together. A single busy client still uses one reader. The selector divides packet copies among readers without sampling. The forwarding path and usage counters are independent.
+
+The monitor accepts `LB_INSPECTION_WORKERS` from 1 through 16. Multiple readers require Linux packet socket fanout with a classic BPF selector. The service's 192 MiB memory limit covers **all** its processes. Allow for 16 MiB of ring mappings per reader plus connection tables, indexes, reports and the supervisor. Measure peak use with the intended catalogs and traffic. For example, on a lab appliance with enough free RAM, use `sudo systemctl edit libertybridge-monitor.service` to add a drop-in for two readers and a higher shared memory budget.
+
+```ini
+[Service]
+Environment=LB_INSPECTION_WORKERS=2
+MemoryMax=384M
+```
+
+Apply changes during maintenance with independent management access. Restarting the monitor interrupts matching and can interrupt internet access in quota mode. Leave the installed unit file intact.
+
+```sh
+sudo systemctl restart libertybridge-monitor
+systemctl show libertybridge-monitor -p NRestarts -p MemoryCurrent -p MemoryPeak
+sudo journalctl -u libertybridge-monitor -n 30 --no-pager
+```
+
+Check both worker heartbeats, the reader count, journal totals, capture drops, unsupported frames and counter warnings. The `inspected` figure counts billable packet copies processed since startup, including unclassified copies. An estimate capacity warning means some details exceeded the bounded staging tables. If estimates disagree with the byte counters or fail to save, the controller retries those bytes as Unclassified. A stalled or missing reader stops the capture heartbeat. Check the journal, remove just the new drop-in settings and restart the monitor to return to the previous configuration.
 
 ## How service and site estimates work
 
@@ -147,6 +169,6 @@ sudo journalctl -u libertybridge-monitor -u libertybridge-controller -n 30 --no-
 sudo nft list tables
 ```
 
-The packet tests run only in disposable namespaces. The monitor requires CAP_NET_RAW and two private 8 MiB packet queues. The controller has CAP_NET_ADMIN and manages the passive accounting table separately from the restrictive gate `libertybridge_access`. Active discovery adds the IPv4 NAT table `libertybridge_captive` and the netdev table `libertybridge_return`. The latter holds bounded, ten-second return mappings for tagged HTTP checks. Two marked `tc` filters on the bridge restore the tag protocol, using preferences 57123 and 57124. The controller checks ownership and removes the gate, redirect tables and return filters in Monitor only. The accounting table stays active. Both workers run separately from the portal. No host-wide receive settings or forwarding sysctls are required.
+The packet tests run only in disposable namespaces. The monitor requires CAP_NET_RAW and two private 8 MiB packet queues per reader. The controller has CAP_NET_ADMIN and manages the passive accounting table separately from the restrictive gate `libertybridge_access`. Active discovery adds the IPv4 NAT table `libertybridge_captive` and the netdev table `libertybridge_return`. The latter holds bounded, ten-second return mappings for tagged HTTP checks. Two marked `tc` filters on the bridge restore the tag protocol, using preferences 57123 and 57124. The controller checks ownership and removes the gate, redirect tables and return filters in Monitor only. The accounting table stays active. Both workers run separately from the portal. No host-wide receive settings or forwarding sysctls are required.
 
 For an already commissioned system, follow the [mode-specific update procedure](operations.md#portal-updates-and-the-test-lab). Do not clear filtering rules manually during an update. The status URL is /health. Mode monitor, monitoring true and enforcement false indicate active nonblocking collection. The administrator activity list records requests and changes. The system journal receives coarse totals and service events. The SQLite backup includes confidential device mappings. Patrol ZIPs include hourly summaries and personal usage but omit live attachment mappings and temporary matching requests.

@@ -31,11 +31,7 @@ class Event:
 def _current(db, cfg, people=None):
     """Use the Inbox evaluator, limiting between-minute checks to newly billed people."""
     members = []
-    for row in db.execute(
-        """SELECT id,full_name,username,person,status,is_sample,quota_mode,custom_bytes
-           FROM accounts WHERE patrol=? AND status='active' AND is_sample=0""",
-        (cfg["patrol"],),
-    ):
+    for row in usage_warnings.active_members(db, cfg):
         if people is not None and row["person"] not in people:
             continue
         member = dict(row)

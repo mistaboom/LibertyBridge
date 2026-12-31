@@ -1,12 +1,13 @@
 {% extends "base.html" %}
+{% from "assets.html" import load, usage %}
 {% from "sections.html" import panel %}
 {% block title %}My usage{% endblock %}
 {% block assets %}
-  {% if not current %}<script src="/static/signature.js" defer></script>{% endif %}
-  <script src="/static/device-address.js" defer></script>
+  {% if not current %}{{load('signature.js')}}{% endif %}
   {% if user.status == 'active' %}
-    <link rel="stylesheet" href="/static/pace.css">
-    <script src="/static/pace.js" defer></script>
+    {{usage()}}
+    {{load('dashboard.css')}}
+    {% if monitoring and session.device and not user.is_sample %}{{load('device-address.js')}}{% endif %}
   {% endif %}
 {% endblock %}
 

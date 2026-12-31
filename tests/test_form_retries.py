@@ -6,7 +6,7 @@ from html import unescape
 
 from test_portal import APPLICATION, PortalCase
 
-from libertybridge import web
+from libertybridge import form_retries, identity, web
 
 
 class FormRetryTests(PortalCase):
@@ -46,6 +46,29 @@ class FormRetryTests(PortalCase):
         self.assertNotRegex(page, r'name="agree"[^>]+checked')
         self.assertIsNone(self.row("SELECT 1 FROM accounts"))
         self.join(self.member, **dict(signup, confirm=password))
+
+    def test_account_drafts_share_name_fields_and_exclude_credentials(self):
+        form = dict(
+            APPLICATION,
+            action="edit",
+            administrator="yes",
+            middle_name="Example",
+            current_password=secrets.token_urlsafe(),
+            code=secrets.token_urlsafe(),
+        )
+        error = identity.InvalidName("Check your name.")
+        add = form_retries.enrollment(form, error)
+        guest = form_retries.registration(form, error, 1)
+        edit = form_retries.account_review(form, error)
+        self.assertIs(add["name_error"], guest["name_error"])
+        self.assertNotIn("administrator", guest["profile"])
+        self.assertEqual(add["profile"]["administrator"], "yes")
+        for draft in (add["profile"], guest["profile"], edit["edit_form"]):
+            self.assertTrue(
+                draft.keys().isdisjoint(("code", "password", "current_password", "confirm"))
+            )
+            for field in identity.NAME_FIELDS:
+                self.assertEqual(draft[field], form[field])
 
     def test_invalid_settings_keep_fields_and_leave_saved_values_alone(self):
         original = tuple(self.row("SELECT plan,ipconfig,vessel FROM settings"))

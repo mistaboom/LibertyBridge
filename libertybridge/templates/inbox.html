@@ -3,7 +3,7 @@
 {% from "account_actions.html" import reset with context %}
 {% from "policy_alert.html" import policy_alert with context %}
 {% from "alert_details.html" import account, network, observations, usage_amounts %}
-{% from "traffic_status.html" import worker_heartbeats with context %}
+{% from "traffic_panels.html" import worker_heartbeats with context %}
 {% macro conflict_fields(conflict, choice) -%}
   {{action(choice)}}
   <input type="hidden" name="id" value="{{conflict.id}}">

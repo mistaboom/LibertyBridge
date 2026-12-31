@@ -5,8 +5,8 @@ from datetime import UTC, datetime, time, timedelta
 from itertools import pairwise
 from zoneinfo import ZoneInfo
 
+from . import state
 from .billing import Plan
-from .state import allowance
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +34,28 @@ class Report:
     points: tuple[Point, ...]
 
 
+@dataclass(frozen=True, slots=True)
+class PersonalSummary:
+    cycle: Report
+    balance: dict
+    device_totals: dict[int, int]
+
+
+@dataclass(frozen=True, slots=True)
+class _Window:
+    start: datetime
+    end: datetime
+    checkpoints: tuple[datetime, ...]
+
+    def ranges(self):
+        """Include readings exactly at each checkpoint, excluding the cycle end."""
+        lower = self.start
+        for index, stamp in enumerate(self.checkpoints):
+            upper = min(self.end, stamp + timedelta(microseconds=1))
+            yield index, lower.isoformat(), upper.isoformat()
+            lower = upper
+
+
 def _checkpoints(plan: Plan, start: datetime, now: datetime):
     """Complete billing days and the partial day, following the provider's clock."""
     zone = ZoneInfo(plan.zone)
@@ -51,44 +73,32 @@ def _checkpoints(plan: Plan, start: datetime, now: datetime):
     yield now
 
 
-def _ledger(db, bounds, account):
-    """Scope personal charts by the same persistent identity as the balance."""
-    if account is not None:
-        # Include removed devices and earlier patrols. A NULL person matches nothing.
-        return db.execute(
-            """SELECT stamp, uploaded, downloaded, 0, 0, 0, 0 FROM usage
-               WHERE person=?4 AND stamp >= ?1 AND stamp < ?2 AND stamp <= ?3
-               ORDER BY stamp""",
-            (*bounds, account["person"]),
-        )
-
-    # SQLite validates the sums for each direction separately during import.
-    # Combine them in Python so a valid pair can exceed a signed 64-bit integer.
-    return db.execute(
-        """SELECT stamp, SUM(uploaded), SUM(downloaded), 0, 0, 0, 0 FROM usage
-           WHERE stamp >= ?1 AND stamp < ?2 AND stamp <= ?3 GROUP BY stamp
-           UNION ALL
-           SELECT stamp, 0, 0, uploaded, downloaded, 0, 0 FROM infrastructure_usage
-           WHERE stamp >= ?1 AND stamp < ?2 AND stamp <= ?3
-           UNION ALL
-           SELECT stamp, 0, 0, 0, 0, uploaded, downloaded FROM traffic_hours
-           WHERE category='unassigned' AND stamp >= ?1 AND stamp < ?2 AND stamp <= ?3
-           ORDER BY stamp""",
-        bounds,
-    )
+def _window(cfg, now):
+    if not isinstance(now, datetime) or now.utcoffset() is None:
+        raise ValueError("now must be a timezone-aware datetime")
+    start = datetime.fromisoformat(cfg["start"]).astimezone(UTC)
+    end = datetime.fromisoformat(cfg["end"]).astimezone(UTC)
+    now = min(end, max(start, now.astimezone(UTC)))
+    return _Window(start, end, tuple(_checkpoints(cfg["plan"], start, now)))
 
 
-def _recorded(rows, checkpoints):
-    row = next(rows, None)
-    crew = infrastructure = unassigned = 0
-    for stamp in checkpoints:
-        cutoff = stamp.isoformat()
-        while row is not None and row[0] <= cutoff:
-            crew += row[1] + row[2]
-            infrastructure += row[3] + row[4]
-            unassigned += row[5] + row[6]
-            row = next(rows, None)
-        yield crew, infrastructure, unassigned
+def _vessel_usage(db, window):
+    # Each aggregate is one indexed time range. Avoid sorting a month's ledger
+    # by day or returning a row for every individual meter timestamp.
+    query = """SELECT ?, 0, sum(uploaded), sum(downloaded) FROM usage
+               WHERE stamp>=? AND stamp<?
+               UNION ALL SELECT ?, 1, sum(uploaded), sum(downloaded) FROM infrastructure_usage
+               WHERE stamp>=? AND stamp<?
+               UNION ALL SELECT ?, 2, sum(uploaded), sum(downloaded) FROM traffic_hours
+               WHERE stamp>=? AND stamp<? AND category='unassigned'"""
+    params = tuple(value for period in window.ranges() for value in period * 3)
+    rows = db.execute(" UNION ALL ".join([query] * len(window.checkpoints)), params)
+    readings = [[0, 0, 0] for _ in window.checkpoints]
+    for index, source, up, down in rows:
+        # Each direction fits in a signed SQLite integer. Their sum may not.
+        if up is not None:
+            readings[index][source] = up + down
+    return readings
 
 
 # (Percent of cycle elapsed, cumulative percent of plan used). Interpolation
@@ -131,35 +141,56 @@ def _sample(capacity: int, fraction: float) -> tuple[int, int]:
 
 def report(db, cfg, *, sample: bool, now: datetime) -> Report:
     """Read the configured cycle through now, or model it without touching the DB."""
-    return _report(db, cfg, now, cfg["plan"].total_bytes, sample=sample)
+    window = _window(cfg, now)
+    readings = None if sample else _vessel_usage(db, window)
+    return _report(cfg, window, cfg["plan"].total_bytes, readings)
+
+
+def personal_summary(db, cfg, account, *, now: datetime) -> PersonalSummary:
+    """Share one indexed ledger pass across the graph, balance and device list."""
+    window = _window(cfg, now)
+    ranges = list(window.ranges())
+    # After a clock correction the cycle can contain future entries. Only
+    # the graph stops at now. Balances continue to reflect the full cycle.
+    if ranges[-1][2] < cfg["end"]:
+        ranges.append((None, ranges[-1][2], cfg["end"]))
+    readings = [[0, 0, 0] for _ in window.checkpoints]
+    devices = {}
+    uploaded = downloaded = 0
+    for index, device, up, down in state.device_periods(db, account["person"], ranges):
+        if index is not None:
+            readings[index][0] += up + down
+        uploaded += up
+        downloaded += down
+        devices[device] = devices.get(device, 0) + up + down
+    balance = state.balance_from_totals(cfg, account, uploaded, downloaded)
+    cycle = _report(cfg, window, balance["limit"], readings)
+    return PersonalSummary(cycle, balance, devices)
 
 
 def personal_report(db, cfg, account, *, now: datetime) -> Report:
     """Compare unlimited users with the standard allowance without assigning a cap."""
-    return _report(db, cfg, now, allowance(cfg, account), account=account)
+    return personal_summary(db, cfg, account, now=now).cycle
 
 
-def _report(db, cfg, now, capacity, *, account=None, sample=False):
-    if not isinstance(now, datetime) or now.utcoffset() is None:
-        raise ValueError("now must be a timezone-aware datetime")
-    start = datetime.fromisoformat(cfg["start"]).astimezone(UTC)
-    end = datetime.fromisoformat(cfg["end"]).astimezone(UTC)
-    now = min(end, max(start, now.astimezone(UTC)))
-    checkpoints = tuple(_checkpoints(cfg["plan"], start, now))
-    bounds = start.isoformat(), end.isoformat(), now.isoformat()
-    readings = None if sample else _recorded(_ledger(db, bounds, account), checkpoints)
-
+def _report(cfg, window, capacity, readings):
+    start, end = window.start, window.end
+    crew = infrastructure = unassigned = 0
     tick = timedelta(microseconds=1)
     duration = (end - start) // tick
     pace_bytes = cfg["plan"].allowance_bytes if capacity is None else capacity
     points = [Point(start, 0, 0, 0.0)]
-    for stamp in checkpoints:
+    for index, stamp in enumerate(window.checkpoints):
         elapsed = (stamp - start) // tick
         fraction = elapsed / duration
         target = pace_bytes * elapsed // duration
-        crew, infrastructure, unassigned = (
-            (*_sample(capacity, fraction), 0) if readings is None else next(readings)
-        )
+        if readings is None:
+            crew, infrastructure = _sample(capacity, fraction)
+        else:
+            added, internal, unmatched = readings[index]
+            crew += added
+            infrastructure += internal
+            unassigned += unmatched
         used = crew + infrastructure + unassigned
         if stamp > start or used:
             points.append(Point(stamp, used, target, fraction))
@@ -167,7 +198,7 @@ def _report(db, cfg, now, capacity, *, account=None, sample=False):
     return Report(
         start=start,
         end=end,
-        now=now,
+        now=window.checkpoints[-1],
         capacity=capacity,
         pace_bytes=pace_bytes,
         used=used,

@@ -21,7 +21,6 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from fastapi.staticfiles import StaticFiles
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
@@ -62,6 +61,7 @@ from .admin_pages import MODE_PAGES, review_filter, update_mode, update_panel
 from .agreements import render_pdf
 from .identity import Problem, check
 from .portal import is_lan, portal_address
+from .portal_assets import PortalAssets
 from .state import HERE, digest
 
 
@@ -97,11 +97,13 @@ app.add_middleware(
 )
 session_cookie = "__Host-lb" if CREW_HOST else "lb"
 device_cookie = "__Host-lb-browser" if CREW_HOST else "browser"
-app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+assets = PortalAssets(HERE / "static")
+app.mount("/static", assets, name="static")
 templates = Environment(
     loader=FileSystemLoader(HERE / "templates"), autoescape=True, undefined=StrictUndefined
 )
 templates.globals["crew_only"] = CREW_ONLY
+templates.globals["asset_urls"] = assets.urls
 templates.filters["gb"] = state.gigabytes
 templates.filters["gb_input"] = data_amounts.gb_input
 templates.filters["capacity_input"] = data_amounts.capacity_input
@@ -182,9 +184,9 @@ async def protections(request, call_next):
         ):
             return Response(status_code=404, headers={"Cache-Control": "no-store"})
     resp = await call_next(request)
+    resp.headers.setdefault("Cache-Control", "no-store")
     resp.headers.update(
         {
-            "Cache-Control": "no-store",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "same-origin",
             "X-Frame-Options": "DENY",
@@ -198,6 +200,17 @@ def page(template, *, status_code=200, **context):
     return HTMLResponse(
         templates.get_template(template + ".html").render(**context), status_code=status_code
     )
+
+
+def portal_page(db, template, **context):
+    """Finish the shared header before releasing a read-only page's SQLite snapshot."""
+    if context["session"]["operator"] and not CREW_ONLY and "inbox_count" not in context:
+        context["inbox_count"] = inbox.count(inbox.summary(db, context["cfg"], context["traffic"]))
+    # A large directory or dashboard can take longer to render than to read.
+    # Never make the meter wait for Jinja, or commit a form submission early.
+    if db.in_transaction and db.execute("PRAGMA query_only").fetchone()[0]:
+        db.commit()
+    return page(template, **context)
 
 
 def pdf(content, filename, *, download=False):
@@ -403,7 +416,7 @@ def admin_page(db, req, ctx, path):
     context = admin_pages.context(db, req, ctx, section, CREW_HOST)
     if context is None:
         return Response(status_code=204)
-    return page("admin", **context)
+    return portal_page(db, "admin", **context)
 
 
 def policy_action(db, req, operator, form, ctx):
@@ -443,6 +456,18 @@ def policy_action(db, req, operator, form, ctx):
     return admin_page(db, req, ctx, "admin/alerts")
 
 
+def page_context(db, cfg, current, user=None, *, totals=False):
+    """Guest and signed-in pages share the same traffic monitoring disclosure."""
+    return dict(
+        cfg=cfg,
+        plan=cfg["plan"],
+        terms=cfg["terms"],
+        user=user,
+        session=current,
+        traffic=traffic.status(db, cfg, totals=totals),
+    )
+
+
 def retry_authentication(req, path, form, error):
     """Read a fresh guest page after credential validation or a rolled-back registration."""
     with state.database() as db:
@@ -450,15 +475,8 @@ def retry_authentication(req, path, form, error):
         if guest["account"] or guest["operator"]:
             raise error
         cfg = state.config(db)
-        ctx = dict(
-            cfg=cfg,
-            plan=cfg["plan"],
-            terms=cfg["terms"],
-            user=None,
-            session=guest,
-            traffic=traffic.status(db, cfg),
-            status_code=error.status,
-        )
+        ctx = page_context(db, cfg, guest)
+        ctx["status_code"] = error.status
         if path == "login":
             return page(
                 "home", **ctx, username=form.get("username", "")[:32], login_error=error.message
@@ -474,7 +492,6 @@ class NeedsWrite(Exception):
 
 def handle(db, req, path, form, *, readonly=False, credential=None):
     post = req.method == "POST"
-    cfg = state.config(db)
     if CREW_ONLY:
         check(not path.startswith(("admin", "operator")), "Page not found.", 404)
     s = require_session(db, req, form) if post else session(db, req.cookies.get(session_cookie, ""))
@@ -498,13 +515,10 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
         s = session(db, token)
         # Set the initial cookie in the same response as the sign-in form.
         req.state.initial_cookie = resp.headers["set-cookie"]
-    a = db.execute("SELECT * FROM accounts WHERE id=?", (s["account"],)).fetchone()
-    ctx = dict(cfg=cfg, plan=cfg["plan"], terms=cfg["terms"], user=a, session=s)
+    a = None
+    if s["account"] is not None:
+        a = db.execute("SELECT * FROM accounts WHERE id=?", (s["account"],)).fetchone()
     op = s["operator"]
-    overview = path == "admin" or (
-        path == "admin/traffic-status" and req.query_params.get("section", "overview") == "overview"
-    )
-    ctx["traffic"] = traffic.status(db, cfg, totals=bool(op and overview))
     if path == "login" and not post:
         return redirect("/")
     if path == "operator":
@@ -512,13 +526,18 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
         return redirect("/")
     if (op or a) and path in ("", "join", "setup", "login"):
         return redirect("/dashboard")
+    cfg = state.config(db)
+    overview = path == "admin" or (
+        path == "admin/traffic-status" and req.query_params.get("section", "overview") == "overview"
+    )
+    ctx = page_context(db, cfg, s, a, totals=bool(op and overview))
     if op and path == "dashboard" and not post:
         # Operator access survives a patrol change or a personal quota suspension.
         # A new patrol or a recovery session may still need a personal device.
         try:
             a = admins.crew_account(db, cfg, op)
         except Problem as exc:
-            return page("usage_unavailable", **ctx, message=exc.message)
+            return portal_page(db, "usage_unavailable", **ctx, message=exc.message)
         if s["device"] is None:
             key, name = browser_identity(req)
             device = accounts.bind_browser(
@@ -582,337 +601,9 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
                 403,
             )
             return redirect("/")
-        if not post:
-            # Keep links from older Inbox entries and update screens usable after an upgrade.
-            if path == "admin" and req.query_params.get("updates") == "1":
-                return redirect("/admin/status?updates=1#software-updates")
-            if path == "admin/alerts":
-                if req.query_params.get("history") == "1":
-                    return redirect("/admin/alerts/history")
-                if req.query_params.get("rapid") == "1":
-                    return redirect("/admin/alerts/usage")
-            if path == "admin/administrators":
-                return redirect("/admin/people")
-            if path == "admin/people":
-                missing = admins.missing_members(db, cfg["patrol"])
-                ctx["unlinked"] = [a["username"] for a in missing if a["conflict"]]
-                if any(not a["conflict"] for a in missing):
-                    if readonly:
-                        raise NeedsWrite
-                    admins.complete_directory(db, cfg, missing)
-            if path == "admin/update-status":
-                return page("updates", **update_panel(ctx["traffic"]), session=s, show_updates=True)
-            if path == "admin/traffic-status":
-                section = req.query_params.get("section", "overview")
-                check(section in MODE_PAGES, "Unknown section.", 404)
-                if section == "network":
-                    ctx.update(portal=portal_settings.read(db), portal_modes=portal_settings.MODES)
-                return page("traffic_status", scope=section, **ctx)
-            if path == "admin/traffic.csv":
-                return Response(
-                    traffic.export(db, cfg),
-                    media_type="text/csv",
-                    headers={
-                        "Content-Disposition": 'attachment; filename="libertybridge-traffic.csv"'
-                    },
-                )
-            if match := re.fullmatch(r"admin/archives/([a-f0-9]{64})\.zip", path):
-                source, size, name = patrols.download(db, match[1])
-                return StreamingResponse(
-                    iter(lambda: source.read(patrols.CHUNK), b""),
-                    media_type="application/zip",
-                    headers={
-                        "Content-Disposition": f'attachment; filename="{name}"',
-                        "Content-Length": str(size),
-                    },
-                    background=BackgroundTask(source.close),
-                )
-            return admin_page(db, req, ctx, path)
-        if path == "admin/alerts":
-            return policy_action(db, req, op, form, ctx)
-        if path == "admin/alerts/usage":
-            try:
-                usage_warnings.save(db, op, form)
-            except Problem as exc:
-                if inline(req):
-                    raise
-                ctx.update(
-                    status_code=exc.status,
-                    warning_error=exc.message,
-                    warning_stale=exc.status == 409,
-                    warning_section=form.get("section"),
-                    warning_forms=usage_warnings.read(db).cards(form),
-                )
-                return admin_page(db, req, ctx, path)
-            anchor = form.get("section", "warning-settings")
-            return redirect(f"/admin/alerts/usage?saved=1#{anchor}")
-        if path == "admin/inbox/review":
-            try:
-                if form.get("kind") == "policy":
-                    policy_events.review(db, cfg, op, form)
-                elif "kind" in form:
-                    usage_warnings.review(db, cfg, op, form)
-                else:
-                    inbox.review(db, op, form)
-            except Problem as exc:
-                if inline(req):
-                    raise
-                ctx.update(
-                    status_code=exc.status,
-                    review_error=exc.message,
-                    review_kind=form.get("kind", "conflict"),
-                )
-                if form.get("kind") == "policy" and exc.status == 400:
-                    ctx.update(policy_retry=form.get("id"), policy_note=form.get("note", ""))
-                if form.get("action") == "remove" and exc.status == 400:
-                    ctx.update(remove_conflict=form.get("id"), remove_target=form.get("target"))
-                return admin_page(db, req, ctx, "admin/inbox")
-            return redirect("/admin/inbox?saved=1")
-        if path == "admin/updates":
-            try:
-                request_update(db, op, form, ctx["traffic"])
-            except Problem as exc:
-                if inline(req):
-                    raise
-                ctx.update(status_code=exc.status, update_error=exc.message)
-                return admin_page(db, req, ctx, "admin/status")
-            return redirect("/admin/status?updates=1#software-updates")
-        if path == "admin/captive-portal":
-            try:
-                verify_operator(db, op, form.get("password", ""))
-                portal_settings.save(db, op, form)
-            except Problem as exc:
-                if inline(req):
-                    raise
-                ctx.update(
-                    status_code=exc.status,
-                    portal_error=exc.message,
-                    portal_stale=exc.status == 409,
-                    portal_mode=form.get("mode", ""),
-                )
-                return admin_page(db, req, ctx, "admin/network")
-            return redirect("/admin/network?saved=1&portal=1#captive-portal")
-        if path == "admin/address-policy":
-            required = form.get("hardware_only")
-            try:
-                verify_operator(db, op, form.get("password", ""))
-                check(required in ("0", "1"), "Choose an address policy.")
-                check(
-                    form.get("previous") == str(int(ctx["traffic"]["hardware_only"])),
-                    "The address policy changed. Refresh first.",
-                    409,
-                )
-            except Problem as exc:
-                if inline(req) or not ctx["traffic"]["enabled"]:
-                    raise
-                ctx.update(
-                    status_code=exc.status,
-                    address_error=exc.message,
-                    address_stale=exc.status == 409,
-                    address_choice=required,
-                )
-                return admin_page(db, req, ctx, "admin/network")
-            db.execute("UPDATE traffic_settings SET hardware_only=? WHERE id=1", (int(required),))
-            state.audit(
-                db,
-                op,
-                "Quota mode requires hardware addresses"
-                if required == "1"
-                else "Quota mode accepts private addresses",
-            )
-            return redirect("/admin/network?saved=1")
-        if path == "admin/traffic-mode":
-            verify_operator(db, op, form.get("password", ""))
-            mode = form.get("mode")
-            traffic.request_mode(db, op, ctx["traffic"], mode, form.get("previous"))
-            section = form.get("section")
-            return redirect(MODE_PAGES.get(section, "/admin"))
-        if path == "admin/archives/delete":
-            verify_operator(db, op, form.get("current_password", ""))
-            patrols.delete(db, op, form)
-            return redirect("/admin/patrol?saved=1")
-        if path == "admin/my-usage":
-            return redirect("/dashboard")
-        if path == "admin/interfaces":
-            check(os.environ.get("LB_ENABLE_NETWORK") == "1", "Network changes unavailable.", 403)
-            action = form.get("action")
-            roles = {key: form[key][:16] for key in ("management", "router", "lan") if key in form}
-            try:
-                verify_operator(db, op, form.get("current_password", ""))
-                check(action in ("schedule", "cancel"), "Choose an interface action.")
-                check(
-                    not traffic.worker_update_active(),
-                    "Wait for the software update to finish.",
-                    409,
-                )
-                message = dict(interfaces=action, revision=form.get("revision", ""))
-                if action == "schedule":
-                    check(form.get("confirm") == "yes", "Confirm the cabling and console access.")
-                    message["roles"] = roles
-                try:
-                    result = appliance.exchange(message)
-                    check(result.get("changed") is True, "Check the interface settings again.", 409)
-                except ValueError as exc:
-                    raise Problem(str(exc), 409) from exc
-            except Problem as exc:
-                if inline(req):
-                    raise
-                ctx.update(
-                    status_code=exc.status,
-                    interface_error=exc.message,
-                    interface_fields=roles,
-                    interface_revision=form.get("revision", ""),
-                )
-                return admin_page(db, req, ctx, "admin/network")
-            if action == "schedule":
-                assignments = ", ".join(f"{key} {value}" for key, value in roles.items())
-                state.audit(db, op, f"Scheduled interface change at next boot · {assignments}")
-            else:
-                state.audit(db, op, "Canceled scheduled interface change")
-            return redirect("/admin/network?interfaces=1&saved=1#interfaces")
-        if path in ("admin/apply-network", "admin/discard-network"):
-            apply = path == "admin/apply-network"
-            try:
-                if apply:
-                    check(
-                        os.environ.get("LB_ENABLE_NETWORK") == "1",
-                        "Network changes unavailable.",
-                        403,
-                    )
-                    verify_operator(db, op, form.get("current_password", ""))
-                draft = settings.pending_network(cfg, form.get("draft"))
-                if not apply:
-                    db.execute("UPDATE settings SET ipconfig=NULL")
-                    state.audit(db, op, "Discarded pending management IP and DNS settings")
-                    return redirect("/admin/network?discarded=1#network-draft")
-                check(form.get("confirm") == "yes", "Review and confirm the changes first.", 409)
-                settings.check_management_target(db, draft)
-                try:
-                    changed = appliance.apply_saved(draft, form.get("revision", ""))
-                except ValueError as exc:
-                    raise Problem(str(exc), 409) from exc
-            except Problem as exc:
-                if inline(req):
-                    raise
-                ctx.update(status_code=exc.status, apply_error=exc.message)
-                return admin_page(db, req, ctx, "admin/network")
-            db.execute("UPDATE settings SET ipconfig=NULL")
-            state.audit(
-                db,
-                op,
-                "Applied management IP and DNS settings"
-                if changed
-                else "Verified unchanged management network",
-            )
-            return redirect("/admin/network?applied=1")
-        if path == "admin/administrators":
-            check(form.get("action") == "password", "Manage administrators in Accounts.", 409)
-            try:
-                with operator_attempt():
-                    admins.manage(db, op, form)
-            except Problem as exc:
-                if inline(req) or not a or a["administrator"] != op:
-                    raise
-                ctx.update(status_code=exc.status, password_error=exc.message, edit_id=str(a["id"]))
-                return admin_page(db, req, ctx, "admin/people")
-            return redirect("/")
-        if path == "admin/setup":
-            from_inbox = form.get("action") in ("dismiss-request", "recover-request")
-            try:
-                if form.get("action") == "add" and form.get("administrator") == "yes":
-                    with operator_attempt():
-                        username = admins.manage(db, op, dict(form, action="create"))
-                    admins.crew_account(db, cfg, username)
-                    return redirect("/admin/people?saved=1")
-                if from_inbox:
-                    reset_requests.review(db, cfg, op, form)
-                    if form["action"] == "dismiss-request":
-                        return redirect("/admin/inbox?saved=1")
-                    form = dict(form, action="recover")
-                member, code = accounts.issue_setup(db, cfg, op, form)
-            except Problem as exc:
-                if form.get("action") == "add" and not inline(req):
-                    profile = form_retries.profile(form)
-                    profile["administrator"] = "yes" if form.get("administrator") == "yes" else ""
-                    ctx.update(status_code=exc.status, profile=profile)
-                    if isinstance(exc, identity.InvalidName):
-                        ctx["name_error"] = exc
-                    else:
-                        ctx["add_error"] = exc.message
-                    return admin_page(db, req, ctx, "admin/people")
-                if inline(req) or not from_inbox:
-                    raise
-                ctx.update(
-                    status_code=exc.status, review_error=exc.message, reset_retry=form.get("id")
-                )
-                return admin_page(db, req, ctx, "admin/inbox")
-            if inline(req):
-                receipt = templates.get_template("setup_receipt.html").render(
-                    member=member, code=code
-                )
-                destination = "/admin/inbox" if from_inbox else "/admin/people"
-                return JSONResponse({"receipt": receipt, "location": destination})
-            return page("setup_code", **ctx, member=member, code=code, from_inbox=from_inbox)
-        if path == "admin/review":
-            action = form.get("action")
-            try:
-                if form.get("action") in ("deny", "delete"):
-                    # Old open forms promised that signed agreements would be retained.
-                    check(
-                        form.get("removal") == "erase-agreements",
-                        "Removal now deletes signed agreements. Reload Accounts before continuing.",
-                        409,
-                    )
-                if action in ("edit", "suspend", "restore", "delete"):
-
-                    def confirm(password):
-                        verify_operator(db, op, password)
-
-                    account_editor.manage(db, cfg, op, form, confirm)
-                else:
-                    accounts.review(db, cfg, op, form)
-            except Problem as exc:
-                if action not in ("edit", "delete") or inline(req):
-                    raise
-                ctx["status_code"] = exc.status
-                if action == "edit":
-                    ctx.update(
-                        edit_error=exc.message,
-                        edit_id=form.get("id", ""),
-                        edit_form={
-                            k: form.get(k, "")[:80]
-                            for k in (
-                                "first_name",
-                                "middle_name",
-                                "last_name",
-                                "mode",
-                                "amount",
-                                "administrator",
-                                "revision",
-                            )
-                        },
-                    )
-                else:
-                    ctx.update(
-                        delete_error=exc.message,
-                        delete_id=form.get("id", ""),
-                        delete_stale=exc.status == 409,
-                        delete_confirm=form.get("confirm", "")[:32],
-                    )
-                return admin_page(db, req, ctx, "admin/people")
-            queue = review_filter(form.get("return_status"))
-            return redirect("/admin/people?saved=1" + (f"&status={queue}" if queue else ""))
-        if path == "admin/settings":
-            try:
-                destination = settings.save(db, cfg, op, form)
-            except Problem as exc:
-                if inline(req):
-                    raise
-                section, retry = form_retries.settings(cfg, form, exc)
-                ctx.update(status_code=exc.status, **retry)
-                return admin_page(db, req, ctx, "admin/" + section)
-            return redirect("/admin/" + destination + "?saved=1")
-        raise Problem("Unknown operation.", 404)
+        if post:
+            return admin_submit(db, req, ctx, path, form)
+        return admin_view(db, req, ctx, path, readonly=readonly)
     if path == "setup":
         if not post:
             return page("setup", **ctx, requested=req.query_params.get("requested") == "1")
@@ -961,15 +652,15 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             ctx.update(
                 status_code=exc.status,
                 signature_error=exc.message,
-                typed=form.get("typed", "")[:80],
+                typed=form.get("typed", "")[: identity.MAX_NAME],
             )
             return dashboard(db, ctx)
         return redirect("/dashboard")
     if path == "tips" and not post:
-        return page("tips", guides=guides.GUIDES, scopes=guides.SCOPES, mode_page="tips", **ctx)
+        return portal_page(
+            db, "tips", guides=guides.GUIDES, scopes=guides.SCOPES, mode_page="tips", **ctx
+        )
     if path in ("", "join") and not post:
-        if a:
-            return redirect("/dashboard")
         return page("join" if path else "home", **ctx)
     if not a:
         if path == "dashboard":
@@ -1020,6 +711,337 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
     return dashboard(db, ctx)
 
 
+def admin_view(db, req, ctx, path, *, readonly):
+    """Serve an authenticated administrator's page, poll or download."""
+    cfg = ctx["cfg"]
+    # Keep links from older Inbox entries and update screens usable after an upgrade.
+    if path == "admin" and req.query_params.get("updates") == "1":
+        return redirect("/admin/status?updates=1#software-updates")
+    if path == "admin/alerts":
+        if req.query_params.get("history") == "1":
+            return redirect("/admin/alerts/history")
+        if req.query_params.get("rapid") == "1":
+            return redirect("/admin/alerts/usage")
+    if path == "admin/administrators":
+        return redirect("/admin/people")
+    if path == "admin/people":
+        missing = admins.missing_members(db, cfg["patrol"])
+        ctx["unlinked"] = [a["username"] for a in missing if a["conflict"]]
+        if any(not a["conflict"] for a in missing):
+            if readonly:
+                raise NeedsWrite
+            admins.complete_directory(db, cfg, missing)
+    if path == "admin/update-status":
+        return page(
+            "updates", **update_panel(ctx["traffic"]), session=ctx["session"], show_updates=True
+        )
+    if path == "admin/traffic-status":
+        section = req.query_params.get("section", "overview")
+        check(section in MODE_PAGES, "Unknown section.", 404)
+        if section == "network":
+            ctx.update(portal=portal_settings.read(db), portal_modes=portal_settings.MODES)
+        return page("traffic_status", scope=section, **ctx)
+    if path == "admin/traffic.csv":
+        return Response(
+            traffic.export(db, cfg),
+            media_type="text/csv",
+            headers={"Content-Disposition": 'attachment; filename="libertybridge-traffic.csv"'},
+        )
+    if match := re.fullmatch(r"admin/archives/([a-f0-9]{64})\.zip", path):
+        source, size, name = patrols.download(db, match[1])
+        return StreamingResponse(
+            iter(lambda: source.read(patrols.CHUNK), b""),
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{name}"',
+                "Content-Length": str(size),
+            },
+            background=BackgroundTask(source.close),
+        )
+    return admin_page(db, req, ctx, path)
+
+
+def admin_retry(db, req, ctx, section, error, **draft):
+    """Roll back enhanced submissions or render a safe HTML draft in the original section."""
+    if inline(req):
+        raise error
+    ctx.update(status_code=error.status, **draft)
+    return admin_page(db, req, ctx, "admin/" + section)
+
+
+def admin_submit(db, req, ctx, path, form):
+    """Handle operator submissions after the shared CSRF and role checks."""
+    cfg, op = ctx["cfg"], ctx["session"]["operator"]
+    if path == "admin/alerts":
+        return policy_action(db, req, op, form, ctx)
+    if path == "admin/alerts/usage":
+        try:
+            usage_warnings.save(db, op, form)
+        except Problem as exc:
+            if inline(req):
+                raise
+            ctx.update(
+                status_code=exc.status,
+                warning_error=exc.message,
+                warning_stale=exc.status == 409,
+                warning_section=form.get("section"),
+                warning_forms=usage_warnings.read(db).cards(form),
+            )
+            return admin_page(db, req, ctx, path)
+        anchor = form.get("section", "warning-settings")
+        return redirect(f"/admin/alerts/usage?saved=1#{anchor}")
+    if path == "admin/inbox/review":
+        try:
+            if form.get("kind") == "policy":
+                policy_events.review(db, cfg, op, form)
+            elif "kind" in form:
+                usage_warnings.review(db, cfg, op, form)
+            else:
+                inbox.review(db, op, form)
+        except Problem as exc:
+            if inline(req):
+                raise
+            ctx.update(
+                status_code=exc.status,
+                review_error=exc.message,
+                review_kind=form.get("kind", "conflict"),
+            )
+            if form.get("kind") == "policy" and exc.status == 400:
+                ctx.update(policy_retry=form.get("id"), policy_note=form.get("note", ""))
+            if form.get("action") == "remove" and exc.status == 400:
+                ctx.update(remove_conflict=form.get("id"), remove_target=form.get("target"))
+            return admin_page(db, req, ctx, "admin/inbox")
+        return redirect("/admin/inbox?saved=1")
+    if path == "admin/updates":
+        try:
+            request_update(db, op, form, ctx["traffic"])
+        except Problem as exc:
+            return admin_retry(db, req, ctx, "status", exc, update_error=exc.message)
+        return redirect("/admin/status?updates=1#software-updates")
+    if path == "admin/captive-portal":
+        try:
+            verify_operator(db, op, form.get("password", ""))
+            portal_settings.save(db, op, form)
+        except Problem as exc:
+            return admin_retry(
+                db,
+                req,
+                ctx,
+                "network",
+                exc,
+                portal_error=exc.message,
+                portal_stale=exc.status == 409,
+                portal_mode=form.get("mode", ""),
+            )
+        return redirect("/admin/network?saved=1&portal=1#captive-portal")
+    if path == "admin/address-policy":
+        required = form.get("hardware_only")
+        try:
+            verify_operator(db, op, form.get("password", ""))
+            check(required in ("0", "1"), "Choose an address policy.")
+            check(
+                form.get("previous") == str(int(ctx["traffic"]["hardware_only"])),
+                "The address policy changed. Refresh first.",
+                409,
+            )
+        except Problem as exc:
+            if not ctx["traffic"]["enabled"]:
+                raise
+            return admin_retry(
+                db,
+                req,
+                ctx,
+                "network",
+                exc,
+                address_error=exc.message,
+                address_stale=exc.status == 409,
+                address_choice=required,
+            )
+        db.execute("UPDATE traffic_settings SET hardware_only=? WHERE id=1", (int(required),))
+        state.audit(
+            db,
+            op,
+            "Quota mode requires hardware addresses"
+            if required == "1"
+            else "Quota mode accepts private addresses",
+        )
+        return redirect("/admin/network?saved=1")
+    if path == "admin/traffic-mode":
+        verify_operator(db, op, form.get("password", ""))
+        mode = form.get("mode")
+        traffic.request_mode(db, op, ctx["traffic"], mode, form.get("previous"))
+        section = form.get("section")
+        return redirect(MODE_PAGES.get(section, "/admin"))
+    if path == "admin/archives/delete":
+        verify_operator(db, op, form.get("current_password", ""))
+        patrols.delete(db, op, form)
+        return redirect("/admin/patrol?saved=1")
+    if path == "admin/my-usage":
+        return redirect("/dashboard")
+    if path == "admin/interfaces":
+        return interface_action(db, req, ctx, form)
+    if path in ("admin/apply-network", "admin/discard-network"):
+        return management_action(db, req, ctx, path, form)
+    if path == "admin/administrators":
+        check(form.get("action") == "password", "Manage administrators in Accounts.", 409)
+        try:
+            with operator_attempt():
+                admins.manage(db, op, form)
+        except Problem as exc:
+            a = ctx["user"]
+            if not a or a["administrator"] != op:
+                raise
+            return admin_retry(
+                db, req, ctx, "people", exc, password_error=exc.message, edit_id=str(a["id"])
+            )
+        return redirect("/")
+    if path == "admin/setup":
+        return enrollment_action(db, req, ctx, form)
+    if path == "admin/review":
+        return account_action(db, req, ctx, form)
+    if path == "admin/settings":
+        try:
+            destination = settings.save(db, cfg, op, form)
+        except Problem as exc:
+            if inline(req):
+                raise
+            section, retry = form_retries.settings(cfg, form, exc)
+            return admin_retry(db, req, ctx, section, exc, **retry)
+        return redirect("/admin/" + destination + "?saved=1")
+    raise Problem("Unknown operation.", 404)
+
+
+def interface_action(db, req, ctx, form):
+    op = ctx["session"]["operator"]
+    check(os.environ.get("LB_ENABLE_NETWORK") == "1", "Network changes unavailable.", 403)
+    action = form.get("action")
+    roles = {key: form[key][:16] for key in ("management", "router", "lan") if key in form}
+    try:
+        verify_operator(db, op, form.get("current_password", ""))
+        check(action in ("schedule", "cancel"), "Choose an interface action.")
+        check(
+            not traffic.worker_update_active(),
+            "Wait for the software update to finish.",
+            409,
+        )
+        message = dict(interfaces=action, revision=form.get("revision", ""))
+        if action == "schedule":
+            check(form.get("confirm") == "yes", "Confirm the cabling and console access.")
+            message["roles"] = roles
+        try:
+            result = appliance.exchange(message)
+            check(result.get("changed") is True, "Check the interface settings again.", 409)
+        except ValueError as exc:
+            raise Problem(str(exc), 409) from exc
+    except Problem as exc:
+        return admin_retry(
+            db,
+            req,
+            ctx,
+            "network",
+            exc,
+            interface_error=exc.message,
+            interface_fields=roles,
+            interface_revision=form.get("revision", ""),
+        )
+    if action == "schedule":
+        assignments = ", ".join(f"{key} {value}" for key, value in roles.items())
+        state.audit(db, op, f"Scheduled interface change at next boot · {assignments}")
+    else:
+        state.audit(db, op, "Canceled scheduled interface change")
+    return redirect("/admin/network?interfaces=1&saved=1#interfaces")
+
+
+def management_action(db, req, ctx, path, form):
+    cfg, op = ctx["cfg"], ctx["session"]["operator"]
+    apply = path == "admin/apply-network"
+    try:
+        if apply:
+            check(
+                os.environ.get("LB_ENABLE_NETWORK") == "1",
+                "Network changes unavailable.",
+                403,
+            )
+            verify_operator(db, op, form.get("current_password", ""))
+        draft = settings.pending_network(cfg, form.get("draft"))
+        if not apply:
+            db.execute("UPDATE settings SET ipconfig=NULL")
+            state.audit(db, op, "Discarded pending management IP and DNS settings")
+            return redirect("/admin/network?discarded=1#network-draft")
+        check(form.get("confirm") == "yes", "Review and confirm the changes first.", 409)
+        settings.check_management_target(db, draft)
+        try:
+            changed = appliance.apply_saved(draft, form.get("revision", ""))
+        except ValueError as exc:
+            raise Problem(str(exc), 409) from exc
+    except Problem as exc:
+        return admin_retry(db, req, ctx, "network", exc, apply_error=exc.message)
+    db.execute("UPDATE settings SET ipconfig=NULL")
+    state.audit(
+        db,
+        op,
+        "Applied management IP and DNS settings"
+        if changed
+        else "Verified unchanged management network",
+    )
+    return redirect("/admin/network?applied=1")
+
+
+def enrollment_action(db, req, ctx, form):
+    cfg, op = ctx["cfg"], ctx["session"]["operator"]
+    from_inbox = form.get("action") in ("dismiss-request", "recover-request")
+    try:
+        if form.get("action") == "add" and form.get("administrator") == "yes":
+            with operator_attempt():
+                username = admins.manage(db, op, dict(form, action="create"))
+            admins.crew_account(db, cfg, username)
+            return redirect("/admin/people?saved=1")
+        if from_inbox:
+            reset_requests.review(db, cfg, op, form)
+            if form["action"] == "dismiss-request":
+                return redirect("/admin/inbox?saved=1")
+            form = dict(form, action="recover")
+        member, code = accounts.issue_setup(db, cfg, op, form)
+    except Problem as exc:
+        if form.get("action") == "add":
+            return admin_retry(db, req, ctx, "people", exc, **form_retries.enrollment(form, exc))
+        if not from_inbox:
+            raise
+        return admin_retry(
+            db, req, ctx, "inbox", exc, review_error=exc.message, reset_retry=form.get("id")
+        )
+    if inline(req):
+        receipt = templates.get_template("setup_receipt.html").render(member=member, code=code)
+        destination = "/admin/inbox" if from_inbox else "/admin/people"
+        return JSONResponse({"receipt": receipt, "location": destination})
+    return portal_page(db, "setup_code", **ctx, member=member, code=code, from_inbox=from_inbox)
+
+
+def account_action(db, req, ctx, form):
+    cfg, op = ctx["cfg"], ctx["session"]["operator"]
+    action = form.get("action")
+    try:
+        if form.get("action") in ("deny", "delete"):
+            # Old open forms promised that signed agreements would be retained.
+            check(
+                form.get("removal") == "erase-agreements",
+                "Removal now deletes signed agreements. Reload Accounts before continuing.",
+                409,
+            )
+        if action in ("edit", "suspend", "restore", "delete"):
+
+            def confirm(password):
+                verify_operator(db, op, password)
+
+            account_editor.manage(db, cfg, op, form, confirm)
+        else:
+            accounts.review(db, cfg, op, form)
+    except Problem as exc:
+        return admin_retry(db, req, ctx, "people", exc, **form_retries.account_review(form, exc))
+    queue = review_filter(form.get("return_status"))
+    return redirect("/admin/people?saved=1" + (f"&status={queue}" if queue else ""))
+
+
 def dashboard(db, ctx):
     a, cfg = ctx["user"], ctx["cfg"]
     current = accounts.signed(db, a["id"], cfg["terms"]["version"])
@@ -1031,18 +1053,18 @@ def dashboard(db, ctx):
         (a["id"],),
     ).fetchall()
     if a["status"] == "active":
-        balance = state.balance(db, cfg, a)
-        cycle = pace.personal_report(db, cfg, a, now=cfg["as_of"])
-        usage = attribution.usage_month(db, cfg, a["person"], balance=balance)
+        summary = pace.personal_summary(db, cfg, a, now=cfg["as_of"])
+        usage = attribution.usage_month(db, cfg, a["person"], balance=summary.balance)
         ctx.update(
-            balance=balance,
-            cycle=cycle,
-            plot=charts.chart(cycle, cfg["plan"].zone),
+            balance=summary.balance,
+            cycle=summary.cycle,
+            plot=charts.chart(summary.cycle, cfg["plan"].zone),
             usage_month=usage,
             coverage=attribution.coverage(usage),
-            device_totals=state.device_totals(db, cfg, a["person"]),
+            device_totals=summary.device_totals,
         )
-    return page(
+    return portal_page(
+        db,
         "dashboard",
         **ctx,
         mode_page="dashboard",

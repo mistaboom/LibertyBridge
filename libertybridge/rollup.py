@@ -16,7 +16,8 @@ from zoneinfo import ZoneInfo
 from .meter import Sample
 
 
-def _window(generation, plan, stamp):
+def calendar_bucket(plan, stamp):
+    """Shared provider-day and cutoff boundaries inside one UTC hour."""
     # One UTC hour can contain a calendar midnight or a provider checkpoint.
     # pace.report includes readings exactly at the daily cutoff on the earlier
     # side. The collector separately rejects crossing a cycle or a patrol.
@@ -24,7 +25,11 @@ def _window(generation, plan, stamp):
     cutoff = local.replace(
         hour=plan.hour, minute=plan.minute, second=0, microsecond=0, fold=0
     ).astimezone(UTC)
-    return generation, plan, stamp.date(), stamp.hour, local.date(), stamp <= cutoff
+    return local.date(), stamp <= cutoff
+
+
+def _window(generation, plan, stamp):
+    return generation, plan, stamp.date(), stamp.hour, *calendar_bucket(plan, stamp)
 
 
 def _extend(db, anchor, sample):

@@ -9,6 +9,7 @@ from ipaddress import ip_address, ip_network
 
 from libertybridge import redirect, traffic_rules as gate
 from libertybridge.observe import Observer
+from libertybridge.packet_fanout import Fanout
 from tools.bridge_lab import Lab, run
 
 
@@ -70,6 +71,39 @@ def check(lab, permitted):
         for tag in TAGS:
             probe(lab, tag, version, 2, True)
             probe(lab, tag, version, 3, (tag, version) in permitted)
+
+
+def check_fanout(lab, networks, pairs):
+    """Exercise the actual Linux selector on both ports and both IP families."""
+    fanout = Fanout(3)
+    sources = []
+    try:
+        for _ in range(3):
+            source = Observer("lan", router="router", buffered=True, fanout=fanout)
+            source.watch_macs = {MAC}
+            sources.append(source)
+        fanout.start()
+        check(lab, pairs)
+        for position, source in enumerate(sources):
+            expected = {}
+            for tag, version in pairs:
+                address = ip_address(addr(tag, version, 1))
+                if (int(address) & 0xFFFFFFFF) % len(sources) != position:
+                    continue
+                size, label = (84, "proto_icmp") if version == 4 else (104, "proto_icmpv6")
+                expected[tag, MAC, str(address), label] = (size, size)
+            if source.poll(tuple(networks), 0.12) != expected or source.drops:
+                raise RuntimeError("Unexpected per-reader inspection coverage")
+            devices = {key[:3] for key in expected if key[3] == "proto_icmp"}
+            if source.attachments != devices:
+                raise RuntimeError("LAN ingress did not follow the same client")
+    finally:
+        for source in sources:
+            source.close()
+    print(
+        "PASS  Fanout keeps bidirectional IPv4 and IPv6 and LAN attachment evidence together",
+        flush=True,
+    )
 
 
 def captive(lab, networks):
@@ -252,6 +286,7 @@ def test(lab):
 
     install("monitor")
     measured(all_pairs)
+    check_fanout(lab, networks, all_pairs)
     print(
         "PASS  Native and tagged IPv4/IPv6 IP lengths match exactly in both directions", flush=True
     )

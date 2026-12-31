@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 from test_portal import PortalCase
 
-from libertybridge import accounts, state
+from libertybridge import accounts, state, web
 
 
 class DirectoryRefreshTests(PortalCase):
@@ -18,6 +18,19 @@ class DirectoryRefreshTests(PortalCase):
             ]
             for kind in ("directory", "balance")
         }
+
+    def test_rendering_releases_only_read_only_snapshots(self):
+        with patch.object(web, "page") as render:
+            for write in (False, True):
+                with state.database(write=write) as db:
+                    if not write:
+                        db.execute("PRAGMA query_only=ON")
+                    db.execute("SELECT 1 FROM settings").fetchone()
+                    render.side_effect = lambda *args, **kwargs: self.assertEqual(
+                        db.in_transaction, write
+                    )
+                    web.portal_page(db, "admin", session={"operator": "operator"}, inbox_count=0)
+            self.assertEqual(render.call_count, 2)
 
     def test_waiting_queue_polls_without_rendering_or_recalculating_usage(self):
         page = self.get(self.admin, self.path)
@@ -84,7 +97,15 @@ class DirectoryRefreshTests(PortalCase):
         self.check_response(self.admin.get(self.path, headers=headers), 204)
         with state.database(write=True) as db:
             db.execute("UPDATE usage SET uploaded=30")
-        changed = self.check_response(self.admin.get(self.path, headers=headers), 200)
+        with (
+            patch.object(accounts, "cycle_usage", wraps=accounts.cycle_usage) as usage,
+            patch.object(
+                accounts, "signature_versions", wraps=accounts.signature_versions
+            ) as signed,
+        ):
+            changed = self.check_response(self.admin.get(self.path, headers=headers), 200)
+        usage.assert_called_once()
+        signed.assert_called_once()
         self.assertIn('data-used="34"', changed.text)
 
     def test_overview_banner_matches_accounts_without_loading_directory_or_inbox(self):

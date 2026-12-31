@@ -31,9 +31,34 @@ function bindResult(box, dismiss) {
     close.addEventListener("click", dismiss);
 }
 
+// Keep validation and submission in sync with a select, including after a
+// draft is reset. Retain the previous value if the user switches back.
+function requireWhen(select, value, field) {
+    const label = field.closest("label");
+    function update() {
+        label.hidden = field.disabled = select.value !== value;
+        field.required = !field.disabled;
+    }
+    select.addEventListener("input", update);
+    select.form.addEventListener("reset", () => queueMicrotask(update));
+    update();
+}
+
 // On small screens the section list can fold away. Without JS all links stay visible.
 const menu = document.querySelector(".menu-toggle");
 if (menu) {
+    // The collapsed menu repeats the current Inbox count. A review or poll
+    // may replace the navigation without touching the toggle or its focus.
+    const target = menu.getAttribute("aria-controls");
+    function mirrorCount(nav) {
+        menu.querySelector(".pending-count")?.remove();
+        const badge = nav.querySelector(".pending-count");
+        if (badge) menu.append(badge.cloneNode(true));
+    }
+    mirrorCount(byId(target));
+    document.addEventListener("lb:updated", event => {
+        if (event.detail.current.id === target) mirrorCount(event.detail.current);
+    });
     menu.hidden = false;
     menu.addEventListener("click", () => {
         menu.setAttribute("aria-expanded", String(menu.getAttribute("aria-expanded") !== "true"));

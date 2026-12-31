@@ -73,12 +73,14 @@ def _rows(cfg, batches):
                 )
 
 
-def _sites(db, cfg, batches, owners):
+def _sites(db, cfg, batches, owners, continuous):
     manual = {row[0] for row in db.execute("SELECT device FROM manual_devices")}
     for interval, stamp, cycle in batches:
         if cycle != cfg["start"]:
             continue
         for (attachment, domain), (up, down) in interval.sites.items():
+            if interval.prefetched and attachment not in continuous:
+                continue
             link = owners.get(attachment)
             if not link or link[0] in manual or not _valid(up, down):
                 continue
@@ -103,7 +105,15 @@ def _sites(db, cfg, batches, owners):
             )
 
 
-def stage(db, cfg, intervals, *, owners=None):
+def _stage_rows(db, table, insert, rows):
+    room = _MAX_ROWS - db.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+    if room > 0:
+        db.executemany(insert, islice(rows, room))
+    if next(rows, None) is not None:
+        LOG.warning("Capacity reached for %s, some estimates were omitted", table)
+
+
+def stage(db, cfg, intervals, *, owners=None, continuous=()):
     """Store recent bins under the observer's write lock, without updating usage.
 
     Owners must be stable direct bindings verified at both ends of this poll.
@@ -119,24 +129,24 @@ def stage(db, cfg, intervals, *, owners=None):
             if earliest <= stamp <= latest:
                 cycle = cycle_bounds(cfg["plan"], interval.stamp)[0].isoformat()
                 batches.append((interval, stamp, cycle))
-        room = _MAX_ROWS - db.execute("SELECT count(*) FROM service_estimates").fetchone()[0]
-        if room > 0:
-            db.executemany(
-                """INSERT OR IGNORE INTO service_estimates
-                              (stamp,patrol,cycle,vlan,mac,address,service,uploaded,downloaded)
-                              VALUES(?,?,?,?,?,?,?,?,?)""",
-                islice(_rows(cfg, batches), room),
-            )
+        _stage_rows(
+            db,
+            "service_estimates",
+            """INSERT OR IGNORE INTO service_estimates
+                   (stamp,patrol,cycle,vlan,mac,address,service,uploaded,downloaded)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+            _rows(cfg, batches),
+        )
         _prune(db, cfg, sites=True)
         if owners and any(batch.sites for batch, _, _ in batches):
-            room = _MAX_ROWS - db.execute("SELECT count(*) FROM site_estimates").fetchone()[0]
-            if room > 0:
-                db.executemany(
-                    """INSERT OR IGNORE INTO site_estimates
-                                  (stamp,patrol,cycle,device,vlan,mac,address,domain,uploaded,downloaded)
-                                  VALUES(?,?,?,?,?,?,?,?,?,?)""",
-                    islice(_sites(db, cfg, batches, owners), room),
-                )
+            _stage_rows(
+                db,
+                "site_estimates",
+                """INSERT OR IGNORE INTO site_estimates
+                       (stamp,patrol,cycle,device,vlan,mac,address,domain,uploaded,downloaded)
+                       VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                _sites(db, cfg, batches, owners, continuous),
+            )
     except _OPTIONAL_ERRORS:
         LOG.warning("Service estimates unavailable for this observation")
 
@@ -161,6 +171,18 @@ def _consume(db, cfg, cycle):
     return amounts
 
 
+def discard(db, start):
+    """Drop evidence for a failed classification so a later poll cannot reuse it."""
+    cycle = start.astimezone(UTC).isoformat()
+    for table in ("service_estimates", "site_estimates"):
+        try:
+            db.execute(f"DELETE FROM {table} WHERE cycle=?", (cycle,))
+        except sqlite3.Error:
+            if not db.in_transaction:
+                raise
+            LOG.warning("Could not discard unavailable service evidence")
+
+
 def _allocate(limit, estimates):
     """Cap observed shares by direction using integer largest remainders."""
     total = sum(estimates.values())
@@ -178,6 +200,14 @@ def _allocate(limit, estimates):
 
 
 def _split(limits, estimates):
+    # The common case of one label covering both directions needs no sorting
+    # or remainder allocation. Both counters collect the same set of keys.
+    sent, received = estimates
+    if len(sent) == 1 and len(received) == 1:
+        name = next(iter(sent))
+        if name in received and (sent[name], received[name]) == limits:
+            yield name, limits
+            return
     uploads, downloads = (_allocate(n, counts) for n, counts in zip(limits, estimates))
     for label in sorted(uploads.keys() | downloads.keys()):
         pair = uploads.get(label, 0), downloads.get(label, 0)
@@ -254,7 +284,11 @@ def reconcile(db, cfg, start, readings, *, owners=None):
 
     result = {}
     for (vlan, mac, address), pair in readings.items():
-        counts = evidence.pop((vlan, mac.upper(), address), ({}, {}))
+        counts = evidence.pop((vlan, mac.upper(), address), None)
+        if counts is None:
+            if any(pair):
+                result[vlan, mac, address, "unknown"] = pair
+            continue
         for label, amounts in _split(pair, counts):
             result[vlan, mac, address, label] = amounts
     try:

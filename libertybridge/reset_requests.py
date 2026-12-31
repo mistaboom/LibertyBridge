@@ -35,13 +35,20 @@ def submit(db, cfg, form):
     )
 
 
+_PENDING = """FROM password_requests r JOIN crew_accounts a ON a.id=r.account
+              WHERE a.patrol=? AND a.administrator IS NULL AND a.status IN ('pending','active')"""
+
+
+def pending_count(db, cfg):
+    """Count the same visible requests without preparing review tokens."""
+    return db.execute("SELECT count(*) " + _PENDING, (cfg["patrol"],)).fetchone()[0]
+
+
 def pending(db, cfg, account=None):
     """Bind the in-person ID check to the request and the displayed identity."""
     rows = db.execute(
-        """SELECT a.id,a.full_name,a.username,r.requested,r.id AS request_id
-           FROM password_requests r JOIN crew_accounts a ON a.id=r.account
-           WHERE a.patrol=? AND a.administrator IS NULL AND a.status IN ('pending','active')
-             AND (? IS NULL OR a.id=?) ORDER BY r.id""",
+        f"""SELECT a.id,a.full_name,a.username,r.requested,r.id AS request_id
+            {_PENDING} AND (? IS NULL OR a.id=?) ORDER BY r.id""",
         (cfg["patrol"], account, account),
     )
     return tuple(dict(row, token=state.digest(repr(tuple(row)))) for row in rows)

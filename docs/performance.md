@@ -1,4 +1,31 @@
-# Debian 13 capacity test · 28 December 2026
+# LibertyBridge capacity tests
+
+## 0.27 packet inspection and accounting · 31 December 2026 UTC
+
+On a four-core, eight-thread i7-1065G7 running Debian 13 and Python 3.13, the final virtual bridge trials inspected every packet at 1 Gbit/s in each direction. **Reliable 2.5 or 10 Gbit/s inspection remains unverified.** The earlier 10 Gbit/s forwarding result below measured a different workload. No physical NIC or appliance capacity rating follows from either test.
+
+These are the [five consecutive results](benchmarks/inspection-0.27.json) with the final packet decoder, including the failed trials. Each used a synchronized ten-second workload, 1,500-byte UDP/IP packets over VLAN 2, quota enforcement and one client address per reader. Half the packets carried advancing RTP headers. The rest were intentionally opaque. The strict checks compared captured bytes, packet counts, client, direction and protocol classification with the transmitted workload. Every datagram reached its destination and Linux counted every byte, even when the observer fell behind.
+
+| Target per direction | Clients / readers | Measured IP Mbit/s per direction | Bytes inspected | Dropped copies | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| 1,000 upload | 1 | 999.994 | 100% | 0 | Pass |
+| 1,000 download | 1 | 999.994 | 100% | 0 | Pass |
+| 1,000 simultaneous | 3 | 999.989 each | 100% | 0 | Pass |
+| 2,500 download | 4 | 2,280.701 | 95.56% | 92,547 | Fail |
+| 2,500 upload | 4 | 2,098.928 | 87.18% | 534,164 | Fail |
+
+One earlier four-reader download reached 2,499.986 Mbit/s with no losses. Earlier gigabit trials also dropped copies under load. Capture drops can include both LAN ingress and router egress copies of an upload. Sender, receiver, switch, bridge and inspection processes shared one CPU package. These trials exclude database writes and Ethernet overhead. Smaller packets, unevenly distributed clients, complex traffic and long runs can change the result considerably. Repeat the [isolated lab](lab.md#classifier-load-tests) on intended hardware and check the [reader and memory settings](monitoring.md#tuning-packet-inspection). Require repeatable clean results under concurrent portal and worker load before relying on a capacity figure.
+
+A separate run with three readers, the real monitor, controller and SQLite sent 360,000 smaller packets at 20,000 packets/s. It recorded all 103,680,000 IP bytes with zero capture drops. The dashboard retained 98.7% of the known RTP bytes as RTP after matching asynchronous reports. Inspection, service identification and billable bytes are different measurements.
+
+### Where CPU time changed
+
+- Compared with `794d678`, median CPU time in three paired in-memory packet replays fell from 7.31 to 4.58 microseconds per packet for alternating RTP and opaque UDP, 4.16 to 3.88 for TCP and 3.34 to 3.02 for a stream with a TLS handshake. Each trial replayed 120,000 synthetic packets through the ring block reader and classifiers. These numbers isolate decoder costs.
+- In three paired synthetic meter runs with 280 devices, 168 hours of history and 30 checkpoints, CPU time per poll fell from 50.5 to 39.7 ms. Median commit time fell from 32.1 to 24.6 ms. Device and vessel totals stayed exact with every third observation absent.
+- With 140 people and 168,000 hourly readings, median CPU time for direct page renders fell by 27% for crew dashboards, 45% for Overview, 41% for Accounts and 54% for Inbox. The administrator's own dashboard rose from 3.4 to 32.7 ms because the new badge checks pending items across the roster. These timings exclude the browser and HTTP transport.
+- In a Chromium navigation sequence through sign-in, tips, registration, setup and back to sign-in, static transfers fell from 30 to 10 and static body bytes from 223,340 to 57,761. The first sign-in page needs one additional stylesheet. Only versioned public assets receive long cache lifetimes.
+
+## Earlier Debian 13 capacity test · 28 December 2026
 
 The benchmark host supported the simulated 140-person workload. The most noticeable delay came when everyone signed in at once. Forwarding performance depends heavily on packet size. Test both physical ports in isolation before putting an appliance inline.
 

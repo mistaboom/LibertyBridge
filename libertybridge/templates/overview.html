@@ -5,7 +5,7 @@
 {% include "pace.html" %}
 {% include "usage_ranking.html" %}
 {% if monitoring %}
-  {% from "traffic_status.html" import totals with context %}{{totals()}}
+  {% from "traffic_panels.html" import totals with context %}{{totals()}}
 {% else %}
   <p class="notice caution">Traffic monitor offline. Only saved readings appear here.</p>
 {% endif %}

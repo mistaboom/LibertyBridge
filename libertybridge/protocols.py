@@ -12,6 +12,13 @@ from . import media, short_quic, tunnels
 # media stream. Leave estimates without a visible handshake until last.
 _DATAGRAM = (media, tunnels, short_quic)
 DETECTORS = tuple(module.detect for module in _DATAGRAM)
+# Dispatch on the current header, never a cached flow label. A detector
+# without an explicit restriction receives every datagram.
+CANDIDATES = tuple(
+    tuple(m.detect for m in _DATAGRAM if first in getattr(m, "FIRST_BYTES", range(256)))
+    for first in range(256)
+)
+ANY_HEADER_PORTS = frozenset().union(*(getattr(m, "ANY_HEADER_PORTS", ()) for m in _DATAGRAM))
 SHORT = {"proto_icmpv6": "ICMPv6", "proto_tls_likely": "likely TLS"}
 
 # The IP protocol field can name a control or encapsulation protocol directly.

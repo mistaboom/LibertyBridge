@@ -7,6 +7,7 @@ import secrets
 import sqlite3
 from datetime import datetime, timedelta
 from itertools import chain
+from types import MappingProxyType
 
 from . import live_meter, service_estimates, state, traffic, unassigned, usage_events
 from .billing import cycle_bounds
@@ -52,17 +53,58 @@ def _deltas(db, secret, snapshot):
     return values
 
 
-def _attribution(db, cfg, start, readings, owners):
-    """Isolate classifier and site failures from the ledger."""
+def _record_window(db, cfg, start, window, readings, bypass, owners):
+    """Only accept labels that preserve every attachment's directional byte counts.
+
+    Include writing service details in the savepoint. A failed detail insert
+    can happen after updating a usage row or writing sites. Roll both back
+    before recording the same kernel deltas as unknown. A failed ledger write
+    or loss of the outer transaction must still stop checkpoint advancement.
+    """
+    overflow = readings.pop((), (0, 0))
+
+    def write(labels):
+        return live_meter.record_verified(
+            db,
+            window,
+            labels,
+            bypass,
+            owners,
+            index_unassigned=window["start"] == cfg["start"],
+            unattributed=overflow,
+        )
+
     db.execute("SAVEPOINT classify")
     try:
-        return service_estimates.reconcile(db, cfg, start, readings, owners=owners)
-    except (ValueError, TypeError, ArithmeticError, sqlite3.Error):
+        labels = service_estimates.reconcile(
+            db, cfg, start, MappingProxyType(readings), owners=MappingProxyType(owners)
+        )
+        totals = {}
+        for (vlan, mac, address, _), (up, down) in labels.items():
+            key = vlan, mac, address
+            sent, received = totals.get(key, (0, 0))
+            totals[key] = sent + up, received + down
+        if totals != readings:
+            raise ValueError("Service totals disagree with forwarding counters")
+        return write(labels)
+    except (
+        ArithmeticError,
+        AttributeError,
+        LookupError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+        sqlite3.Error,
+    ):
+        if not db.in_transaction:
+            raise
         db.execute("ROLLBACK TO classify")
+        service_estimates.discard(db, start)
         LOG.warning("Service estimates unavailable. Recording unclassified traffic.")
-        return {(*key, "unknown"): pair for key, pair in readings.items()}
+        return write({(*key, "unknown"): pair for key, pair in readings.items()})
     finally:
-        db.execute("RELEASE classify")
+        if db.in_transaction:
+            db.execute("RELEASE classify")
 
 
 def commit(db, cfg, snapshots, networks, bypass):
@@ -124,9 +166,9 @@ def commit(db, cfg, snapshots, networks, bypass):
         # An external table flush or reboot may have discarded the unpolled tail.
         gap = True
     for start, readings in sorted(cycles.items()):
-        active = start == current
         window = cfg
-        if not active:
+        stable_owners = owners
+        if start != current:
             _, end = cycle_bounds(cfg["plan"], start)
             window = dict(
                 cfg,
@@ -134,18 +176,9 @@ def commit(db, cfg, snapshots, networks, bypass):
                 end=end.isoformat(),
                 as_of=end - timedelta(microseconds=1),
             )
-        overflow = readings.pop((), (0, 0))
-        labels = _attribution(db, cfg, start, readings, owners)
-        charged = live_meter.record(
-            db,
-            window,
-            labels,
-            networks,
-            bypass,
-            owners,
-            index_unassigned=active,
-            unattributed=overflow,
-        )
+            # A late bank also requires eligibility at that cycle's closing instant.
+            stable_owners = traffic.stable_bindings(db, window, networks, bypass, owners)
+        charged = _record_window(db, cfg, start, window, readings, bypass, stable_owners)
     # Sweep earlier matches even on idle polls, including after approval or an
     # upgrade. Defer if policy changed while the kernel snapshot was being read.
     if owners and (networks, bypass) == traffic.policy(db):

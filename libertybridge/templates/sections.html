@@ -34,6 +34,17 @@
   </a>
 {% endmacro %}
 
+{% macro reading(label, value, id='', warning=false, href='') -%}
+  <div class="line">{% if href %}<a href="{{href}}">{{label}}</a>{% else %}{{label}}{% endif %} <b
+    {%- if id %} id="{{id}}"{% endif %}{% if warning %} class="warning"{% endif %}>{{value}}</b></div>
+{%- endmacro %}
+
+{% macro pending_count(count, repeated=false) -%}
+  {%- if count -%}
+    <span class="pending-count{{' admin-count' if repeated else ''}}" aria-label="{{count}} pending alert{{'s' if count != 1 else ''}}">{{count}}</span>
+  {%- endif -%}
+{%- endmacro %}
+
 {% macro disclosure(title, id='', meta='', opened=false, refresh='', count=none, shortcut=none, attention=false, remember=false) %}
   <details class="panel disclosure{% if attention %} attention{% endif %}"{% if id %} id="{{id}}"{% endif %}
            {%- if refresh %} data-refresh="{{refresh}}"{% endif %}{% if remember %} data-remember-open{% endif %}{% if opened %} open{% endif %}>

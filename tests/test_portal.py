@@ -1652,7 +1652,7 @@ class PortalTests(PortalCase):
         uid = self.join(self.member)
         agreement = self.get(self.admin, "/admin/agreement").text
         self.assertIn(f"/record/{uid}/1.pdf", agreement)
-        self.assertIn('src="/static/table.js"', agreement)
+        self.assertIn(f'src="{web.assets.urls["table.js"]}"', agreement)
         self.assertLess(agreement.index('id="receipts"'), agreement.index("Access agreement"))
         editor = agreement.split('value="publish"', 1)[1].split("</form>", 1)[0]
         self.assertLess(editor.index('name="vessel"'), editor.index('name="body"'))

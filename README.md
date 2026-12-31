@@ -1,8 +1,10 @@
 # LibertyBridge
 
-LibertyBridge 0.25 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
+LibertyBridge 0.27 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
 
 [Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Domain alerts preview](docs/policy-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Stress tests](docs/performance.md) · [Inline deployment plan](docs/inline.md)
+
+See the [0.27 release notes](docs/releases/v0.27.0.md) and [packet inspection settings](docs/monitoring.md#tuning-packet-inspection) for deployment and capacity testing.
 
 ## Install and update
 
@@ -18,7 +20,7 @@ Open the appliance’s HTTPS address from the onboard LAN. Find the address with
 bash tools/open-onboard.sh
 ```
 
-1. Sign in with an administrator account to see your own usage. Select **Administration** in the top bar to open the console. Select **My usage** to return. Both pages share your four-hour administrator session. Use **Sign out** when finished. The SSH recovery launcher `bash tools/open-preview.sh` provides loopback URLs for use if the LAN portal is unavailable.
+1. Sign in with an administrator account to see your own usage. Select **Administration** in the top bar to open the console. Select **My usage** to return. The Administration button repeats the Inbox count when items need attention. Both pages share your four-hour administrator session. Use **Sign out** when finished. The SSH recovery launcher `bash tools/open-preview.sh` provides loopback URLs for use if the LAN portal is unavailable.
 2. In **Accounts**, use **+ Account** to add crew or administrators. Expand **Manage** to edit names, allowances and administrator access. Changing roles requires your current administrator password. The initial administrator is created locally with `sudo /usr/local/sbin/libertybridge bootstrap-admin`. It prompts privately and only works before any administrator exists. No administrator sign-in code is required.
 3. For a second user at the same time, open the portal in a private window or a different browser profile. Test with fictitious details. The app persists real changes across restarts.
 4. Select **Create account**, sign the draft agreement and submit. Normal registration requires no code. Correct a mistyped name or an incomplete drawing in place. The same inline messages appear when renewing an agreement. Once signed, bring your ID and request number to one of the listed administrators. From **Accounts**, compare ID and request number in person, resolve possible duplicate identities and approve. After approval, the bridge can [link the signup device automatically](docs/operations.md#signing-and-approval) when it sees the same hardware MAC on the same network. If the device does not link, select **Check status** or open **My usage** on that device.

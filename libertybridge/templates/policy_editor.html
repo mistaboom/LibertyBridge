@@ -1,3 +1,4 @@
+{% from "fields.html" import select_field %}
 {% from "feedback.html" import feedback %}
 
 {% macro policy_key(policy) -%}
@@ -42,13 +43,8 @@
       <small>Enter up to 500 registrable domains per field. Exceptions override every list in this policy.</small>
     </fieldset>
     <div class="pair">
-      <label>Match rule
-        <select name="rule">
-          {% for key, label in (('all', 'All lists'), ('any', 'Any list'), ('minimum', 'At least N lists')) %}
-            <option value="{{key}}"{% if key==draft.rule %} selected{% endif %}>{{label}}</option>
-          {% endfor %}
-        </select>
-      </label>
+      {{select_field('Match rule', 'rule', [
+        ('all', 'All lists'), ('any', 'Any list'), ('minimum', 'At least N lists')], draft.rule)}}
       <label class="policy-minimum">Minimum lists
         <input type="number" name="minimum" min="1" max="8" value="{{draft.minimum}}">
       </label>

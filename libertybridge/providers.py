@@ -34,6 +34,12 @@ def _index(version):
     return starts, ends, labels
 
 
+def prepare():
+    """Build both immutable network indexes before opening packet queues."""
+    for version in (4, 6):
+        _index(version)
+
+
 def lookup(peer: IPv4Address | IPv6Address) -> str:
     """Return a net_* label key or unknown, without contacting any service."""
     if not isinstance(peer, (IPv4Address, IPv6Address)):

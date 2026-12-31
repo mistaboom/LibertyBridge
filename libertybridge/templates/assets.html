@@ -1,0 +1,14 @@
+{# Preserve script order across the shared shell and page-specific views. #}
+{% macro load() -%}
+  {% for name in varargs -%}
+    {% if name.endswith('.css') -%}
+      <link rel="stylesheet" href="{{asset_urls[name]}}">
+    {% else -%}
+      <script src="{{asset_urls[name]}}" defer></script>
+    {% endif -%}
+  {% endfor -%}
+{%- endmacro %}
+
+{% macro usage() -%}
+  {{load('pace.css', 'ranking.css', 'pace.js')}}
+{%- endmacro %}

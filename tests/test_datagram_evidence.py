@@ -73,6 +73,30 @@ class EvidenceTests(unittest.TestCase):
             packet = rand.randbytes(rand.randint(1, 1300))
             self.assertEqual(self.send(packet, port, i % 2, port=port), "unknown")
 
+    def test_header_dispatch_matches_full_chain_including_state_resets(self):
+        indexed = DatagramEvidence(
+            protocols.DETECTORS, protocols.CANDIDATES, protocols.ANY_HEADER_PORTS
+        )
+        rand = random.Random(19)
+        bodies = [
+            *(bytes([i]) + rand.randbytes(95) for i in range(256)),
+            *(wireguard(i) for i in range(9)),
+            *(rtp(i) for i in range(10)),
+            *(turn(rtp(i), channel=0x4801) for i in range(8)),
+            *(bytes([64 + i]) + b"abcdefgh" + bytes(32 + i) for i in range(30)),
+            bytes(50),
+            b"@abcdefgh" + bytes(50),
+        ]
+        for port in (500, 4500, 443, 16393):
+            for i, packet in enumerate(bodies):
+                args = (port, packet, 0, len(packet), port, i % 2, i / 100)
+                label, token = self.cache.detect(*args)
+                actual, actual_token = indexed.detect(*args)
+                self.assertEqual((label, bool(token)), (actual, bool(actual_token)))
+        indexed.clear()
+        self.assertEqual(indexed.detect(1, bytes(100), 0, 100, 443, True, 0), ("unknown", None))
+        self.assertFalse(indexed.flows)
+
     def test_approved_labels_and_network_combinations_preserve_confidence(self):
         for key in protocols.LABELS:
             self.assertEqual(classify.identification(key), "protocol")

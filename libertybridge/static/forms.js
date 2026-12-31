@@ -2,9 +2,11 @@
 
 // The server still owns validation, authorization and all policy decisions.
 // A plain form submit remains available in browsers without these APIs.
+const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" in SubmitEvent.prototype &&
+    window.URLSearchParams && window.AbortController && window.DOMParser);
+
 (() => {
-    if (!window.fetch || !window.SubmitEvent || !("submitter" in SubmitEvent.prototype) ||
-        !window.URLSearchParams || !window.AbortController || !window.DOMParser) return;
+    if (!enhancedForms) return;
 
     const results = new WeakMap();
     const pending = new WeakMap();

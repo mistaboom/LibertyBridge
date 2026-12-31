@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from libertybridge import accounts, grants, meter, settings, state
+from libertybridge import accounts, grants, meter, settings, state, traffic
 
 PHONE = "02:AB:00:00:00:11"
 LAPTOP = "02:AB:00:00:00:12"
@@ -109,6 +109,35 @@ class GrantTests(unittest.TestCase):
         with patch.object(state, "now", return_value=self.cfg["end"]):
             with self.assertRaisesRegex(ValueError, "Billing cycle"):
                 self.snapshot()
+
+    def test_one_eligibility_query_for_all_links_and_exact_peer_scope(self):
+        devices = {
+            (0, PHONE.lower(), "10.0.0.1"): self.phone,
+            (7, LAPTOP.lower(), "10.0.0.2"): self.laptop,
+        }
+        self.db.executemany(
+            "INSERT INTO traffic_links VALUES(?,?,?,?)",
+            ((uid, *key) for key, uid in devices.items()),
+        )
+        queries = []
+        self.db.set_trace_callback(queries.append)
+        links = traffic.bindings(self.db, self.cfg, (), ())
+        self.db.set_trace_callback(None)
+        self.assertEqual(len(queries), 1)
+        self.assertEqual({key: link[0] for key, link in links.items()}, devices)
+        for key in devices:
+            only = traffic.bindings(self.db, self.cfg, (), (), attachment=key)
+            self.assertEqual(only, {key: links[key]})
+        self.db.execute("UPDATE devices SET paused=1 WHERE id=?", (self.phone,))
+        self.assertEqual(
+            [
+                link[0]
+                for link in traffic.stable_bindings(self.db, self.cfg, (), (), links).values()
+            ],
+            [self.laptop],
+        )
+        self.db.execute("UPDATE acceptance SET accepted_at='2030-01-01T00:00:00+00:00'")
+        self.assertFalse(traffic.bindings(self.db, self.cfg, (), ()))
 
     def test_invalid_saved_policy_or_missing_custom_limit_never_grants_unlimited(self):
         self.db.execute("UPDATE accounts SET custom_bytes=NULL")

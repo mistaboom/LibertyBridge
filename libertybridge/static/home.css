@@ -1,0 +1,41 @@
+/* Sign-in page */
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.33fr) minmax(0, 1fr);
+  background: var(--surface);
+  border-radius: 24px;
+  overflow: hidden;
+  box-shadow: 0 14px 45px #133b4210, 0 0 0 1px #0b464712;
+}
+.art {
+  background: #0c384a url(coast.svg) center bottom / 100% auto no-repeat;
+  color: white;
+  /* Reserve the illustrated part of the coast as the vessel name wraps.
+     The background scales with the panel width, as does this bottom padding. */
+  padding: clamp(20px, 5vw, 50px) clamp(20px, 4vw, 50px) 44%;
+}
+.art .eyebrow { color: #87dfcc; }
+.art h1 { font-size: clamp(34px, 3.9vw, 52px); margin: 21px 0 12px; letter-spacing: -.055em; }
+.art p { color: #e1f2f2; max-width: 410px; font-size: 18px; text-wrap: balance; }
+.login { padding: clamp(20px, 3.5vw, 46px); }
+.login h2 { font-size: 29px; }
+.login form { margin-top: 22px; }
+@media (max-width: 930px) {
+  .hero { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .art p { font-size: 16px; }
+}
+@media (max-width: 740px) {
+  .hero { border-radius: var(--radius-panel); }
+  .art .eyebrow { font-size: 11px; }
+  .art h1 { margin: 14px 0 8px; font-size: clamp(27px, 7vw, 34px); }
+  .art p { font-size: 15px; line-height: 1.45; }
+  .login h2 { font-size: 24px; }
+  .login form { margin-top: 16px; gap: var(--panel-gap); }
+}
+@media (max-width: 619px) {
+  .hero { grid-template-columns: minmax(0, 1fr); }
+  .login, .art { padding-inline: clamp(18px, 5vw, 28px); }
+}
+@media (max-width: 360px) {
+  .art p { font-size: var(--text-small); }
+}

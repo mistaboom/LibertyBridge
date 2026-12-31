@@ -4,10 +4,43 @@ from . import accounts, identity, site
 from .settings import agreement_body
 
 
+def _fields(form, keys, limit):
+    return {key: form.get(key, "")[:limit] for key in keys}
+
+
 def profile(form):
-    fields = {key: form.get(key, "")[:80] for key in ("first_name", "middle_name", "last_name")}
+    fields = _fields(form, identity.NAME_FIELDS, identity.MAX_NAME)
     fields["username"] = form.get("username", "")[:32]
     return fields
+
+
+def _profile_error(form, error, field, *, operator=False):
+    draft = profile(form)
+    if operator:
+        draft["administrator"] = "yes" if form.get("administrator") == "yes" else ""
+    if isinstance(error, identity.InvalidName):
+        return dict(profile=draft, name_error=error)
+    return {"profile": draft, field: error.message}
+
+
+def enrollment(form, error):
+    return _profile_error(form, error, "add_error", operator=True)
+
+
+def account_review(form, error):
+    """Allow editing names and quotas, never echo administrator credentials."""
+    if form.get("action") == "edit":
+        fields = _fields(form, identity.NAME_FIELDS, identity.MAX_NAME)
+        fields.update(_fields(form, ("mode", "amount", "administrator", "revision"), 80))
+        return dict(edit_error=error.message, edit_id=form.get("id", ""), edit_form=fields)
+    if form.get("action") == "delete":
+        return dict(
+            delete_error=error.message,
+            delete_id=form.get("id", ""),
+            delete_stale=error.status == 409,
+            delete_confirm=form.get("confirm", "")[:32],
+        )
+    raise error
 
 
 def registration(form, error, version):
@@ -21,12 +54,10 @@ def registration(form, error, version):
             )
         return dict(
             profile=identity.registration(form),
-            typed=form.get("typed", "")[:80],
+            typed=form.get("typed", "")[: identity.MAX_NAME],
             signature_error=error.message,
         )
-    if isinstance(error, identity.InvalidName):
-        return dict(profile=profile(form), name_error=error)
-    return dict(profile=profile(form), join_error=error.message)
+    return _profile_error(form, error, "join_error")
 
 
 def _service(cfg, form):
@@ -68,18 +99,16 @@ def settings(cfg, form, error):
             )
             if action in ("edit", "remove") and error.status == 409
             else None,
-            rule_fields={key: form.get(key, "")[:60] for key in ("label", "address")}
-            if action != "remove"
-            else {},
+            rule_fields=_fields(form, ("label", "address"), 60) if action != "remove" else {},
         )
     if action == "plan":
         section = "plan"
         fields = ("total", "unit", "reserve", "reserve_unit", "users", "day", "clock", "zone")
-        draft = {key: form.get(key, "")[:128] for key in fields}
+        draft = _fields(form, fields, 128)
     elif action == "ipconfig":
         section = "network"
         fields = ("mode", "address", "prefix", "gateway", "dns1", "dns2")
-        draft = {key: form.get(key, "")[:45] for key in fields}
+        draft = _fields(form, fields, 45)
     elif action == "service":
         section = "site"
         draft = _service(cfg, form)

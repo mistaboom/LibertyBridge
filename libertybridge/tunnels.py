@@ -8,6 +8,10 @@ import struct
 
 from .datagram_evidence import turn_channel
 
+# WireGuard and OpenVPN data opcodes. IKE and NAT-T admit any first byte.
+FIRST_BYTES = {1, 2, 3, 4, *range(72, 80)}
+ANY_HEADER_PORTS = {500, 4500}
+
 LABELS = {
     "proto_wireguard": "WireGuard VPN",
     "proto_ipsec": "IPsec (IKE / UDP ESP)",

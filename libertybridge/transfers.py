@@ -118,7 +118,9 @@ class DatagramDownloads:
 
     def __init__(self):
         self.flows = OrderedDict()
-        self.evidence = DatagramEvidence(protocols.DETECTORS)
+        self.evidence = DatagramEvidence(
+            protocols.DETECTORS, protocols.CANDIDATES, protocols.ANY_HEADER_PORTS
+        )
 
     def clear(self):
         self.flows.clear()

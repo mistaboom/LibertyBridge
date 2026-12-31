@@ -1,3 +1,4 @@
+{% from "fields.html" import select_field %}
 {% from "feedback.html" import feedback %}
 {% from "identity.html" import name_fields, password_fields, confirm_operator %}
 
@@ -91,13 +92,8 @@
     {{revision(values)}}
     <div class="grid stats">{{name_fields(values, bind_row=true)}}</div>
     <div class="actions">
-      <label>Allowance
-        <select name="mode" data-row-value="quota">
-          {% for mode in ("standard", "custom", "unlimited") %}
-            <option value="{{mode}}"{% if mode == quota %} selected{% endif %}>{{mode|capitalize}}</option>
-          {% endfor %}
-        </select>
-      </label>
+      {{select_field('Allowance', 'mode', [
+        ('standard', 'Standard'), ('custom', 'Custom'), ('unlimited', 'Unlimited')], quota, row_value='quota')}}
       <label class="custom-amount">Custom GB
         <input type="number" min="0.01" step="0.01" name="amount" data-row-value="amount"
                value="{{values.get('amount', '') if failed else a.custom_bytes|gb_input if a.custom_bytes else ''}}">

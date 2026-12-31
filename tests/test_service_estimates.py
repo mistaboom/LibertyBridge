@@ -91,9 +91,14 @@ class ServiceEstimateTests(unittest.TestCase):
         self.assertIsNone(self.db.execute("SELECT 1 FROM service_estimates").fetchone())
 
     def test_capacity_and_storage_failure_leave_missing_bytes_unknown(self):
-        with patch.object(service_estimates, "_MAX_ROWS", 1):
+        with (
+            patch.object(service_estimates, "_MAX_ROWS", 1),
+            self.assertLogs(service_estimates.LOG, "WARNING") as warnings,
+        ):
             self.stage((RESET, {(*SEEN, "steam"): (1, 2), (*SEEN, "site"): (2, 1)}))
             self.stage((RESET + timedelta(seconds=2), {(*SEEN, "youtube"): (1, 1)}))
+        self.assertEqual(len(warnings.output), 2)
+        self.assertIn("Capacity reached for service_estimates", warnings.output[0])
         self.assertEqual(self.db.execute("SELECT count(*) FROM service_estimates").fetchone()[0], 1)
         self.assertEqual(
             self.reconcile({DEVICE: (4, 4)}),

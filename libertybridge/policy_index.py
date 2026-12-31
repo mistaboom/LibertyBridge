@@ -1,7 +1,7 @@
 """Shared offline matcher for policy previews, domain checks and observed transfers."""
 
 import json
-from functools import lru_cache
+from functools import lru_cache, partial
 from heapq import merge
 from struct import Struct
 
@@ -13,17 +13,7 @@ _ENTRY = Struct(f"{policy_feeds.WIDTH}s")
 
 
 def _contains(data, key):
-    lo, hi = 0, len(data) // _ENTRY.size
-    while lo < hi:
-        mid = (lo + hi) // 2
-        value = _ENTRY.unpack_from(data, mid * _ENTRY.size)[0]
-        if value == key:
-            return True
-        if value < key:
-            lo = mid + 1
-        else:
-            hi = mid
-    return False
+    return domains.find_digest(data, key) is not None
 
 
 @lru_cache(maxsize=32)
@@ -124,10 +114,10 @@ class Rule:
             )
         return result
 
-    def hits(self, name, key, cache):
+    def hits(self, key, cache):
         if self.fallback:
             pair, data, _ = self.fallback
-            return self.labels if domains._find(data, name) == pair else []
+            return self.labels if domains.category(data, key) == pair else []
         hits = []
         for source, data in zip(self.sources, self.indexes):
             if not data:
@@ -158,31 +148,34 @@ class Index:
     def refresh(self, items):
         self.rules = [Rule(p, self.directory) for p in items if p["enabled"]]
 
+        # Cache votes, including negative results, for this exact edition only.
+        # The keys are fixed-size feed digests. No hostnames or client identities.
+        self._vote = lru_cache(maxsize=1024)(partial(_vote, self.rules))
+
     def match(self, host):
         for name in _candidates(host):
-            cache, matches = {}, []
-            key = domains._digest(name)
-            for rule in self.rules:
-                if key in rule.exceptions:
-                    continue
-                labels = rule.hits(name, key, cache)
-                if len(labels) >= rule.required:
-                    threshold = rule.item.get("threshold_kib", policies.DEFAULT_THRESHOLD_KIB)
-                    if (
-                        type(threshold) is not int
-                        or not 1 <= threshold <= policies.MAX_THRESHOLD_KIB
-                    ):
-                        continue
-                    item = dict(name=rule.item["name"], lists=labels, total=rule.total)
-                    # Default snapshots retain their historical JSON and grouping keys.
-                    if threshold != policies.DEFAULT_THRESHOLD_KIB:
-                        item["threshold_kib"] = threshold
-                    matches.append(item)
-            if matches:
-                return json.dumps(matches, ensure_ascii=False, separators=(",", ":")), name.decode(
-                    "ascii"
-                )
+            snapshot = self._vote(domains._digest(name))
+            if snapshot:
+                return snapshot, name.decode("ascii")
         return "unknown", ""
+
+
+def _vote(rules, key):
+    cache, matches = {}, []
+    for rule in rules:
+        if key in rule.exceptions:
+            continue
+        labels = rule.hits(key, cache)
+        if len(labels) >= rule.required:
+            threshold = rule.item.get("threshold_kib", policies.DEFAULT_THRESHOLD_KIB)
+            if type(threshold) is not int or not 1 <= threshold <= policies.MAX_THRESHOLD_KIB:
+                continue
+            item = dict(name=rule.item["name"], lists=labels, total=rule.total)
+            # Default snapshots retain their historical JSON and grouping keys.
+            if threshold != policies.DEFAULT_THRESHOLD_KIB:
+                item["threshold_kib"] = threshold
+            matches.append(item)
+    return json.dumps(matches, ensure_ascii=False, separators=(",", ":")) if matches else None
 
 
 def test(items, domain, directory=catalog.DIRECTORY):
@@ -194,7 +187,7 @@ def test(items, domain, directory=catalog.DIRECTORY):
         labels, excluded = [], False
         for name in _candidates(host):
             key = domains._digest(name)
-            labels = rule.hits(name, key, {})
+            labels = rule.hits(key, {})
             excluded = key in rule.exceptions
             if labels or excluded:
                 break

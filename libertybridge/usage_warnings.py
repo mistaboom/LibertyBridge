@@ -143,6 +143,15 @@ class Warning:
     minutes: int | None = None
 
 
+def active_members(db, cfg):
+    """Common projection for the meter and Inbox summaries without a full directory."""
+    return db.execute(
+        """SELECT id,full_name,username,person,status,is_sample,quota_mode,custom_bytes
+           FROM accounts WHERE patrol=? AND status='active' AND is_sample=0""",
+        (cfg["patrol"],),
+    )
+
+
 def pending(db, cfg, members, settings):
     """Current warnings by account. A review only covers the same condition."""
     active = [m for m in members if m["status"] == "active" and not m["is_sample"]]
@@ -186,10 +195,10 @@ def pending(db, cfg, members, settings):
     capped = [m for m in active if m["quota_mode"] != "unlimited"]
     if capped:
         totals = None
-        if "balance" not in capped[0]:
+        if "balance" not in capped[0].keys():
             from . import accounts
 
-            totals = accounts.cycle_usage(db, cfg)
+            totals = accounts.cycle_usage(db, cfg, capped_only=True)
         for member in capped:
             used = member["balance"]["used"] if totals is None else totals.get(member["id"], 0)
             limit = state.allowance(cfg, member)

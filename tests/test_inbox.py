@@ -80,6 +80,13 @@ class InboxTests(unittest.TestCase):
         self.assertEqual(health.summary, "Controller unavailable")
         self.assertEqual(len(requests.applicants), inbox.REQUEST_PREVIEW)
         self.assertEqual(requests.review.title, f"{total} accounts pending approval")
+        with (
+            patch.object(inbox, "_registrations", side_effect=AssertionError),
+            patch.object(reset_requests, "pending", side_effect=AssertionError),
+        ):
+            summary = inbox.summary(self.db, cfg, ctx["traffic"])
+        self.assertEqual(inbox.count(summary), ctx["inbox_count"])
+        self.assertFalse(any(g.applicants or g.conflicts or g.resets for g in summary))
 
     def test_domain_count_is_exact_beyond_preview_and_banner_limits(self):
         cfg = state.config(self.db)
@@ -105,6 +112,8 @@ class InboxTests(unittest.TestCase):
     def test_each_account_and_usage_type_counts_once(self):
         cfg = state.config(self.db)
         self.create_accounts()
+        # sqlite3.Row membership checks values, not column names.
+        self.db.execute("UPDATE accounts SET full_name='balance'")
         self.db.execute("UPDATE accounts SET quota_mode='custom',custom_bytes=?", (10 * GB,))
         for uid, used in ((1, 8 * GB), (2, 10 * GB)):
             person = self.db.execute("SELECT person FROM accounts WHERE id=?", (uid,)).fetchone()[0]
@@ -115,6 +124,7 @@ class InboxTests(unittest.TestCase):
             recent_usage.record(self.db, cfg, {person: (GB, GB)})
         ctx = self.page_context(cfg)
         self.assertEqual(ctx["inbox_count"], 4)
+        self.assertEqual(inbox.count(inbox.summary(self.db, cfg, ctx["traffic"])), 4)
         self.assertEqual(
             [(item.key, item.count) for item in ctx["notices"]],
             [("allowance-reached", 1), ("rapid-use", 2), ("near-limit", 1)],
@@ -364,6 +374,48 @@ class InboxTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT device FROM traffic_links").fetchone()[0], second)
         self.assertIsNotNone(self.db.execute("SELECT 1 FROM audit WHERE actor='bridge'").fetchone())
         self.assertEqual(traffic.policy(self.db)[1], {SERVER})
+
+
+class InboxBadgeTests(PortalCase):
+    def test_admin_navigation_repeats_live_inbox_count_but_no_details(self):
+        pages = ("/dashboard", "/tips")
+        for path in pages:
+            self.assertNotIn('class="pending-count', self.get(self.admin, path).text)
+        uid = self.join(self.member)
+        for path in pages:
+            self.assertIn(
+                'href="/admin">Administration<span class="pending-count admin-count" '
+                'aria-label="1 pending alert">1</span></a>',
+                self.get(self.admin, path).text,
+            )
+        with state.database(write=True) as db:
+            reset_requests.submit(db, state.config(db), {"username": "morgan"})
+        with patch.object(admin_pages, "_roster", side_effect=AssertionError):
+            for path in pages:
+                page = self.get(self.admin, path).text
+                self.assertIn('aria-label="2 pending alerts">2</span>', page)
+                self.assertNotIn("Morgan Stone", page)
+        self.assertIn('aria-label="2 pending alerts">2</span>', self.get(self.admin, "/admin").text)
+        self.approve(uid)
+        self.assertIn(
+            'aria-label="1 pending alert">1</span>', self.get(self.admin, "/dashboard").text
+        )
+
+    def test_no_badge_lookup_for_crew_guests_or_status_fragments(self):
+        with patch.object(inbox, "summary", side_effect=AssertionError):
+            self.get(self.admin, "/admin/traffic-status?section=dashboard")
+            self.assertNotIn("pending-count", self.get(self.member, "/tips").text)
+            self.join(self.member)
+            for path in ("/tips", "/dashboard"):
+                page = self.get(self.member, path).text
+                self.assertNotIn('href="/admin"', page)
+                self.assertNotIn("pending-count", page)
+            with patch.object(self.portal, "CREW_ONLY", True):
+                client = self.browser()
+                self.post(client, "/login", "/dashboard", **self.admin_login)
+                page = self.get(client, "/dashboard").text
+                self.assertNotIn('href="/admin"', page)
+                self.assertNotIn("pending-count", page)
 
 
 class ConflictPortalTests(PortalCase):

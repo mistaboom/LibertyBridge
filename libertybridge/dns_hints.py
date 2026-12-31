@@ -169,6 +169,35 @@ class DnsHints:
             while cache and next(iter(cache.values()))[0] <= now:
                 cache.popitem(last=False)
 
+    def inspect(self, protocol, device, peer, frame, start, end, down, now):
+        """Only complete DNS messages from the server port can seed an address."""
+        if start + 8 > end:
+            return
+        src, dst = struct.unpack_from("!HH", frame, start)
+        client, server = (dst, src) if down else (src, dst)
+        if server != 53:
+            return
+        if protocol == 17:
+            size = struct.unpack_from("!H", frame, start + 4)[0]
+            if not 20 <= size <= 4104 or start + size != end:
+                return
+            return self.observe(device, peer, client, frame[start + 8 : start + size], down, now)
+        elif end - start >= 20:
+            # Only a complete length-prefixed message in one TCP segment.
+            header = (frame[start + 12] >> 4) * 4
+            if header >= 20 and start + header + 2 <= end:
+                size = struct.unpack_from("!H", frame, start + header)[0]
+                if start + header + 2 + size == end:
+                    return self.observe(
+                        device,
+                        peer,
+                        client,
+                        frame[start + header + 2 : end],
+                        down,
+                        now,
+                        transport=protocol,
+                    )
+
     def observe(self, device, resolver, port, payload, reply, now, *, transport=17):
         """Return true for a parsed DNS body. Only paired answers can seed hints."""
         if type(port) is not int or not 0 < port <= 65535:

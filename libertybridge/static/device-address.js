@@ -3,24 +3,24 @@
 // A hardware observation can arrive one meter interval after authentication.
 (() => {
     const notice = document.getElementById("device-address");
-    if (notice?.dataset.state !== "waiting" || !window.fetch || !notice.firstElementChild) return;
+    if (notice?.dataset.state !== "waiting" || !notice.firstElementChild) return;
     let attempts = 0;
-    async function poll() {
-        try {
-            const doc = await refreshViews.read("/device-address");
-            const next = doc?.getElementById("device-address");
-            if (next && next.dataset.state !== "waiting") {
-                if (next.dataset.device !== notice.dataset.device) {
-                    document.getElementById("devices")?.dispatchEvent(
-                        new CustomEvent("lb:refresh", {bubbles: true})
-                    );
-                }
-                notice.replaceWith(next);
-                return;
-            }
-        } catch { /* Allow a short interruption during sign-in. */ }
-        if (++attempts < 6) setTimeout(poll, 1600);
-        else notice.textContent = "This connection could not be matched. Connect directly to onboard Wi-Fi and sign in again.";
+    function retry() {
+        if (++attempts < 6) return true;
+        notice.textContent = "This connection could not be matched. Connect directly to onboard Wi-Fi and sign in again.";
+        return false;
     }
-    setTimeout(poll, 1300);
+    refreshViews.watch(1600, async signal => {
+        if (!notice.isConnected) return false;
+        const doc = await refreshViews.read("/device-address", {signal});
+        const next = doc?.getElementById(notice.id);
+        if (!next || next.dataset.state === "waiting") return retry();
+        if (next.dataset.device !== notice.dataset.device) {
+            document.getElementById("devices")?.dispatchEvent(
+                new CustomEvent("lb:refresh", {bubbles: true})
+            );
+        }
+        refreshViews.replace(notice, next);
+        return false;
+    }, retry, 1300);
 })();

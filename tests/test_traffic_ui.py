@@ -19,6 +19,25 @@ class TrafficViewTests(unittest.TestCase):
         env.filters["volume"] = state.volume
         cls.status = env.get_template("traffic_status.html")
 
+    def test_header_can_render_without_reading_traffic_totals(self):
+        # Importing the control must not render and discard the ranking or
+        # require a full set of meter readings, even on the overview.
+        panel = self.status.environment.from_string(
+            '{% from "traffic_panels.html" import control with context %}{{control()}}'
+        )
+        html = panel.render(
+            scope="overview",
+            traffic=dict(
+                mode="monitor",
+                requested="monitor",
+                available=False,
+                ready=False,
+                error="",
+            ),
+        )
+        self.assertIn('id="traffic-control"', html)
+        self.assertNotIn('id="traffic-totals"', html)
+
     def render(self, scope="overview", **changes):
         status = dict(
             mode="monitor",

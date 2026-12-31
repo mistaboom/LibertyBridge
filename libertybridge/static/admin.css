@@ -30,18 +30,8 @@
   background: var(--soft);
 }
 .admin-nav a[aria-current] { box-shadow: inset 3px 0 currentColor; }
-.pending-count {
-  min-width: 1.65em;
-  white-space: nowrap;
-  margin-left: auto;
-  border-radius: 99px;
-  padding: 0 .4em;
-  text-align: center;
-  background: var(--action);
-  color: var(--on-action);
-  font-size: var(--text-label);
-  line-height: 1.65;
-}
+.admin-layout .pending-count { margin-left: auto; }
+.menu-toggle[aria-expanded=true] .pending-count { display: none; }
 .menu-toggle { display: none; }
 @media (min-width: 1121px) and (min-height: 820px) {
   .admin-layout aside { position: sticky; top: 24px; }

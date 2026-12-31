@@ -51,6 +51,49 @@ function editedField(input) {
     return input.validity.badInput || input.value !== input.defaultValue;
 }
 
+// Delay indexing until the first query. Most visits and background refreshes
+// never need a copy of every account name, domain or MAC address.
+function directorySearch(root) {
+    const fields = (root.dataset.searchFields || "search").split(" ");
+    const searchId = root.hasAttribute("data-search-id");
+    const index = new Map();
+    return (row, terms) => {
+        if (!terms.length) return true;
+        if (!index.has(row)) {
+            index.set(row, fields.map(field => row.dataset[field]).join(" ").toUpperCase());
+        }
+        const text = index.get(row);
+        return terms.every(term => text.includes(term) ||
+            (searchId && (term === row.dataset.id || term === "#" + row.dataset.id)));
+    };
+}
+
+// Natural ordering for names, literal ordering for fixed-width hex addresses.
+// Share both collators across tables and subsequent refreshes.
+const directoryCollators = new Map();
+function orderRows(rows, button, ascending) {
+    const field = button.dataset.sort;
+    const numeric = button.hasAttribute("data-numeric");
+    const natural = !button.hasAttribute("data-lexical");
+    if (!numeric && !directoryCollators.has(natural)) {
+        directoryCollators.set(natural, new Intl.Collator(undefined, {
+            numeric: natural, sensitivity: "base"
+        }));
+    }
+    const collator = directoryCollators.get(natural);
+    // Read each DOM field once rather than on both sides of every comparison.
+    const keys = rows.map(row => {
+        const value = row.dataset[field];
+        return {row, id: Number(row.dataset.id), key: numeric ? Number(value) : value};
+    });
+    keys.sort((a, b) => {
+        const result = numeric ? a.key - b.key : collator.compare(a.key, b.key);
+        const order = result || a.id - b.id;
+        return ascending ? order : -order;
+    });
+    return keys;
+}
+
 // Each tbody keeps a record and its forms together through sorting and filtering.
 function setupTable(root, update = {}) {
     const tools = root.querySelector(".table-tools");
@@ -61,11 +104,7 @@ function setupTable(root, update = {}) {
     const rows = table ? Array.from(table.tBodies) : Array.from(root.querySelectorAll("[data-search]"));
     const search = tools.querySelector("[data-query]");
     const filters = Array.from(tools.querySelectorAll("[data-filter]"));
-    const fields = (root.dataset.searchFields || "search").split(" ");
-    const searchId = root.hasAttribute("data-search-id");
-    const searchText = new Map(rows.map(row => [
-        row, fields.map(field => row.dataset[field]).join(" ").toUpperCase()
-    ]));
+    const matches = directorySearch(root);
     const count = root.querySelector("[data-count]");
     // A preset or reset changes the results. It isn't a request to type.
     function focusResults() {
@@ -119,10 +158,8 @@ function setupTable(root, update = {}) {
         ]);
         let visible = 0;
         for (const row of rows) {
-            const text = searchText.get(row);
-            const hidden = !terms.every(term => text.includes(term) ||
-                (searchId && (term === row.dataset.id || term === "#" + row.dataset.id))) ||
-                !criteria.every(([key, value]) => row.dataset[key] === value);
+            const hidden = !criteria.every(([key, value]) => row.dataset[key] === value) ||
+                !matches(row, terms);
             if (hidden !== row.hidden) {
                 if (hidden && row.querySelector("[data-draft]")) clearPasswords(row);
                 row.hidden = hidden;
@@ -149,23 +186,10 @@ function setupTable(root, update = {}) {
         const header = button.closest("th");
         const ascending = direction ? direction === "ascending" :
             header.getAttribute("aria-sort") !== "ascending";
-        const field = button.dataset.sort;
-        const numeric = button.hasAttribute("data-numeric");
-        // Sort fixed-width codes (e.g. hex addresses) character by character.
-        const collator = new Intl.Collator(undefined, {
-            numeric: !button.hasAttribute("data-lexical"), sensitivity: "base"
-        });
-        rows.sort((left, right) => {
-            const a = left.dataset[field], b = right.dataset[field];
-            const result = numeric ? Number(a) - Number(b) : collator.compare(a, b);
-            // Keep ties deterministic across refreshes.
-            const order = result || Number(left.dataset.id) - Number(right.dataset.id);
-            return ascending ? order : -order;
-        });
         // The directory arrives in the selected order. Avoid detaching
         // hundreds of rows on initial load or refresh if they already match.
         let cursor = table.tBodies[0];
-        for (const row of rows) {
+        for (const {row} of orderRows(rows, button, ascending)) {
             if (cursor === row) cursor = cursor.nextElementSibling;
             else table.insertBefore(row, cursor);
         }

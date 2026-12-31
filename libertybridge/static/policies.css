@@ -1,0 +1,30 @@
+/* Policy editors share the Accounts table and its compact records. */
+.policy-editor > .pair .check { align-self: center; flex: none; margin-top: 26px; }
+.policy-editor fieldset.stack { gap: 12px; }
+.policy-editor fieldset.stack > legend { margin-bottom: 4px; }
+.policy-editor label + small { margin-top: 5px; }
+.policy-editor input[name=threshold_kib] { max-width: 14rem; }
+.policy-editor textarea[name=urls] {
+  font-family: ui-monospace, monospace;
+  line-height: 1.5;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+  overflow-x: auto;
+}
+.policy-coverage { border-block: 1px solid var(--line); padding-block: 14px; }
+.policy-coverage h3 { font-size: 16px; }
+.policy-coverage button {
+  min-height: var(--compact-height);
+  padding: 8px 12px;
+  font-size: var(--text-small);
+}
+[data-policy-preview] { margin-top: 10px; font-size: var(--text-small); }
+[data-policy-coverage] > small { margin-top: 4px; }
+.policy-source { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 10px; }
+.policy-source small { font-variant-numeric: tabular-nums; }
+@media (max-width: 500px) {
+  .policy-editor > .pair { align-items: start; flex-direction: column; }
+  .policy-editor > .pair > label { width: 100%; flex: none; }
+  .policy-editor > .pair .check { margin-top: 0; }
+}

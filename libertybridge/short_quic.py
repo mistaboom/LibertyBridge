@@ -5,6 +5,8 @@ Treat a recurring prefix in the CID position as supporting evidence only.
 Never use this estimate to claim a site, count a download or create an alert.
 """
 
+FIRST_BYTES = range(64, 128)
+
 LABELS = {"proto_quic_likely": "Likely QUIC (midstream)"}
 SHORT = {"proto_quic_likely": "likely QUIC"}
 

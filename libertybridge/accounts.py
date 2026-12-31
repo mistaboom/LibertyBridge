@@ -216,37 +216,48 @@ def matching_people(db, cfg, applicant):
     return _identity_options(db, cfg, applicant).fetchall()
 
 
-def cycle_usage(db, cfg):
+def cycle_usage(db, cfg, *, capped_only=False):
     # Aggregate over the person, preserving earlier patrol traffic in this cycle.
     # The two signed 64-bit direction sums can jointly exceed SQLite's
     # integer range. Add them in Python, as on the individual dashboard.
+    # Each patrol has at most one account per person. Group in the order
+    # of that unique index so SQLite need not sort the entire usage ledger.
     totals = db.execute(
         """SELECT a.id, sum(u.uploaded), sum(u.downloaded)
            FROM crew_accounts a CROSS JOIN usage u
            WHERE a.patrol=? AND u.person=a.person AND u.stamp>=? AND u.stamp<?
-           GROUP BY a.id""",
-        (cfg["patrol"], cfg["start"], cfg["end"]),
+             AND (NOT ? OR (a.status='active' AND a.is_sample=0 AND a.quota_mode!='unlimited'))
+           GROUP BY a.person""",
+        (cfg["patrol"], cfg["start"], cfg["end"], capped_only),
     )
     return {uid: up + down for uid, up, down in totals}
 
 
-def populate_balances(db, cfg, members):
+def populate_balances(db, cfg, members, *, used=None):
     """Share the same per-person cycle totals across the directory, ranking and inbox."""
-    used = cycle_usage(db, cfg)
+    if used is None:
+        used = cycle_usage(db, cfg)
     for member in members:
         member["balance"] = {"used": used.get(member["id"], 0), "limit": allowance(cfg, member)}
 
 
-def directory_details(db, cfg, members):
-    """Populate the current patrol directory with a bounded number of queries."""
+def signature_versions(db, cfg):
+    """Load version numbers for both directory polling and display, excluding PDFs."""
     versions = {}
     for uid, version in db.execute(
-        """SELECT account,version FROM acceptance JOIN accounts ON accounts.id=account
-           WHERE patrol=? ORDER BY version DESC""",
+        """SELECT account,version FROM acceptance JOIN crew_accounts ON id=account
+           WHERE patrol=? ORDER BY account,version DESC""",
         (cfg["patrol"],),
     ):
         versions.setdefault(uid, []).append(version)
-    populate_balances(db, cfg, members)
+    return versions
+
+
+def directory_details(db, cfg, members, *, versions=None, used=None):
+    """Populate the current patrol directory with a bounded number of queries."""
+    if versions is None:
+        versions = signature_versions(db, cfg)
+    populate_balances(db, cfg, members, used=used)
     prior = {}
     if any(a["status"] == "pending" for a in members):
         for option in _identity_options(db, cfg):

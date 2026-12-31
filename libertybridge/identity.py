@@ -7,7 +7,8 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError
 
 _hasher = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2)
-_MAX_NAME = 80  # Also the maximum length of a typed signature.
+NAME_FIELDS = ("first_name", "middle_name", "last_name")
+MAX_NAME = 80  # Also the maximum length of a typed signature.
 _HYPHENS = "-‐‑"
 _NAME_PUNCTUATION = _HYPHENS + "'‘’ʻʼ.,·・"
 
@@ -93,7 +94,7 @@ def registration(form, *, existing_identity=False):
     def name_part(field, *, optional=False):
         label = field.replace("_", " ")
         try:
-            value = text(form.get(field), label, _MAX_NAME, optional=optional)
+            value = text(form.get(field), label, MAX_NAME, optional=optional)
             if value and not existing_identity:
                 _check_name(value, label)
             return value
@@ -106,8 +107,8 @@ def registration(form, *, existing_identity=False):
     if not (name_key(first) and name_key(last)):
         raise InvalidName("Enter a first and last name.")
     full = " ".join(part for part in (first, middle, last) if part)
-    if len(full) > _MAX_NAME:
-        raise InvalidName(f"Use up to {_MAX_NAME} characters for the full name.")
+    if len(full) > MAX_NAME:
+        raise InvalidName(f"Use up to {MAX_NAME} characters for the full name.")
     username = login_name(form)
     check(
         re.fullmatch(r"[a-z0-9][a-z0-9_.-]{2,31}", username),

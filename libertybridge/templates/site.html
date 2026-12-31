@@ -1,3 +1,4 @@
+{% from "fields.html" import select_field %}
 {% from "sections.html" import page_heading %}
 {% from "feedback.html" import feedback %}
 {% set retry = settings_form|default({}) %}
@@ -27,13 +28,8 @@
       <label>Service name
         <input name="title" value="{{values.get('title', '')}}" maxlength="60" required>
       </label>
-      <label>Icon
-        <select name="icon">
-          {% for value, label in [("link", "Link"), ("play", "Media"), ("info", "Information")] %}
-            <option value="{{value}}" {% if values.get('icon') == value %}selected{% endif %}>{{label}}</option>
-          {% endfor %}
-        </select>
-      </label>
+      {{select_field('Icon', 'icon', [('link', 'Link'), ('play', 'Media'), ('info', 'Information')],
+                     values.get('icon'))}}
     </div>
     <label>Service URL
       <input name="url" type="url" autocomplete="off" autocapitalize="none" spellcheck="false" value="{{values.get('url', '')}}" maxlength="2048" placeholder="https://media.example.net/" required>

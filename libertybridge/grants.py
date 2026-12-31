@@ -58,31 +58,48 @@ def _observations(bindings, infrastructure):
     return by_device
 
 
-def eligible_device(db, device, patrol, version, stamp: datetime):
-    """Read an approved registration under the current patrol and terms at stamp."""
-    row = db.execute(
-        """
-        SELECT a.id AS account,a.person,a.quota_mode,a.custom_bytes,a.is_sample,a.approved_at,t.accepted_at
-        FROM devices d
-        JOIN accounts a ON a.id=d.account
-        JOIN people p ON p.id=a.person AND p.is_sample=a.is_sample
-        JOIN acceptance t ON t.account=a.id AND t.version=?
-        WHERE d.id=? AND d.paused=0 AND d.revoked=0
-          AND a.patrol=? AND a.status='active' AND a.approved_at IS NOT NULL
-          AND (a.administrator IS NULL OR EXISTS (
-              SELECT 1 FROM administrators op JOIN admin_people ap USING(username)
-              WHERE op.username=a.administrator AND op.enabled=1 AND ap.person=a.person
-          ))
-        """,
-        (version, device, patrol),
-    ).fetchone()
-    if row is None:
-        return None
+_ELIGIBLE = """
+    SELECT d.id AS device,a.id AS account,a.person,a.quota_mode,a.custom_bytes,
+           a.is_sample,a.approved_at,t.accepted_at
+    FROM devices d
+    JOIN accounts a ON a.id=d.account
+    JOIN people p ON p.id=a.person AND p.is_sample=a.is_sample
+    JOIN acceptance t ON t.account=a.id AND t.version=?
+    WHERE d.paused=0 AND d.revoked=0
+      AND a.patrol=? AND a.status='active' AND a.approved_at IS NOT NULL
+      AND (a.administrator IS NULL OR EXISTS (
+          SELECT 1 FROM administrators op JOIN admin_people ap USING(username)
+          WHERE op.username=a.administrator AND op.enabled=1 AND ap.person=a.person
+      ))
+"""
+
+
+def _effective(row, stamp):
+    # Keep timezone-aware comparisons for imported timestamps with other offsets.
     for field in ("approved_at", "accepted_at"):
         instant = datetime.fromisoformat(row[field])
         if instant.tzinfo is None or instant > stamp:
-            return None
-    return row
+            return False
+    return True
+
+
+def eligible_device(db, device, patrol, version, stamp: datetime):
+    """Read an approved registration under the current patrol and terms at stamp."""
+    row = db.execute(_ELIGIBLE + " AND d.id=?", (version, patrol, device)).fetchone()
+    return row if row is not None and _effective(row, stamp) else None
+
+
+def eligible_links(db, cfg, attachment=None):
+    """Resolve all current observed links in one query or look up one exact client."""
+    query = f"""SELECT l.vlan,l.mac,l.address,e.* FROM traffic_links l
+                JOIN ({_ELIGIBLE}) e ON e.device=l.device WHERE e.is_sample=0"""
+    params = (cfg["terms"]["version"], cfg["patrol"])
+    if attachment is not None:
+        query += " AND l.vlan=? AND l.mac=? AND l.address=?"
+        params += tuple(attachment)
+    for row in db.execute(query, params):
+        if _effective(row, cfg["as_of"]):
+            yield row
 
 
 def freeze(db: sqlite3.Connection, bindings: dict[str, int], *, cfg=None) -> Policy:

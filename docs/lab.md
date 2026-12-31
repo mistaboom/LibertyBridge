@@ -43,6 +43,20 @@ Run these commands as an ordinary user in a development checkout with the same p
 - `bash tools/test-classifier-load.sh` sends synthetic UDP traffic over VLAN 2 with quota enforcement active. Three rounds each cover 1,500-byte downloads at about 100 Mbps and 288-byte packets at 50,000 packets per second in each direction separately. Half the packets have advancing RTP sequence numbers and half are deliberately unidentified. Check the actual packet rate, received count, capture drops, service totals and CPU seconds for each four-second trial. CPU time includes draining queued copies. This test excludes database writes.
 - `bash tools/test-traffic-workers.sh --classifier` runs both workers with a temporary database in Monitor only. It sends 360,000 packets in 18 seconds. Compare the dashboard's vessel total with 103,680,000 IP bytes. The reported `rtp_coverage_pct` is the percentage of the 51,840,000 known RTP bytes that retained the protocol label after reconciliation. It can fall below 100% even with zero capture drops, especially when a transfer begins or ends between worker polls.
 
+For a repeatable inspection check, specify the IP rate per direction. The following examples compare one busy client with three active client addresses, then exercise both production workers including the database.
+
+```sh
+bash tools/test-classifier-load.sh --mbps 1000 --direction up --readers 1 --clients 1 --seconds 10 --repeats 3 --strict
+bash tools/test-classifier-load.sh --mbps 1000 --direction duplex --readers 3 --clients 3 --seconds 10 --repeats 3 --strict
+bash tools/test-traffic-workers.sh --readers 3
+bash tools/test-traffic-workers.sh --readers 3 --classifier
+python3 -B -m tools.meter_stress
+```
+
+Try `--mbps 2500` or `--mbps 10000` on capable lab hosts. Repeat with a realistic packet mix and smaller datagrams, such as `--size 288`. A strict trial requires at least 99% of the requested rate per direction, every packet received and inspected, exact per-client directional agreement with kernel counters, no drops or unsupported frames and the expected advancing RTP streams. Initial RTP confirmation can cross an interval boundary. Inspect `reader_packets` for imbalances. More readers than busy addresses can leave cores idle. Endpoint generation, reception, forwarding and inspection all compete for CPU here. Packet counts and IP rates exclude Ethernet overhead.
+
+The separate meter stress test feeds 30 cumulative counter snapshots through the real database commit and permission checks with 280 devices and a week of synthetic history. It deliberately omits service observations every third checkpoint and verifies exact directional usage.
+
 These tests exercise the virtual bridge and classifier. Physical adapters, user traffic patterns and CPU load can change the results. To assess a commissioned system, compare the [two-minute coverage sample](monitoring.md) and the provider's counters during ordinary use. Never run synthetic load through the live uplink.
 
 ## Performance tests

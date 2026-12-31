@@ -1,3 +1,4 @@
+{% from "sections.html" import reading %}
 {% from "feedback.html" import feedback %}
 {% set capacity = plan.total_bytes|capacity_input %}
 {% set values = settings_form|default({}) %}
@@ -61,10 +62,10 @@
     {% if settings_error is defined %}<small>These amounts reflect the saved plan.</small>{% endif %}
     <div class="eyebrow">Standard allowance per person</div>
     <output class="number" id="per-user">{{plan.allowance_bytes|gb}} GB</output>
-    <div class="line">Reserve <b id="reserved">{{plan.reserve_bytes|gb}} GB</b></div>
-    <div class="line">Planned allowances <b id="allocated">{{(plan.allowance_bytes * plan.users)|gb}} GB</b></div>
-    <div class="line">Unallocated including reserve <b id="unused">{{plan.unallocated_bytes|gb}} GB</b></div>
-    <div class="line">Next reset <b>{{cfg.end|date(plan.zone)}}</b></div>
+    {{reading('Reserve', plan.reserve_bytes|gb ~ ' GB', id='reserved')}}
+    {{reading('Planned allowances', (plan.allowance_bytes * plan.users)|gb ~ ' GB', id='allocated')}}
+    {{reading('Unallocated including reserve', plan.unallocated_bytes|gb ~ ' GB', id='unused')}}
+    {{reading('Next reset', cfg.end|date(plan.zone))}}
     <details>
       <summary>How allowances work</summary>
       <p>The plan minus the reserve is shared equally among planned users. Each allowance rounds down to 0.01 GB. New signups leave the amount unchanged.</p>

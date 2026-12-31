@@ -150,6 +150,15 @@ class AccountingTests(unittest.TestCase):
             self.assertEqual(len(list(traffic.allowed(db, cfg, *self.policy))), 1)
             self.assertEqual(traffic.device_status(db, 3, "10.0.0.43"), "waiting")
 
+    def test_only_explicit_unlimited_bypasses_the_balance_read(self):
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            db.execute("UPDATE accounts SET custom_bytes=NULL")
+            self.assertFalse(list(traffic.allowed(db, cfg, *self.policy)))
+            db.execute("UPDATE accounts SET quota_mode='unlimited'")
+            with patch.object(state, "balance", side_effect=AssertionError):
+                self.assertEqual(list(traffic.allowed(db, cfg, *self.policy)), [DEVICE])
+
     def add_manual(self, db, mac):
         account = db.execute("SELECT * FROM accounts WHERE id=4").fetchone()
         return manual_devices.register(db, account, 3, CLIENT, {"name": "Console", "mac": mac})
@@ -440,10 +449,11 @@ class AccountingTests(unittest.TestCase):
         from test_observe import packet
 
         from libertybridge import policy_index
+        from libertybridge.observe import Observer
 
         stop = Event()
         with patch("libertybridge.observe.socket.socket"):
-            source = runtime.Observer("lan", router="wan")
+            source = Observer("lan", router="wan")
         frame, *_ = packet()
         short = frame[:-7]  # Strip padding and one byte of the declared IP datagram.
         clock = self.enterContext(patch.object(runtime, "time"))
@@ -451,7 +461,7 @@ class AccountingTests(unittest.TestCase):
         samples = iter([(1000, 0), (1001, 1), (1002, 0), (1003, 2), (1004, 0)])
         reports = []
 
-        def poll(networks, delay):
+        def poll(networks, delay, *, changed):
             clock.time.return_value, copies = next(samples)
             for _ in range(copies):
                 source._frame({}, None, "wan", socket.PACKET_OUTGOING, short, None, 0)
@@ -472,11 +482,13 @@ class AccountingTests(unittest.TestCase):
         with state.database(write=True) as db:
             db.execute("UPDATE traffic_state SET unsupported=2")
         source.poll_billing = Mock(side_effect=poll)
+        source.refresh = Mock()
         self.enterContext(patch.object(policy_index, "Index"))
         self.enterContext(patch.object(runtime.Ports, "load", return_value=PORTS))
-        self.enterContext(patch.object(runtime, "Observer", return_value=source))
+        self.enterContext(patch.object(runtime, "ParallelObserver", return_value=source))
         with self.assertLogs(runtime.LOG, "INFO") as logs:
             runtime.observe(PORTS, stop)
+        source.refresh.assert_called_once()
         self.assertIn("unsupported=1 short_ipv4=1", logs.output[-3])
         # One periodic report, then the remaining two copies at shutdown.
         detail = "short_ipv4 port=router direction=egress vlan=no declared_ip=40 available_ip=39"
@@ -549,7 +561,7 @@ class AccountingTests(unittest.TestCase):
             Interval(datetime.now(UTC), {(*DEVICE, "unknown"): (84, 0)}),
         )
 
-        def recovered(networks, delay):
+        def recovered(networks, delay, *, changed):
             first.close.assert_called_once()
             first.peers.assert_not_called()
             with state.database() as db:
@@ -565,7 +577,9 @@ class AccountingTests(unittest.TestCase):
             db.execute("UPDATE traffic_state SET capture=unixepoch(),capture_seq=8")
         self.enterContext(patch.object(policy_index, "Index"))
         self.enterContext(patch.object(runtime.Ports, "load", return_value=restored))
-        factory = self.enterContext(patch.object(runtime, "Observer", side_effect=[first, second]))
+        factory = self.enterContext(
+            patch.object(runtime, "ParallelObserver", side_effect=[first, second])
+        )
         with self.assertLogs(runtime.LOG, "WARNING"):
             runtime.observe(original, stop)
         self.assertEqual(factory.call_count, 2)

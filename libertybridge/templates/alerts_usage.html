@@ -1,3 +1,4 @@
+{% from "fields.html" import toggle %}
 {% from "feedback.html" import feedback %}
 {% set failed = warning_section|default(none) %}
 {% macro warning_card(key, title, summary) %}
@@ -24,14 +25,6 @@
       {% call feedback('Check ' ~ title|lower ~ ' settings', 'warning-error') %}{{warning_error}}{% endcall %}
     {% endif %}
   </section>
-{% endmacro %}
-{% macro toggle(label, name, mode, help) %}
-  <label>{{label}}
-    <select name="{{name}}" required aria-describedby="{{help}}">
-      <option value="on"{% if mode == 'on' %} selected{% endif %}>On</option>
-      <option value="off"{% if mode == 'off' %} selected{% endif %}>Off</option>
-    </select>
-  </label>
 {% endmacro %}
 <div id="warning-settings">
   {% if warning_error is defined and failed not in warning_forms %}

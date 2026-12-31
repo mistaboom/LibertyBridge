@@ -18,14 +18,8 @@
             const doc = await refreshViews.read("/admin/update-status", {signal});
             const next = doc?.getElementById(previous.id);
             if (!next) throw Error("Missing update panel");
-            if (previous.isConnected) {
-                next.open = previous.open;
-                if (!next.isEqualNode(previous)) {
-                    const focused = previous.contains(document.activeElement);
-                    previous.replaceWith(next);
-                    if (focused) next.querySelector("summary").focus({preventScroll: true});
-                }
-            }
+            next.open = previous.open;
+            refreshViews.replace(previous, next, "summary");
         }
         watching = Boolean(pending());
         return watching;

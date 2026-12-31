@@ -1,0 +1,112 @@
+{% from "identity.html" import confirm_operator %}
+{% from "feedback.html" import feedback %}
+{% set modes = {
+  'monitor': ('Monitor only', 'Record usage without blocking anyone.'),
+  'quota': ('Enforce quotas', 'Allow approved devices with data left, unlimited accounts and exempt servers.'),
+  'block': ('Block all internet', 'Stop internet for everyone, including administrators and exempt servers.')
+} %}
+{% set changing = traffic.requested != traffic.mode %}
+{% set online = traffic.available and traffic.enabled %}
+{% macro label(key, selected=false) %}
+  <span class="mode-label">
+    <b>{{modes[key][0]}}</b>
+    {% if selected %}<span class="tag">{{'Requested' if changing or not traffic.ready else 'Current'}}</span>{% endif %}
+    <small>{{modes[key][1]}}</small>
+  </span>
+{% endmacro %}
+{% macro portal_status() %}
+  <span id="portal-status">{{portal_modes[portal.mode]}}{% if portal.mode != 'off' %} · {{'Active' if portal.active(traffic) else 'Inactive'}}{% endif %}</span>
+{% endmacro %}
+{% macro change(key) %}
+  <form method="post" action="/admin/traffic-mode" data-saved="Internet mode requested">
+    <input type="hidden" name="csrf" value="{{session.csrf}}">
+    <input type="hidden" name="section" value="{{scope}}">
+    <input type="hidden" name="previous" value="{{traffic.requested}}">
+    <input type="hidden" name="mode" value="{{key}}">
+    {% if key == 'quota' %}<p class="notice warning">Quotas apply to every downstream network, even with sign-in prompts off.</p>{% endif %}
+    {{confirm_operator("password")}}
+    <button{% if key == 'block' %} class="danger"{% endif %}>Confirm {{ {'monitor':'monitor only', 'quota':'quota enforcement', 'block':'internet block'}[key] }}</button>
+  </form>
+{% endmacro %}
+{% macro control() %}
+<div id="traffic-control" data-section="{{scope}}" data-refresh="traffic-control{{' traffic-totals' if scope == 'overview' else ''}}">
+  <details class="mode-picker" data-mode="{{traffic.mode}}">
+    <summary class="mode-switch chevron">
+      <svg viewBox="0 0 24 24" aria-hidden="true" width="27" height="27" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.1"><path d="M12 2v10m-5-7a9 9 0 1 0 10 0"/></svg>
+      <span><small>{{'Internet mode' if traffic.ready else 'Last known mode'}}</small>{{modes[traffic.mode][0] if traffic.mode in modes else 'Unknown'}}</span>
+    </summary>
+    <div class="mode-options">
+      {% for key in modes %}
+        {% if key == traffic.requested %}
+        <div class="mode-option selected">{{label(key, true)}}</div>
+        {% elif key == 'monitor' or (online and traffic.ready) %}
+          <details name="internet-mode"><summary class="mode-option chevron">{{label(key)}}</summary>{{change(key)}}</details>
+        {% else %}
+          <div class="mode-option" aria-disabled="true">{{label(key)}}</div>
+        {% endif %}
+      {% endfor %}
+      <small>Local services stay available in every mode.{% if not traffic.ready or not online %} Blocking controls are unavailable until the bridge is ready.{% endif %}</small>
+    </div>
+  </details>
+  {% if traffic.error %}
+    {% call feedback('Check bridge status', 'traffic-error') %}{{traffic.error}}{% endcall %}
+  {% elif not online %}
+    <small class="warning">Monitor offline · Check the bridge</small>
+  {% elif traffic.grant_state in ('meter_wait','unknown') %}
+    <small class="warning">{{traffic.grant_message}}</small>
+  {% elif changing %}
+    <small role="status">Waiting for {{modes[traffic.requested][0]}}</small>
+  {% endif %}
+  <small role="status" data-stale hidden>
+    <span class="warning">Internet mode unconfirmed</span>
+    <span class="restarting">Portal restarting…</span>
+  </small>
+</div>
+{% endmacro %}
+{% macro worker_heartbeats() %}
+  <div class="line">
+    {% for label, age, healthy in [('Meter', traffic.meter_age, traffic.meter_healthy), ('Controller', traffic.controller_age, traffic.controller_healthy)] %}
+      <small{% if not healthy %} class="warning"{% endif %}>{{label}} · {{age ~ 's ago' if age is not none else 'No valid heartbeat'}}{% if not healthy %} · Check worker{% endif %}</small>
+    {% endfor %}
+  </div>
+{% endmacro %}
+{% macro totals() %}
+<section class="panel traffic-totals" id="traffic-totals" aria-labelledby="traffic-heading">
+  <div class="line">
+    <h2 id="traffic-heading">Live traffic this cycle</h2>
+    <small>{{'Updated ' ~ traffic.updated if online else 'Monitor offline'}}</small>
+  </div>
+  <dl>
+    {% for title, value in [('Observed', traffic.observed), ('Crew', traffic.assigned), ('Infrastructure', traffic.infrastructure), ('Unassigned', traffic.unassigned)] %}
+    <div><dt>{{title}}</dt><dd>{{value|volume}}</dd></div>
+    {% endfor %}
+  </dl>
+  {{worker_heartbeats()}}
+  {% if traffic.mode == 'quota' %}
+    <div class="line"><b>Verified permissions</b>
+    {% if traffic.granted_devices is not none %}
+      <span>{{traffic.granted_devices}} personal · {{traffic.granted_infrastructure}} infrastructure</span>
+    {% else %}<strong class="warning">Unconfirmed</strong>{% endif %}</div>
+  {% endif %}
+  <small{% if traffic.grant_state != 'monitor' and (not traffic.healthy or traffic.grant_state == 'empty') %} class="warning"{% endif %}>{{traffic.grant_message}}</small>
+  {% if traffic.drops %}<small class="warning">{{'{:,}'.format(traffic.drops)}} capture drops. Service estimates or device matches may be incomplete.</small>{% endif %}
+  {% if traffic.unsupported %}
+    <small>{{traffic.unsupported_summary}}</small>
+    {% if traffic.classification_warning %}<small class="warning">{{traffic.classification_warning}}</small>{% endif %}
+  {% endif %}
+  {% if traffic.counter_gaps %}<small class="warning">Forwarding counters were replaced or full. Recorded warnings · {{traffic.counter_gaps}}. Usage may be understated. Compare with the provider.</small>{% endif %}
+  {% if traffic.detection is defined and traffic.detection.missed_events %}
+    <small class="warning">Some policy evidence could not be recorded.</small>
+  {% endif %}
+  <div class="line">
+    {% if traffic.services is defined and traffic.services %}
+    <details class="service-summary">
+      <summary>Service estimates</summary>
+      {% from "ranking.html" import ranking %}
+      {{ranking(traffic.services, traffic)}}
+    </details>
+    {% endif %}
+    <a href="/admin/traffic.csv" download>Download hourly CSV</a>
+  </div>
+</section>
+{% endmacro %}

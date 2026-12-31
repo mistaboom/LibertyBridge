@@ -18,9 +18,10 @@ from ipaddress import IPv4Address, IPv6Address, ip_address
 
 from . import classify, domain_names, network, protocols
 from .dns_hints import DnsHints
+from .packet_decode import FrameError, decode
 from .packet_ring import PacketRing, drain_ready
-from .tls_records import RecordTracker
-from .transfers import DatagramDownloads, Download, StreamStart, dns_download
+from .stream_evidence import StreamEvidence
+from .transfers import DatagramDownloads, Download, StreamStart
 
 # Linux <linux/if_packet.h>. Auxdata carries a VLAN stripped by the NIC.
 _SOL_PACKET = 263
@@ -32,8 +33,6 @@ _ETH_P_ALL = 3
 _MAX_BUCKETS = 8192
 _MAX_FLOWS = 4096
 _FRAME_SAMPLE_LIMIT = 16
-_IPV4 = struct.Struct("!BxH2xHxB2x4s4s")
-_ZERO_MAC = bytes(6)
 
 
 def _aux_vlan(controls):
@@ -95,17 +94,19 @@ class _Endpoints:
     origin: IPv4Address | IPv6Address
     portal: bool
     local: bool
-    _label: str | None = None
-    _protocol: int | None = None
-    _key: tuple | None = None
+    _buckets: dict = field(default_factory=dict)
 
     def bucket(self, label, protocol):
-        # The detectors still run on every packet. Only the final mapping
-        # from current evidence and routing origin to a bucket is reusable.
-        if label != self._label or protocol != self._protocol:
-            self._key = (*self.device, classify.estimate(label, self.origin, protocol))
-            self._label, self._protocol = label, protocol
-        return self._key
+        # Shared addresses often alternate between streams and protocols.
+        # Cache only the result of mapping the *current* evidence to a key.
+        identity = label, protocol
+        key = self._buckets.get(identity)
+        if key is None:
+            key = (*self.device, classify.estimate(label, self.origin, protocol))
+            if len(self._buckets) >= 8:
+                self._buckets.clear()
+            self._buckets[identity] = key
+        return key
 
 
 def _resolver(networks, portal, local_macs):
@@ -129,210 +130,6 @@ def _resolver(networks, portal, local_macs):
         return _Endpoints(device, remote, peer, peer == portal, network.local_peer(peer, networks))
 
     return resolve
-
-
-class _FrameError(ValueError):
-    """A fixed category for aggregate diagnostics, never packet contents."""
-
-
-def _decode(frame, vlan, down, resolve):
-    """Identify the client and remote peer before looking at any TCP data."""
-    if len(frame) < 14:
-        raise _FrameError("short_ethernet")
-    if frame[0] & 1 or frame[6] & 1:
-        return None
-    mac = bytes(frame[:6] if down else frame[6:12])
-    if mac == _ZERO_MAC:
-        return None
-    ethertype = struct.unpack_from("!H", frame, 12)[0]
-    offset = 14
-    if ethertype in (0x8100, 0x88A8):
-        tci, ethertype = struct.unpack_from("!HH", frame, offset)
-        # A single VLAN key cannot represent a stack. Never merge it into native.
-        if vlan is not None or ethertype in (0x8100, 0x88A8):
-            raise _FrameError("stacked_vlan")
-        vlan = tci & 0xFFF
-        offset += 4
-    if vlan == 4095:
-        raise _FrameError("reserved_vlan")
-    if ethertype == 0x0800:
-        version, length, fragment, protocol, src, dst = _IPV4.unpack_from(frame, offset)
-        header = (version & 15) * 4
-        if version >> 4 != 4 or header < 20:
-            raise _FrameError("invalid_ipv4_header")
-        if length < header:
-            raise _FrameError("invalid_ipv4_length")
-        if offset + length > len(frame):
-            raise _FrameError("short_ipv4")
-        if fragment & 0x3FFF:
-            protocol = 0
-    elif ethertype == 0x86DD:
-        header = 40
-        if len(frame) < offset + header:
-            raise _FrameError("short_ipv6")
-        if frame[offset] >> 4 != 6:
-            raise _FrameError("invalid_ipv6_header")
-        length = header + struct.unpack_from("!H", frame, offset + 4)[0]
-        if length == header and frame[offset + 6] != 59:
-            raise _FrameError("zero_ipv6_payload")
-        if offset + length > len(frame):
-            raise _FrameError("short_ipv6")
-        # Skip only bounded hop-by-hop and destination option headers. Fragments,
-        # routing and unrecognized extensions remain opaque but still count.
-        protocol = frame[offset + 6]
-        for _ in range(4):
-            if protocol not in (0, 60):
-                break
-            if header + 2 > length:
-                protocol = 0
-                break
-            extension = 8 * (frame[offset + header + 1] + 1)
-            if header + extension > length:
-                protocol = 0
-                break
-            protocol = frame[offset + header]
-            header += extension
-        # Neighbor advertisements can be unicast and use a global IPv6
-        # address. They never leave the link, even on a public LAN prefix.
-        if (
-            protocol == 58
-            and frame[offset + 7] == 255
-            and length > header
-            and frame[offset + header] in (133, 134, 135, 136, 137)
-        ):
-            return None
-        src, dst = struct.unpack_from("!16s16s", frame, offset + 8)
-    else:
-        return None
-    client, remote = (dst, src) if down else (src, dst)
-    endpoints = resolve(vlan or 0, mac, client, remote)
-    if endpoints is None:
-        return None
-    return endpoints, length, protocol, offset + header, offset + length
-
-
-@dataclass(slots=True)
-class _Flow:
-    seen: float
-    started: float
-    sequence: int | None
-    prefix: classify.ClientPrefix | None
-    service: str = "unknown"
-    download: Download | None = None
-    hidden: bool = False
-    token: object = field(default_factory=object)
-
-    def feed(self, sequence, payload, observer):
-        prefix = self.prefix
-        if sequence == self.sequence and protocols.ssh_banner(payload):
-            self.service = "proto_ssh"
-            self.prefix = None
-            return
-        self.sequence = None  # Never sniff a second protocol on a retransmission.
-        name = prefix.feed(sequence, payload)
-        if name is None:
-            return
-        self.prefix = None
-        if name:
-            # A visible name supersedes address-based DNS hints, even on a shared IP.
-            service = classify.domain_service(name, shared=True)
-            self.service = classify.with_protocol(service, "proto_" + prefix.evidence)
-            self.download = observer.download(name, prefix.evidence)
-            if service != "unknown" and self.download and self.download.category == "unknown":
-                self.download = None  # Already identified. No second site counter.
-        elif prefix.valid_hello:
-            self.hidden = True
-
-    @property
-    def label(self):
-        return classify.with_protocol(self.service, "proto_tls") if self.hidden else self.service
-
-
-class _Hints:
-    def __init__(self, observer):
-        self.observer = observer
-        self.flows = OrderedDict()
-        self.records = RecordTracker()
-
-    def clear(self):
-        self.flows.clear()
-        self.records.clear()
-
-    def expire(self, now):
-        self.records.expire(now)
-        for key, flow in list(self.flows.items()):
-            if now - flow.seen > 180:
-                del self.flows[key]
-            elif flow.prefix and now - flow.started > 5:
-                flow.prefix = None
-
-    def label(self, device, peer, frame, start, end, down, now, length):
-        if end - start < 20:
-            return "unknown"
-        src, dst, seq = struct.unpack_from("!HHI", frame, start)
-        port, server = (dst, src) if down else (src, dst)
-        header = (frame[start + 12] >> 4) * 4
-        if not port or not server or header < 20 or start + header > end:
-            return "unknown"
-        key = device, peer, port, server
-        flags = frame[start + 13]
-        flow = self.flows.get(key)
-        if flags & 6:
-            self.records.forget(key)
-        if not down and flags & 2 and not flags & 16:
-            seq = (seq + 1) & 0xFFFFFFFF
-            flow = self.flows[key] = _Flow(now, now, seq, classify.ClientPrefix(seq))
-            self.flows.move_to_end(key)
-            if len(self.flows) > _MAX_FLOWS:
-                self.flows.popitem(last=False)
-        if flow and now - flow.seen > 180:
-            del self.flows[key]
-            flow = None
-        if (
-            not flags & 6
-            and (flow is None or (not flow.prefix and flow.label == "unknown"))
-            and self.records.observe(key, frame, start + header, end, seq, down, now)
-        ):
-            service = self.observer.dns.transfer(device, peer, now, length)
-            return classify.with_protocol(service, "proto_tls_likely")
-        if flow is None:
-            return "unknown"
-        pending = flow.prefix is not None
-        previous = flow.service if flow.hidden else None
-        flow.seen = now
-        self.flows.move_to_end(key)
-        if flags & 4:
-            del self.flows[key]
-        elif (
-            flow.hidden
-            and flow.download
-            and self.observer.dns.site(device, peer, now) != flow.download.site
-        ):
-            flow.download = None  # Expired or shared. Never bind a new site midstream.
-        elif flow.download:
-            delta = flow.download.tcp(frame, start + header, end, seq, down)
-            category = self.observer.delivery(device, flow.download, delta)
-            if category != "unknown":
-                return category
-        elif not down and flow.prefix and start + header < end:
-            if now - flow.started > 5:
-                flow.prefix = None
-            else:
-                offset = start + header
-                flow.feed(
-                    seq,
-                    frame[offset : min(end, offset + classify.CLIENT_PREFIX_BYTES)],
-                    self.observer,
-                )
-        if flow.hidden:
-            flow.service = self.observer.dns.transfer(device, peer, now, length, previous=previous)
-            if previous is None:
-                # Ordinary site estimates require a subsequent two-way transfer.
-                # TLS policy alerts still require a visible name.
-                flow.download = dns_download(self.observer, device, peer, now, flow.service, "tls")
-        if pending and (flow.prefix or flow.label != "unknown"):
-            return StreamStart(flow.label, flow.token, not flow.prefix)
-        return flow.label
 
 
 def _account_start(starts, totals, key, packet, length, down):
@@ -365,9 +162,87 @@ class Interval:
     events: dict = field(default_factory=dict)
     sites: dict = field(default_factory=dict)
     diagnostics: Counter = field(default_factory=Counter)
+    prefetched: bool = False
 
 
-class Observer:
+class CaptureState:
+    """Poll-level diagnostics and matching evidence shared by one or more readers."""
+
+    def __init__(self):
+        self.drops = self.packets = 0
+        self.unsupported_reasons = {}
+        self._frame_samples = Counter()
+        self._samples_left = _FRAME_SAMPLE_LIMIT
+        self._reported_unsupported = 0
+        self._peers = OrderedDict()
+        self.watch_macs = frozenset()
+        self.attachments = set()
+
+    def _remember(self, device, frame, start, end, now):
+        if start is None or end - start < 20:
+            return
+        src, dst = struct.unpack_from("!HH", frame, start)
+        header = (frame[start + 12] >> 4) * 4
+        if not src or dst != 443 or header < 20 or start + header > end:
+            return
+        vlan, mac, address = device
+        key = (address, src)
+        identity = (vlan, mac)
+        previous = self._peers.get(key)
+        if previous and now - previous[0] <= 45 and previous[1] != identity:
+            identity = None
+        self._peers[key] = (now, identity)
+        self._peers.move_to_end(key)
+        if len(self._peers) > _MAX_FLOWS:
+            self._peers.popitem(last=False)
+
+    def peer_snapshot(self):
+        """Include ambiguous hints so a merge cannot credit another attachment."""
+        now = time.monotonic()
+        while self._peers and now - next(iter(self._peers.values()))[0] > 45:
+            self._peers.popitem(last=False)
+        return self._peers
+
+    def peers(self, *, max_age=45):
+        """Recent direct LAN HTTPS peer hints. A hint alone cannot authenticate."""
+        now = time.monotonic()
+        return {
+            key: value
+            for key, (stamp, value) in self.peer_snapshot().items()
+            if value is not None and now - stamp <= max_age
+        }
+
+    @property
+    def unsupported(self):
+        return sum(self.unsupported_reasons.values())
+
+    def _reject(self, reason, side, kind, frame, vlan):
+        counts = self.unsupported_reasons
+        counts[reason] = counts.get(reason, 0) + 1
+        # Bound work by copies, even if every rejected header is different.
+        if self._samples_left:
+            self._samples_left -= 1
+            detail = _frame_detail(
+                reason, frame, vlan, side == self.interface, kind == socket.PACKET_OUTGOING
+            )
+            self._frame_samples[detail] += 1
+
+    def take_frame_details(self):
+        """Drain one interval's sample without resetting the worker's reason totals."""
+        if not self._frame_samples:
+            return ""
+        total = self.unsupported
+        count = total - self._reported_unsupported
+        report = f"sampled={self._frame_samples.total()}/{count}"
+        for detail, copies in self._frame_samples.items():
+            report += f" | {detail} copies={copies}"
+        self._frame_samples.clear()
+        self._samples_left = _FRAME_SAMPLE_LIMIT
+        self._reported_unsupported = total
+        return report
+
+
+class Observer(CaptureState):
     """Read packet copies without changing promiscuity, firewall or link state.
 
     In two-port mode read only egress for accounting on each side. LAN ingress
@@ -384,17 +259,16 @@ class Observer:
         *,
         buffered=False,
         policy_match=None,
+        fanout=None,
     ):
         self.interface = interface
         self.router = router
         self.portal = IPv4Address(portal_ip) if portal_ip is not None else None
         self.local_macs = {mac.lower() for mac in local_macs}
-        self._local_sources = {bytes.fromhex(mac.replace(":", "")) for mac in self.local_macs}
-        self.drops = self.packets = 0
-        self.unsupported_reasons = {}
-        self._frame_samples = Counter()
-        self._samples_left = _FRAME_SAMPLE_LIMIT
-        self._reported_unsupported = 0
+        self._local_sources = tuple(
+            bytes.fromhex(mac.replace(":", "")) for mac in self.local_macs if mac
+        )
+        super().__init__()
         self._policy_match = policy_match
         self.events = {}
         self.sites = {}
@@ -402,10 +276,7 @@ class Observer:
         self._starts = {}
         self.diagnostics = Counter()
         self.dns = DnsHints(track_sites=True)
-        self._hints = _Hints(self)
-        self._peers = OrderedDict()
-        self.watch_macs = frozenset()
-        self.attachments = set()
+        self._hints = StreamEvidence(self, _MAX_FLOWS)
         self._sockets = []
         self._rings = {}
         if router == interface:
@@ -422,7 +293,10 @@ class Observer:
                 else:
                     sock.setsockopt(_SOL_PACKET, _PACKET_AUXDATA, 1)
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
-                sock.bind((name, _ETH_P_ALL))
+                if fanout is None:
+                    sock.bind((name, _ETH_P_ALL))
+                else:
+                    fanout.bind(sock, (name, _ETH_P_ALL), name == router)
                 sock.setblocking(False)
         except BaseException:
             self.close()
@@ -476,94 +350,6 @@ class Observer:
             return item
         return item.category if item.category in ("adult", "gambling") else "policy"
 
-    def _inspect_dns(self, protocol, device, peer, frame, start, end, down, now):
-        if protocol not in (6, 17) or start + 8 > end:
-            return
-        src, dst = struct.unpack_from("!HH", frame, start)
-        client, server = (dst, src) if down else (src, dst)
-        if server != 53:
-            return
-        if protocol == 17:
-            size = struct.unpack_from("!H", frame, start + 4)[0]
-            if not 20 <= size <= 4104 or start + size != end:
-                return
-            return self.dns.observe(
-                device, peer, client, frame[start + 8 : start + size], down, now
-            )
-        elif end - start >= 20:
-            # Only a complete length-prefixed message in one TCP segment.
-            header = (frame[start + 12] >> 4) * 4
-            if header >= 20 and start + header + 2 <= end:
-                size = struct.unpack_from("!H", frame, start + header)[0]
-                if start + header + 2 + size == end:
-                    return self.dns.observe(
-                        device,
-                        peer,
-                        client,
-                        frame[start + header + 2 : end],
-                        down,
-                        now,
-                        transport=protocol,
-                    )
-
-    def _remember(self, device, frame, start, end, now):
-        if start is None or end - start < 20:
-            return
-        src, dst = struct.unpack_from("!HH", frame, start)
-        header = (frame[start + 12] >> 4) * 4
-        if not src or dst != 443 or header < 20 or start + header > end:
-            return
-        vlan, mac, address = device
-        key = (address, src)
-        identity = (vlan, mac)
-        previous = self._peers.get(key)
-        if previous and now - previous[0] <= 45 and previous[1] != identity:
-            identity = None
-        self._peers[key] = (now, identity)
-        self._peers.move_to_end(key)
-        if len(self._peers) > _MAX_FLOWS:
-            self._peers.popitem(last=False)
-
-    def peers(self, *, max_age=45):
-        """Recent direct LAN HTTPS peer hints. A hint alone cannot authenticate."""
-        now = time.monotonic()
-        while self._peers and now - next(iter(self._peers.values()))[0] > 45:
-            self._peers.popitem(last=False)
-        return {
-            key: value
-            for key, (stamp, value) in self._peers.items()
-            if value is not None and now - stamp <= max_age
-        }
-
-    @property
-    def unsupported(self):
-        return sum(self.unsupported_reasons.values())
-
-    def _reject(self, reason, side, kind, frame, vlan):
-        counts = self.unsupported_reasons
-        counts[reason] = counts.get(reason, 0) + 1
-        # Bound work by copies, even if every rejected header is different.
-        if self._samples_left:
-            self._samples_left -= 1
-            detail = _frame_detail(
-                reason, frame, vlan, side == self.interface, kind == socket.PACKET_OUTGOING
-            )
-            self._frame_samples[detail] += 1
-
-    def take_frame_details(self):
-        """Drain one interval's sample without resetting the worker's reason totals."""
-        if not self._frame_samples:
-            return ""
-        total = self.unsupported
-        count = total - self._reported_unsupported
-        report = f"sampled={self._frame_samples.total()}/{count}"
-        for detail, copies in self._frame_samples.items():
-            report += f" | {detail} copies={copies}"
-        self._frame_samples.clear()
-        self._samples_left = _FRAME_SAMPLE_LIMIT
-        self._reported_unsupported = total
-        return report
-
     def _record(self, totals, resolve, frame, controls, flags, sender, now):
         if flags & (socket.MSG_TRUNC | socket.MSG_CTRUNC):
             self.drops += 1
@@ -584,15 +370,15 @@ class Observer:
             down = outgoing
             # NAT reverses the IP on a local HTTP reply. Its Ethernet source
             # still identifies the bridge, so it must never count as a download.
-            if down and self._local_sources and bytes(frame[6:12]) in self._local_sources:
+            if down and self._local_sources and frame.startswith(self._local_sources, 6):
                 return
         elif side == self.router and outgoing:
             down = False
         else:
             return
         try:
-            packet = _decode(frame, vlan, down, resolve)
-        except _FrameError as error:
+            packet = decode(frame, vlan, down, resolve)
+        except FrameError as error:
             self._reject(str(error), side, kind, frame, vlan)
             return
         except struct.error:
@@ -608,7 +394,7 @@ class Observer:
         # A client without a browser must be visible even if the forwarding
         # gate drops its first attempt. Never account ingress as forwarded bytes.
         if not outgoing and device[1] in self.watch_macs and len(peer) == 4:
-            if len(self.attachments) < _MAX_FLOWS:
+            if len(self.attachments) < _MAX_FLOWS or device in self.attachments:
                 self.attachments.add(device)
             else:
                 # Discard an incomplete batch rather than infer uniqueness.
@@ -622,7 +408,12 @@ class Observer:
             return
         # Observe local DNS before excluding onboard bytes. With a two-port
         # bridge only the forwarded client leg of a routed exchange qualifies.
-        dns = self._inspect_dns(protocol, device, peer, frame, start, end, down, now)
+        server = start if down else start + 2
+        dns = (
+            protocol in (6, 17)
+            and frame.startswith(b"\x00\x35", server, end)
+            and self.dns.inspect(protocol, device, peer, frame, start, end, down, now)
+        )
         if endpoints.local:
             return
         if dns:
@@ -672,18 +463,20 @@ class Observer:
         (batch,) = self._poll(networks, timeout, split=False)
         return {key: tuple(pair) for key, pair in batch.readings.items()}
 
-    def poll_billing(self, networks, timeout: float) -> tuple[Interval, ...]:
+    def poll_billing(self, networks, timeout: float, *, wake=None) -> tuple[Interval, ...]:
         """Partition by kernel capture time, even for late or interleaved blocks.
 
         Plan cutoffs have minute precision. Keeping each UTC minute separate
         also permits a new reset schedule to take effect at commit. Only the
         buffered live worker has a capture timestamp for every frame.
+        An optional control descriptor ends a background poll when the next
+        configuration is ready. The caller reads that descriptor.
         """
         if not self._rings:
             raise ValueError("Billing requires timestamped packet rings")
-        return self._poll(networks, timeout, split=True)
+        return self._poll(networks, timeout, split=True, wake=wake)
 
-    def _poll(self, networks, timeout, *, split):
+    def _poll(self, networks, timeout, *, split, wake=None):
         if not math.isfinite(timeout) or timeout < 0:
             raise ValueError("Expected a finite nonnegative timeout")
         self.attachments.clear()
@@ -729,8 +522,17 @@ class Observer:
             self._frame(active.readings, resolve, side, kind, frame, vlan, time.monotonic())
 
         deadline = time.monotonic() + timeout
-        while (now := time.monotonic()) < deadline:
-            ready = select.select(self._sockets, [], [], deadline - now)[0]
+        inputs = self._sockets if wake is None else [*self._sockets, wake]
+        first = timeout > 0
+        while True:
+            remaining = deadline - time.monotonic()
+            if not first and remaining <= 0:
+                break
+            # Even a reader delayed by scheduling must check its sockets.
+            first = False
+            ready = select.select(inputs, [], [], max(0, remaining))[0]
+            if wake is not None and wake in ready:
+                break
             if self._rings:
                 self.drops += drain_ready([self._rings[sock] for sock in ready], visit)
                 continue

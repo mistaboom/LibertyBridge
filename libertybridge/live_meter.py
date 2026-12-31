@@ -3,8 +3,7 @@
 import logging
 import sqlite3
 from collections import defaultdict
-from datetime import UTC, datetime
-from zoneinfo import ZoneInfo
+from datetime import datetime
 
 from . import (
     attribution,
@@ -18,6 +17,7 @@ from . import (
 from .billing import cycle_bounds
 from .classify import LABELS
 from .observe import Interval
+from .rollup import calendar_bucket
 
 LOG = logging.getLogger("libertybridge.traffic")
 
@@ -25,13 +25,12 @@ LOG = logging.getLogger("libertybridge.traffic")
 def _window(cfg, stamp):
     """Split at UTC hours, local midnight, plan changes and provider cutoffs."""
     plan = cfg["plan"]
-    local = stamp.astimezone(ZoneInfo(plan.zone))
-    cutoff = local.replace(hour=plan.hour, minute=plan.minute, second=0, microsecond=0, fold=0)
+    day, through_cutoff = calendar_bucket(plan, stamp)
     return "|".join(
         (
             stamp.strftime("%Y-%m-%dT%H"),
-            local.date().isoformat(),
-            str(int(stamp <= cutoff.astimezone(UTC))),
+            day.isoformat(),
+            str(int(through_cutoff)),
             cfg["start"],
             plan.zone,
             str(plan.hour),
@@ -41,34 +40,46 @@ def _window(cfg, stamp):
 
 
 def _credit(db, window, stamp, devices):
-    samples, estimates = [], []
+    if not devices:
+        return {}
+    # One anchor per device. Only extend rows opened by this meter in this
+    # window, never samples from another importer.
+    anchors = {
+        (person, device): first
+        for person, device, first in db.execute(
+            "SELECT person,device,stamp FROM traffic_anchors WHERE window=?", (window,)
+        )
+    }
+    samples, estimates, updates, services = [], [], [], []
     charged = defaultdict(lambda: [0, 0])
     for (person, device), labels in devices.items():
-        up, down = (sum(pair[index] for pair in labels.values()) for index in (0, 1))
+        up, down = map(sum, zip(*labels.values()))
         charged[person][0] += up
         charged[person][1] += down
-        known = {key: tuple(pair) for key, pair in labels.items() if key != "unknown"}
-        row = db.execute(
-            "SELECT stamp FROM traffic_anchors WHERE device=? AND person=? AND window=?",
-            (device, person, window),
-        ).fetchone()
-        if row is None:
+        first = anchors.get((person, device))
+        if first is None:
             samples.append(meter.Sample(person, device, stamp, up, down))
-            estimates.append(known)
+            estimates.append({k: tuple(pair) for k, pair in labels.items() if k != "unknown"})
             continue
-
-        # Only merge our own deltas, never samples from another importer.
-        key = (person, device, row[0])
-        db.execute(
+        key = (person, device, first)
+        updates.append((up, down, *key))
+        services.extend(
+            (*key, label, *pair) for label, pair in labels.items() if label != "unknown"
+        )
+    if updates:
+        changed = db.executemany(
             """UPDATE usage SET uploaded=uploaded+?,downloaded=downloaded+?
                       WHERE person=? AND device=? AND stamp=?""",
-            (up, down, *key),
+            updates,
         )
+        if changed.rowcount != len(updates):
+            raise ValueError("Missing traffic ledger anchor")
+    if services:
         db.executemany(
             """INSERT INTO service_usage VALUES(?,?,?,?,?,?)
                ON CONFLICT(person,device,stamp,service) DO UPDATE
                SET uploaded=uploaded+excluded.uploaded,downloaded=downloaded+excluded.downloaded""",
-            ((*key, label, *pair) for label, pair in known.items()),
+            services,
         )
 
     if samples and meter.import_usage(db, samples) != len(samples):
@@ -83,26 +94,35 @@ def _credit(db, window, stamp, devices):
     return charged
 
 
-def record_evidence(db, cfg, intervals, networks, bypass, owners, *, policy_match, same_patrol):
+def record_evidence(
+    db, cfg, intervals, networks, bypass, owners, *, policy_match, same_patrol, prior_owners=None
+):
     """Stage packet-derived labels and events. Only the controller bills bytes."""
     # Only the optional domain rows need this additional eligibility check.
     stable = {}
     if owners and same_patrol and any(batch.sites for batch in intervals):
-        bindings = traffic.bindings(db, cfg, networks, bypass)
-        stable = {
-            key: link
-            for key, link in bindings.items()
-            if key in owners
-            and (link[0], link[1]["account"]) == (owners[key][0], owners[key][1]["account"])
-        }
-    service_estimates.stage(db, cfg, intervals if same_patrol else (), owners=stable)
+        stable = traffic.stable_bindings(db, cfg, networks, bypass, owners)
+    # A background batch began before the previous database write. Do not
+    # attribute its site history or policy alerts to a subsequent owner.
+    continuous = {}
+    if (
+        prior_owners
+        and same_patrol
+        and any(b.prefetched and (b.events or b.sites) for b in intervals)
+    ):
+        continuous = traffic.unchanged_bindings(prior_owners, owners)
+    service_estimates.stage(
+        db, cfg, intervals if same_patrol else (), owners=stable, continuous=continuous
+    )
     current_start = datetime.fromisoformat(cfg["start"])
     if not intervals or intervals[-1].stamp < current_start:
         intervals = (*intervals, Interval(cfg["as_of"]))
     for batch in intervals:
         # Never attach future-dated evidence to a personal account.
         stamp = min(batch.stamp, cfg["as_of"])
-        verified = owners if same_patrol and stamp == batch.stamp else {}
+        verified = continuous if batch.prefetched else owners
+        if not same_patrol or stamp != batch.stamp:
+            verified = {}
         current = stamp >= current_start
         captured = dict(cfg, as_of=stamp)
         if not current:
@@ -131,12 +151,31 @@ def record(
     A new login cannot inherit bytes from earlier in the interval. Revocations
     and other uncertain transitions become unassigned, never another user's bill.
     """
+    stable = traffic.stable_bindings(db, cfg, networks, bypass, owners)
+    return record_verified(
+        db,
+        cfg,
+        readings,
+        bypass,
+        stable,
+        index_unassigned=index_unassigned,
+        unattributed=unattributed,
+    )
+
+
+def record_verified(
+    db, cfg, readings, bypass, stable, *, index_unassigned=True, unattributed=(0, 0)
+):
+    """Write deltas with ownership already verified in this write transaction.
+
+    Only the kernel reader has both a fresh binding snapshot and the previous
+    checkpoint's owner tags. Call record() for links from any earlier transaction.
+    """
     if not db.in_transaction:
         raise ValueError("An open transaction is required")
     stamp = cfg["as_of"]
     window = _window(cfg, stamp)
     patrol = cfg["patrol"]
-    verified = traffic.bindings(db, cfg, networks, bypass) if owners else {}
     unmatched = []
     groups = defaultdict(lambda: [0, 0])
     if any(unattributed):
@@ -152,14 +191,12 @@ def record(
         category = "unassigned"
         if mac in bypass:
             category = "infrastructure"
-        elif key in verified and key in owners:
-            device, account = verified[key]
-            old_device, old_account = owners[key]
-            if (device, account["account"]) == (old_device, old_account["account"]):
-                category = "assigned"
-                totals = devices[account["person"], device][service]
-                totals[0] += up
-                totals[1] += down
+        elif key in stable:
+            device, account = stable[key]
+            category = "assigned"
+            totals = devices[account["person"], device][service]
+            totals[0] += up
+            totals[1] += down
         if category == "unassigned":
             unmatched.append(((*key, service), pair))
         group = groups[category, service]
@@ -233,22 +270,23 @@ def diagnostics(db, cfg, counts):
 
 def sites(db, cfg, counts, owners):
     """Store compact per-person totals only after an eligible match at both ends."""
-    db.execute(
-        "DELETE FROM personal_sites WHERE patrol<>? OR cycle<>?", (cfg["patrol"], cfg["start"])
-    )
+    # Seek past the current cycle by primary key, including on an idle poll.
+    # A full scan here can revisit 2,048 domains per person every three seconds.
+    scope = cfg["patrol"], cfg["start"]
+    db.execute("DELETE FROM personal_sites WHERE (patrol,cycle)<(?,?)", scope)
+    db.execute("DELETE FROM personal_sites WHERE (patrol,cycle)>(?,?)", scope)
     if not counts or not owners:
         return
-    current = traffic.bindings(db, cfg, *traffic.policy(db))
+    stable = traffic.stable_bindings(db, cfg, *traffic.policy(db), owners)
     # Entering a MAC cannot prove ownership. Keep its bytes and broad service
     # estimates, but never disclose individual domains based on that claim.
     manual = {row[0] for row in db.execute("SELECT device FROM manual_devices")}
     values = defaultdict(lambda: [0, 0])
     for (attachment, domain), (up, down) in counts.items():
-        if attachment not in owners or attachment not in current:
+        if attachment not in stable:
             continue
-        prior_device, prior = owners[attachment]
-        device, owner = current[attachment]
-        if device in manual or (prior_device, prior["account"]) != (device, owner["account"]):
+        device, owner = stable[attachment]
+        if device in manual:
             continue
         row = values[owner["person"], domain]
         row[0] += up

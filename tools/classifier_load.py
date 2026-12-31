@@ -1,22 +1,24 @@
-"""Paced synthetic UDP over the private two-port quota lab, with no database.
+"""Paced UDP on an isolated quota bridge, with independent kernel accounting.
 
-Half the datagrams carry advancing RTP headers. The other half must remain
-unidentified UDP. Compare packet-copy coverage with independent kernel bytes.
-Run via bash tools/test-classifier-load.sh as an ordinary local account.
+Half the datagrams carry advancing RTP headers. The others must remain
+unidentified UDP. Use bash tools/test-classifier-load.sh as a regular user.
+Rates measure forwarded IP bytes per direction, excluding Ethernet overhead.
 """
 
+import argparse
 import json
 import select
 import subprocess
 import sys
 import time
-from collections import Counter
+from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_network
 from types import SimpleNamespace
 
 from libertybridge import kernel_counters, traffic_rules
-from libertybridge.observe import Observer
+from libertybridge.capture_pool import MAX_READERS, ParallelObserver
 from tools.bridge_lab import Lab
 from tools.traffic_rules_lab import MAC, addr, configure
 
@@ -37,25 +39,34 @@ TRIALS = ((1500, 8333, "down"), (288, 50_000, "down"), (288, 50_000, "up"))
 _SEND = """
 import socket, struct, sys, time
 source, destination = sys.argv[1:3]
-size, pps, count = map(int, sys.argv[3:])
+size, count, channel, synchronize = map(int, sys.argv[3:7])
+pps = float(sys.argv[7])
+batch = max(1, min(32, int(pps / 200)))
 streams = []
 for i in range(16):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.bind((source, 16000 + i))
-    s.connect((destination, 18000))
+    s.bind((source, 16000 + channel * 16 + i))
+    s.connect((destination, 18000 + channel))
     streams.append(s)
 payload = bytearray(size - 28)
 unknown = bytes(payload)
-start = time.monotonic()
+if synchronize:
+    print("ready", flush=True)
+    start = float(sys.stdin.readline(64))
+    delay = start - time.monotonic()
+    if delay > 0:
+        time.sleep(delay)
+else:
+    start = time.monotonic()
 for i in range(count):
-    stream = i % len(streams)
+    stream = i % 16
     if stream % 2:
         streams[stream].send(unknown)
     else:
-        seq = i // len(streams)
-        struct.pack_into("!BBHII", payload, 0, 128, 96, seq, seq * 320, 1 + stream)
+        seq = i // 16
+        struct.pack_into("!BBHII", payload, 0, 128, 96, seq & 65535, (seq * 320) & 0xffffffff, 1 + stream)
         streams[stream].send(payload)
-    if i % 32 == 31:
+    if (i + 1) % batch == 0 or i == count - 1:
         wait = start + (i + 1) / pps - time.monotonic()
         if wait > 0:
             time.sleep(wait)
@@ -63,27 +74,31 @@ print(time.monotonic() - start)
 """
 
 _RECEIVE = """
-import socket, sys
+import socket, struct, sys
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2**20)
-    s.bind((sys.argv[1], 18000))
-    s.settimeout(0.6)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 2**22)
+    s.bind((sys.argv[1], 18000 + int(sys.argv[2])))
     print("ready", flush=True)
+    if int(sys.argv[3]):
+        sys.stdin.readline(64)
+    # One blocking receive per datagram, without polling a second time.
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVTIMEO, struct.pack("@ll", 0, 600000))
     packets = 0
+    buffer = bytearray(2048)
     try:
         while True:
-            s.recv(2048)
+            s.recv_into(buffer)
             packets += 1
-    except TimeoutError:
+    except BlockingIOError:
         print(packets)
 """
 
 
-def _bytes(start, down):
+def _snapshot(start):
     (snapshot,) = kernel_counters.sample(PORTS, LOCAL, start, start + timedelta(days=1))
     if snapshot.overflow:
         raise RuntimeError("Unexpected accounting overflow")
-    return snapshot.readings.get(KEY, (0, 0))[down]
+    return snapshot
 
 
 def _endpoint(lab, node, program, *args):
@@ -94,102 +109,254 @@ def _endpoint(lab, node, program, *args):
         "-c",
         program,
         *map(str, args),
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
     )
 
 
-def receiver(lab, down):
-    sink = _endpoint(lab, "lan" if down else "router", _RECEIVE, CLIENT if down else REMOTE)
-    if not select.select([sink.stdout], [], [], 3)[0] or sink.stdout.readline().strip() != "ready":
-        raise RuntimeError("Private receiver could not start")
+def _ready(process):
+    if (
+        not select.select([process.stdout], [], [], 5)[0]
+        or process.stdout.readline().strip() != "ready"
+    ):
+        raise RuntimeError("Private endpoint could not start")
+
+
+def receiver(lab, down, *, client=CLIENT, channel=0, sync=False):
+    sink = _endpoint(
+        lab, "lan" if down else "router", _RECEIVE, client if down else REMOTE, channel, int(sync)
+    )
+    _ready(sink)
     return sink
 
 
-def transmit(lab, down, size, pps, count):
-    source, destination = (REMOTE, CLIENT) if down else (CLIENT, REMOTE)
-    return _endpoint(lab, "router" if down else "lan", _SEND, source, destination, size, pps, count)
+def transmit(lab, down, size, pps, count, *, client=CLIENT, channel=0, sync=False):
+    source, destination = (REMOTE, client) if down else (client, REMOTE)
+    sender = _endpoint(
+        lab,
+        "router" if down else "lan",
+        _SEND,
+        source,
+        destination,
+        size,
+        count,
+        channel,
+        int(sync),
+        pps,
+    )
+    if sync:
+        _ready(sender)
+    return sender
 
 
-def _trial(lab, start, size, pps, direction):
-    down = direction == "down"
-    count = SECONDS * pps
-    labels = Counter()
-    before = _bytes(start, down)
-    observer = Observer("lan", PORTS.address, router="router", buffered=True)
+@dataclass
+class Stream:
+    device: tuple
+    down: bool
+    count: int
+    source: subprocess.Popen
+    sink: subprocess.Popen
+
+
+def _streams(lab, devices, size, count, seconds, direction):
+    each, extra = divmod(count, len(devices))
+    for i, device in enumerate(devices):
+        packets = each + (i < extra)
+        for down, name in ((False, "up"), (True, "down")):
+            if direction not in (name, "duplex"):
+                continue
+            args = dict(client=device[2], channel=2 * i + down, sync=True)
+            sink = receiver(lab, down, **args)
+            source = transmit(lab, down, size, packets / seconds, packets, **args)
+            yield Stream(device, down, packets, source, sink)
+
+
+def _check_stream(sent, received, size, kernel, labels):
+    """Reconcile a single client and direction. Never let two errors cancel out."""
+    captured = sum(labels.values())
+    if not 0 <= received <= sent or kernel != sent * size:
+        raise RuntimeError("Transport or kernel reconciliation failed")
+    rtp = (sent + 1) // 2 * size
+    if captured > kernel or set(labels) - {"proto_rtp", "unknown_udp"} or labels["proto_rtp"] > rtp:
+        raise RuntimeError("Unexpected packet size, classification or double counting")
+    # The first two datagrams of each of eight RTP streams can remain
+    # unclassified if a minute or poll boundary splits their confirmation.
+    if captured == kernel and labels["proto_rtp"] < rtp - 16 * size:
+        raise RuntimeError("Did not recognize all eight advancing RTP streams")
+    return received == sent and captured == kernel
+
+
+def _report(streams, before, after, labels, observer, size, target, cpu_seconds, readers):
+    if before.generation != after.generation:
+        raise RuntimeError("Accounting generation changed during trial")
+    elapsed = 0
+    complete = not (observer.unsupported or observer.drops)
+    keys = {(s.device, s.down) for s in streams}
+    for device in before.readings.keys() | after.readings.keys():
+        for down in (False, True):
+            if (device, down) not in keys and (
+                before.readings.get(device, (0, 0))[down]
+                != after.readings.get(device, (0, 0))[down]
+            ):
+                raise RuntimeError("Unexpected forwarding counter changed")
+    if not labels.keys() <= keys:
+        raise RuntimeError("Wrong device or direction")
+    totals = Counter()
+    directions = defaultdict(Counter)
+    services = Counter()
+    for stream in streams:
+        elapsed = max(elapsed, float(stream.source.communicate(timeout=3)[0]))
+        received = int(stream.sink.communicate(timeout=3)[0])
+        if stream.source.returncode or stream.sink.returncode:
+            raise RuntimeError("Private endpoint failed")
+        device, down = stream.device, stream.down
+        kernel = (
+            after.readings.get(device, (0, 0))[down] - before.readings.get(device, (0, 0))[down]
+        )
+        amounts = labels[device, down]
+        complete &= _check_stream(stream.count, received, size, kernel, amounts)
+        counts = dict(
+            sent=stream.count,
+            received=received,
+            kernel_bytes=kernel,
+            captured_bytes=sum(amounts.values()),
+        )
+        totals.update(counts)
+        directions["down" if down else "up"].update(counts)
+        services.update(amounts)
+    if totals["captured_bytes"] != observer.packets * size:
+        raise RuntimeError("Unexpected packet size or count")
+    for counts in directions.values():
+        rate = counts["kernel_bytes"] * 8e-6 / elapsed
+        complete &= rate >= target * 0.99
+        counts["mbps"] = round(rate, 3)
+    children_cpu = getattr(observer, "cpu_seconds", 0)
+    return dict(
+        **totals,
+        ip_bytes=size,
+        readers=readers,
+        clients=len(streams) // len(directions),
+        target_mbps_per_direction=round(target, 6),
+        directions=directions,
+        actual_pps=round(totals["sent"] / elapsed),
+        mbps=round(totals["kernel_bytes"] * 8e-6 / elapsed, 3),
+        capture_pct=round(100 * totals["captured_bytes"] / totals["kernel_bytes"], 4),
+        labels=dict(services),
+        drops=observer.drops,
+        unsupported=observer.unsupported,
+        cpu_seconds=round(cpu_seconds + children_cpu, 3),
+        reader_cpu_seconds=round(children_cpu, 3),
+        reader_packets=getattr(observer, "reader_packets", (observer.packets,)),
+        complete=complete,
+    )
+
+
+def _trial(lab, start, devices, args, size, pps, direction):
+    count = round(args.seconds * pps)
+    labels = defaultdict(Counter)
+    before = _snapshot(start)
+    observer = ParallelObserver(args.readers, "lan", PORTS.address, "router")
     observer.watch_macs = {MAC}
 
     def poll(duration):
         for batch in observer.poll_billing(LOCAL, duration):
-            for (*device, service), pair in batch.readings.items():
-                if tuple(device) != KEY or pair[not down]:
-                    raise RuntimeError("Wrong device or direction")
-                labels[service] += pair[down]
+            for (vlan, mac, address, service), pair in batch.readings.items():
+                for down, amount in enumerate(pair):
+                    if amount:
+                        labels[(vlan, mac, address), bool(down)][service] += amount
+
+    def renew():
+        traffic_rules.apply("quota", "lan", "router", LOCAL, devices, ())
+        return time.monotonic() + 3
 
     try:
-        sink = receiver(lab, down)
-        traffic_rules.apply("quota", "lan", "router", LOCAL, [KEY], ())
+        streams = list(_streams(lab, devices, size, count, args.seconds, direction))
+        renew_at = renew()
+        # Every source waits for the same clock edge, including both duplex
+        # directions. Measure the slowest source from that common instant.
+        go = time.monotonic() + 0.1
+        for stream in streams:
+            for endpoint in (stream.sink, stream.source):
+                endpoint.stdin.write(f"{go}\n")
+                endpoint.stdin.flush()
         cpu_start = time.process_time()
-        sender = transmit(lab, down, size, pps, count)
-        deadline = time.monotonic() + 10
-        while sender.poll() is None:
+        deadline = go + 2 * args.seconds + 5
+        while any(stream.source.poll() is None for stream in streams):
             if time.monotonic() > deadline:
                 raise RuntimeError("Paced sender timed out")
-            poll(0.5)
-        # Drain residual blocks. A larger ring should not inflate the measured
-        # sustained processing rate by leaving work behind at the cutoff.
+            if time.monotonic() >= renew_at:
+                renew_at = renew()
+            poll(0.25)
+        # Drain residual blocks, including a final read of kernel socket drops.
         for _ in range(20):
             previous = observer.packets
             poll(0.1)
             if previous == observer.packets:
                 break
         cpu_seconds = time.process_time() - cpu_start
-        elapsed = float(sender.communicate(timeout=3)[0])
-        received = int(sink.communicate(timeout=3)[0])
-        kernel = _bytes(start, down) - before
-        captured = sum(labels.values())
-        if sender.returncode or sink.returncode or kernel != count * size:
-            raise RuntimeError("Transport or kernel reconciliation failed")
-        if (
-            observer.unsupported
-            or captured > kernel
-            or captured != observer.packets * size
-            or set(labels) - {"proto_rtp", "unknown_udp"}
-            or labels["proto_rtp"] > kernel // 2
-        ):
-            raise RuntimeError("Unexpected packet size, classification or double counting")
-        # The first two datagrams of each of eight RTP streams can remain
-        # unclassified if a minute or poll boundary splits their confirmation.
-        if captured == kernel and labels["proto_rtp"] < kernel // 2 - 16 * size:
-            raise RuntimeError("Did not recognize all eight advancing RTP streams")
-        return {
-            "ip_bytes": size,
-            "direction": direction,
-            "sent": count,
-            "received": received,
-            "actual_pps": round(count / elapsed),
-            "mbps": round(kernel * 8e-6 / elapsed, 2),
-            "kernel_bytes": kernel,
-            "captured_bytes": captured,
-            "capture_pct": round(100 * captured / kernel, 2),
-            "labels": dict(labels),
-            "drops": observer.drops,
-            "cpu_seconds": round(cpu_seconds, 3),
-        }
+        return _report(
+            streams,
+            before,
+            _snapshot(start),
+            labels,
+            observer,
+            size,
+            args.mbps or pps * size * 8e-6,
+            cpu_seconds,
+            args.readers,
+        )
     finally:
         observer.close()
 
 
-def test(lab):
+def test(lab, args):
     configure(lab)
+    # Consecutive addresses distribute whole clients across the queue group.
+    devices = [KEY]
+    if args.clients > 1:
+        devices = [(TAG, MAC, addr(TAG, 4, 32 + i)) for i in range(args.clients)]
+        for _, _, client in devices:
+            lab.ip("lan", "addr", "add", client + "/24", "dev", f"tag{TAG}")
     start = datetime.now(UTC).replace(microsecond=0)
-    for i in range(REPEATS):
-        for scenario in TRIALS:
-            print(json.dumps(dict(trial=i + 1, **_trial(lab, start, *scenario))), flush=True)
+    trials = TRIALS
+    if args.mbps:
+        trials = ((args.size, args.mbps * 125000 / args.size, args.direction),)
+    failed = False
+    for i in range(args.repeats):
+        for size, pps, direction in trials:
+            result = _trial(lab, start, devices, args, size, pps, direction)
+            print(json.dumps(dict(trial=i + 1, direction=direction, **result)), flush=True)
+            failed |= not result["complete"]
+    if failed and args.strict:
+        raise SystemExit(
+            "Strict load trial failed: delivery, inspection coverage or rate below target"
+        )
+
+
+def options(argv):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--readers", type=int, choices=range(1, MAX_READERS + 1), default=1)
+    parser.add_argument("--clients", type=int, choices=range(1, 33), default=1)
+    parser.add_argument("--seconds", type=int, default=SECONDS)
+    parser.add_argument("--repeats", type=int, default=REPEATS)
+    parser.add_argument("--mbps", type=int, help="target IP Mbit/s per direction")
+    parser.add_argument("--size", type=int, default=1500, help="IPv4 bytes per datagram")
+    parser.add_argument("--direction", choices=("up", "down", "duplex"), default="down")
+    parser.add_argument(
+        "--strict", action="store_true", help="require full coverage and >=99%% of target"
+    )
+    args = parser.parse_args(argv)
+    if not (1 <= args.seconds <= 60 and 1 <= args.repeats <= 20):
+        parser.error("Use 1–60 seconds and 1–20 repeats.")
+    if args.mbps is not None and not (1 <= args.mbps <= 10000 and 64 <= args.size <= 1500):
+        parser.error("Use 1–10000 Mbit/s and 64–1500 byte IP packets.")
+    return args
 
 
 if __name__ == "__main__":
-    lab = Lab(sys.argv[1:])
+    args = options(sys.argv[5:])
+    lab = Lab(sys.argv[1:5])
     try:
-        test(lab)
+        test(lab, args)
     finally:
         lab.close()

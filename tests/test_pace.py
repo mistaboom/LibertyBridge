@@ -88,6 +88,47 @@ class PaceTests(unittest.TestCase):
             self.assertEqual(result.target, self.plan.allowance_bytes // 10)
             self.assertIsNone(charts.chart(result, "UTC")["markers"][-1]["delta"])
 
+    def test_personal_summary_shares_one_query_and_preserves_full_cycle_balance(self):
+        day = self.start + timedelta(days=1)
+        now = day + timedelta(hours=5)
+        end = datetime.fromisoformat(self.cfg["end"])
+        tick = timedelta(microseconds=1)
+        account = {"person": 1, "quota_mode": "custom", "custom_bytes": 80}
+        self.db.executemany(
+            "INSERT INTO usage VALUES(?,?,?,?,?)",
+            [
+                (1, 1, self.cfg["start"], 1, 10),
+                (1, 2, day.isoformat(), 2, 10),
+                (1, 2, (day + tick).isoformat(), 3, 10),
+                (1, 1, now.isoformat(), 4, 10),
+                (1, 2, (now + tick).isoformat(), 5, 10),
+                (1, 1, (end - tick).isoformat(), 6, 10),
+                (1, 1, end.isoformat(), 7, 10),
+                (2, 3, now.isoformat(), 8, 10),
+            ],
+        )
+        queries = []
+        self.db.set_trace_callback(queries.append)
+        summary = pace.personal_summary(self.db, self.cfg, account, now=now)
+        self.assertEqual(len(queries), 1)
+        self.assertEqual(summary.balance, state.balance(self.db, self.cfg, account))
+        self.assertEqual(summary.balance["used"], 81)
+        self.assertEqual(summary.device_totals, {1: 41, 2: 40})
+        self.assertEqual(summary.device_totals, state.device_totals(self.db, self.cfg, 1))
+        self.assertEqual([p.used for p in summary.cycle.points], [0, 23, 50])
+        self.assertEqual(pace.personal_summary(self.db, self.cfg, account, now=end).cycle.used, 81)
+
+    def test_personal_and_vessel_summaries_preserve_large_direction_totals(self):
+        maximum = 2**63 - 1
+        self.db.execute(
+            "INSERT INTO usage VALUES(1,1,?,?,?)", (self.cfg["start"], maximum, maximum)
+        )
+        account = {"person": 1, "quota_mode": "unlimited", "custom_bytes": None}
+        result = pace.personal_summary(self.db, self.cfg, account, now=self.start)
+        self.assertEqual(result.balance["used"], 2 * maximum)
+        self.assertEqual(result.device_totals, {1: 2 * maximum})
+        self.assertEqual(result.cycle.used, self.reading(self.start).used)
+
     def test_personal_guide_spans_the_cycle_and_actual_stops_at_now(self):
         now = self.start + timedelta(days=3)
         for mode, reference in (

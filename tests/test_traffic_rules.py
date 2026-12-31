@@ -170,6 +170,17 @@ class TrafficRulesTests(unittest.TestCase):
         self.assertIn("ip saddr @local4 accept", data)
         self.assertIn("ether type vlan vlan type ip6 drop", data)
 
+    def test_early_grants_always_require_a_live_lease_on_the_matching_port(self):
+        for upload in (True, False):
+            rules = gate._direction("quota", upload)
+            grants = [rule for rule in rules if "@native" in rule or "@tagged" in rule]
+            self.assertEqual(len(grants), 6)
+            self.assertEqual(grants[0], rules[0])
+            for rule in grants:
+                self.assertIn(" iifname @lease ", rule)
+                self.assertIn("ether saddr" if upload else "ether daddr", rule)
+                self.assertEqual("vlan id . " in rule, "@tagged" in rule)
+
     def test_only_quota_can_enable_network_wide_prompts(self):
         prompt = gate.Prompt("br-test", "10.0.0.1", "02:00:00:00:00:01")
         cases = dict(prompt=prompt, networks=[ip_network("10.0.0.0/24")])

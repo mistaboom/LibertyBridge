@@ -13,9 +13,19 @@ const refreshViews = (() => {
         return new DOMParser().parseFromString(await response.text(), "text/html");
     }
 
+    // Replace a read-only fragment only when it changed and is still current.
+    // Leave focused content alone unless the caller names a safe focus target.
+    function replace(previous, current, focusTarget) {
+        if (!previous?.isConnected || !current || previous.isEqualNode(current)) return;
+        const focused = previous.contains(document.activeElement);
+        if (focused && !focusTarget) return;
+        previous.replaceWith(current);
+        if (focused) current.querySelector(focusTarget)?.focus({preventScroll: true});
+    }
+
     // Schedule the next check after the previous one settles. Re-resolve live
     // elements each time because a save may replace the entire section.
-    function watch(interval, check, onError = () => {}) {
+    function watch(interval, check, onError = () => {}, firstDelay = interval) {
         if (!supported) return;
         async function poll() {
             if (document.hidden) return setTimeout(poll, interval);
@@ -25,16 +35,16 @@ const refreshViews = (() => {
             try {
                 again = await check(controller.signal) !== false;
             } catch {
-                onError();
+                again = onError() !== false;
             } finally {
                 clearTimeout(timeout);
                 if (again) setTimeout(poll, interval);
             }
         }
-        setTimeout(poll, interval);
+        setTimeout(poll, firstDelay);
     }
 
-    return {read, watch};
+    return {read, replace, watch};
 })();
 
 if (document.querySelector("[data-review-url]")) {
@@ -43,7 +53,6 @@ if (document.querySelector("[data-review-url]")) {
         if (!previous || previous.contains(document.activeElement)) return;
         const doc = await refreshViews.read(previous.dataset.reviewUrl, {signal});
         const current = doc?.getElementById(previous.id);
-        if (current && previous.isConnected && !previous.contains(document.activeElement) &&
-            !previous.isEqualNode(current)) previous.replaceWith(current);
+        refreshViews.replace(previous, current);
     });
 }

@@ -1,5 +1,6 @@
 """Exercise the installed worker entry points in the rootless traffic lab."""
 
+import argparse
 import json
 import os
 import sys
@@ -9,6 +10,7 @@ from ipaddress import ip_network
 from pathlib import Path
 
 from libertybridge import boot_guard, kernel_counters, state, traffic, traffic_rules
+from libertybridge.capture_pool import MAX_READERS
 from tools.bridge_lab import PYTHON, Lab, run
 from tools.traffic_rules_lab import addr, configure, probe
 
@@ -252,9 +254,13 @@ def test(lab, *, classifier=False):
 
 
 if __name__ == "__main__":
-    classifier = sys.argv[5:] == ["--classifier"]
-    lab = Lab(sys.argv[1:5] if classifier else sys.argv[1:])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--classifier", action="store_true")
+    parser.add_argument("--readers", type=int, default=1, choices=range(1, MAX_READERS + 1))
+    args = parser.parse_args(sys.argv[5:])
+    lab = Lab(sys.argv[1:5])
     try:
-        test(lab, classifier=classifier)
+        os.environ["LB_INSPECTION_WORKERS"] = str(args.readers)
+        test(lab, classifier=args.classifier)
     finally:
         lab.close()

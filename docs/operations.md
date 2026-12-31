@@ -72,7 +72,7 @@ Check the management address before narrowing **Unmetered networks**. Add a cove
 
 ### Administrator inbox
 
-Open **Administration → Inbox** to see the queue shared by all administrators. **Inbox** is the only menu item with a badge. It counts every outstanding item, including those beyond the previews. For example, three pending applications and two rapid-use warnings add five to the badge. One account can contribute to several cards.
+Open **Administration → Inbox** to see the queue shared by all administrators. The badge counts every outstanding item, including those beyond the previews. On management-enabled portals, administrators see the same number on the **Administration** button when loading **My usage** or **Data tips**. Reload either page for a fresh count. The collapsed mobile menu repeats the badge too. A zero count hides it. For example, three pending applications and two rapid-use warnings add five to the badge. One account can contribute to several cards.
 
 Expand a card to see individual items and their actions. You can keep several cards open. Opening or closing a card leaves its items pending. When the last item clears, the card disappears for everyone. The Inbox checks for changes every 15 seconds while visible and idle. Use **Refresh** for an immediate check or when JavaScript is unavailable.
 
