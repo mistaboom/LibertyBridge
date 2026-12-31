@@ -16,6 +16,13 @@ sudo /usr/bin/python3 -IB ./libertybridge-install.py
 
 The installer downloads and verifies the signed release information, verifies the package and stages it in a private directory. Installed appliances use their pinned public key. A fresh setup installs missing Debian packages. An update skips package installation, account creation and interface selection.
 
+The same signed release includes packet readers for Debian amd64 and arm64. The installer selects the matching module using Debian’s package architecture. Other architectures and source-only installations use the Python reader. The appliance needs no compiler or emulator. To check the installed reader, run the following as an ordinary user.
+
+```sh
+cd /opt/libertybridge/current
+/usr/bin/python3 -B -s -E -c 'from libertybridge import packet_ring as r; print("native" if r._scan else "Python")'
+```
+
 For an offline installation, bring the trusted installer, `libertybridge.json` and `libertybridge.tar.gz` from the same release. Preinstall the [Debian dependencies](../README.md#software-and-tests) including `nftables`, or supply a local Debian package source. From the directory containing all three files, run `sudo /usr/bin/python3 -IB ./libertybridge-install.py --offline .`.
 
 ## First startup

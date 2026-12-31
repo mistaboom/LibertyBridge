@@ -19,7 +19,7 @@ from ipaddress import IPv4Address, IPv6Address, ip_address
 from . import classify, domain_names, network, protocols
 from .dns_hints import DnsHints
 from .packet_decode import FrameError, decode
-from .packet_ring import PacketRing, drain_ready
+from .packet_ring import DEFAULT_RING_MIB, PacketRing, process_ready
 from .stream_evidence import StreamEvidence
 from .transfers import DatagramDownloads, Download, StreamStart
 
@@ -260,6 +260,7 @@ class Observer(CaptureState):
         buffered=False,
         policy_match=None,
         fanout=None,
+        ring_mib=DEFAULT_RING_MIB,
     ):
         self.interface = interface
         self.router = router
@@ -289,7 +290,7 @@ class Observer(CaptureState):
                 sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, 0)
                 self._sockets.append(sock)
                 if buffered:
-                    self._rings[sock] = PacketRing(sock, name, name == router)
+                    self._rings[sock] = PacketRing(sock, name, name == router, ring_mib=ring_mib)
                 else:
                     sock.setsockopt(_SOL_PACKET, _PACKET_AUXDATA, 1)
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
@@ -362,7 +363,7 @@ class Observer(CaptureState):
             return
         self._frame(totals, resolve, side, kind, frame, vlan, now)
 
-    def _frame(self, totals, resolve, side, kind, frame, vlan, now):
+    def _frame(self, totals, resolve, side, kind, frame, vlan, now, packet=None):
         outgoing = kind == socket.PACKET_OUTGOING
         if side == self.interface:
             if not outgoing and kind not in (socket.PACKET_HOST, socket.PACKET_OTHERHOST):
@@ -370,14 +371,15 @@ class Observer(CaptureState):
             down = outgoing
             # NAT reverses the IP on a local HTTP reply. Its Ethernet source
             # still identifies the bridge, so it must never count as a download.
-            if down and self._local_sources and frame.startswith(self._local_sources, 6):
+            if down and self._local_sources and frame[6:12] in self._local_sources:
                 return
         elif side == self.router and outgoing:
             down = False
         else:
             return
         try:
-            packet = decode(frame, vlan, down, resolve)
+            if packet is None:
+                packet = decode(frame, vlan, down, resolve)
         except FrameError as error:
             self._reject(str(error), side, kind, frame, vlan)
             return
@@ -405,13 +407,17 @@ class Observer(CaptureState):
                 self._remember(device, frame, start, end, now)
             return
         if self.router and not outgoing:
-            return
+            # A repeat of this validated ingress envelope can only add
+            # the same attachment to the set. Portal flows returned above.
+            return True
         # Observe local DNS before excluding onboard bytes. With a two-port
         # bridge only the forwarded client leg of a routed exchange qualifies.
         server = start if down else start + 2
         dns = (
             protocol in (6, 17)
-            and frame.startswith(b"\x00\x35", server, end)
+            and server + 2 <= end
+            and frame[server] == 0
+            and frame[server + 1] == 53
             and self.dns.inspect(protocol, device, peer, frame, start, end, down, now)
         )
         if endpoints.local:
@@ -453,6 +459,7 @@ class Observer(CaptureState):
             if counts is not None:
                 counts[down] += length
         self.packets += 1
+        return packet
 
     def poll(self, networks, timeout: float):
         """Return interval (VLAN, MAC, client IP, service) -> (up, down) IP bytes.
@@ -503,7 +510,7 @@ class Observer(CaptureState):
             queries, responses, answers = self.dns.queries, self.dns.responses, self.dns.matches
             dns_bytes = self.dns.matched_bytes
 
-        def visit(side, kind, frame, vlan, seconds, nanos):
+        def visit(side, kind, frame, vlan, seconds, nanos, packet=None):
             nonlocal active, minute
             if split and seconds // 60 != minute:
                 finish()
@@ -519,7 +526,9 @@ class Observer(CaptureState):
                     active.sites,
                     active.diagnostics,
                 )
-            self._frame(active.readings, resolve, side, kind, frame, vlan, time.monotonic())
+            return self._frame(
+                active.readings, resolve, side, kind, frame, vlan, time.monotonic(), packet
+            )
 
         deadline = time.monotonic() + timeout
         inputs = self._sockets if wake is None else [*self._sockets, wake]
@@ -534,7 +543,7 @@ class Observer(CaptureState):
             if wake is not None and wake in ready:
                 break
             if self._rings:
-                self.drops += drain_ready([self._rings[sock] for sock in ready], visit)
+                self.drops += process_ready([self._rings[sock] for sock in ready], visit)
                 continue
             for sock in ready:
                 for _ in range(64):

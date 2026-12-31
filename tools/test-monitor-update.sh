@@ -23,6 +23,8 @@ umask 022
 export PATH=/tmp/bin:/usr/bin:/bin
 mkdir -p /tmp/bin /etc/libertybridge-ports /etc/libertybridge-crew/current /etc/systemd/system /usr/local/sbin /opt/libertybridge local
 cp -r /source/{deploy,libertybridge} .
+# This checkout models the Python-only uploader, even after local native labs.
+rm -f libertybridge/_packet_reader.abi3.so
 cp deploy/*.service deploy/libertybridge-catalog.path /etc/systemd/system/
 chmod 0644 /etc/systemd/system/*.service
 mkdir -p /etc/network/if-pre-up.d

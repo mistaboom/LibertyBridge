@@ -16,10 +16,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Reject local settings and check the bundle
+      - name: Reject local settings and test the amd64 and arm64 bundle
         run: |
           python3 -B -m tools.check_public HEAD
-          python3 -B -m tools.build_release "$RUNNER_TEMP/preview"
+          docker build -t libertybridge-release - < tools/release.Dockerfile
+          mkdir "$RUNNER_TEMP/preview"
+          docker run --rm --network=none --user "$(id -u):$(id -g)" \
+            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/preview:/out" libertybridge-release
       - name: Prepare a disposable Debian 13 test host
         run: |
           docker build -t libertybridge-test - <<'DOCKER'
@@ -27,7 +30,7 @@ jobs:
           RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
               python3 python3-fastapi python3-uvicorn python3-argon2 python3-jinja2 python3-reportlab \
               python3-httpx fonts-dejavu-core tzdata openssl iproute2 ca-certificates publicsuffix \
-              git nftables poppler-utils bubblewrap procps diffutils util-linux passwd curl && \
+              gcc libc6-dev python3-dev git nftables poppler-utils bubblewrap procps diffutils util-linux passwd curl && \
               useradd --create-home tester
           USER tester
           WORKDIR /src
@@ -66,10 +69,16 @@ jobs:
           test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
           python3 -B -m tools.check_public HEAD
           python3 -B -m tools.build_release --check-tag "$GITHUB_REF_NAME"
+      - name: Prepare isolated release builder
+        run: docker build -t libertybridge-release - < tools/release.Dockerfile
       - name: Sign and verify the versioned release
         env:
           RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
-        run: python3 -B -m tools.build_release "$RUNNER_TEMP/product" --tag "$GITHUB_REF_NAME"
+        run: |
+          mkdir "$RUNNER_TEMP/release"
+          docker run --rm -i --network=none --user "$(id -u):$(id -g)" \
+            -v "$PWD:/src:ro" -v "$RUNNER_TEMP/release:/out" libertybridge-release \
+            --tag "$GITHUB_REF_NAME" --key-stdin <<< "$RELEASE_SIGNING_KEY"
       - name: Upload the completed draft and publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -78,5 +87,5 @@ jobs:
           file="docs/releases/$GITHUB_REF_NAME.md"
           if test -f "$file"; then notes=(--notes-file "$file"); fi
           gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "LibertyBridge $GITHUB_REF_NAME" \
-            "${notes[@]}" "$RUNNER_TEMP"/product/*
+            "${notes[@]}" "$RUNNER_TEMP"/release/product/*
           gh release edit "$GITHUB_REF_NAME" --draft=false --latest

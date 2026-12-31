@@ -61,9 +61,21 @@ A controller restart can recover unsaved increments from intact counters. A new 
 
 ### Tuning packet inspection
 
+The signed bundle includes a compiled packet reader for Linux amd64 and arm64. The installer selects the matching build. It reads retired packet blocks through temporary, read-only views and reuses matching, validated IPv4 header results within each block. The reader passes every captured egress frame to Python for classification without sampling. Other architectures and source installs without the module use the Python reader. Neither path changes Linux usage counters. See the [isolated comparison](performance.md#architecture-review) and [lab build instructions](lab.md#classifier-load-tests).
+
 Start with the default single reader. Test on isolated ports using the [classifier and worker labs](lab.md#classifier-load-tests). If the packet reader is CPU bound and other cores are available, additional readers can divide the work across clients. Linux directs both directions for a client IP to the same reader, keeping DNS and connection evidence together. A single busy client still uses one reader. The selector divides packet copies among readers without sampling. The forwarding path and usage counters are independent.
 
-The monitor accepts `LB_INSPECTION_WORKERS` from 1 through 16. Multiple readers require Linux packet socket fanout with a classic BPF selector. The service's 192 MiB memory limit covers **all** its processes. Allow for 32 MiB of ring mappings per reader plus connection tables, indexes, reports and the supervisor. Measure peak use with the intended catalogs and traffic. For example, on a lab appliance with enough free RAM, use `sudo systemctl edit libertybridge-monitor.service` to add a drop-in for two readers and a higher shared memory budget.
+The monitor accepts the following settings at startup.
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| `LB_INSPECTION_WORKERS` | `1` | Use 1–16 readers. Multiple readers require Linux packet socket fanout with a classic BPF selector. |
+| `LB_INSPECTION_RING_MIB` | `16` | Allocate 2–32 MiB per reader on **each** port. Smaller rings reduce memory use and tolerate shorter stalls. |
+| `LB_INSPECTION_PLACEMENT` | `scheduler` | Let Linux schedule readers. With `spread`, multiple readers can use disjoint groups of allowed cores. |
+
+The optional spread mode keeps sibling threads together, checks visible cgroup v2 CPU limits and uses relative core capacity when available. A single reader stays unrestricted. The planner falls back to normal scheduling if placement is unavailable or there are too few eligible cores. It does not inspect cgroup v1 quotas. Measure delivery and inspection with both settings before selecting a mode. A reader assigned a busy group can perform worse.
+
+The service's 192 MiB memory limit covers **all** its processes. Budget twice the ring size per reader (32 MiB by default), plus connection tables, indexes, reports and the supervisor. Measure peak use with the intended catalogs and traffic. For example, on a lab appliance with enough free RAM, use `sudo systemctl edit libertybridge-monitor.service` to add a drop-in for two readers and a higher shared memory budget.
 
 ```ini
 [Service]

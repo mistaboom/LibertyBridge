@@ -51,6 +51,11 @@ cat >/usr/local/sbin/apt-get <<'FAKE'
 #!/bin/bash
 echo "$*" >>/tmp/packages
 FAKE
+cat >/usr/local/sbin/dpkg <<'FAKE'
+#!/bin/bash
+if [[ $* == --print-architecture ]]; then cat /tmp/architecture; exit; fi
+exec /usr/bin/dpkg "$@"
+FAKE
 cat >/usr/local/sbin/systemctl <<'FAKE'
 #!/bin/bash
 set -eu
@@ -96,8 +101,17 @@ with state.database(write=True) as db:
     $1"
 }
 
+# Only the prebuilt module for the reported architecture should be installed.
+reader=libertybridge/_packet_reader.abi3.so
+for arch in amd64 arm64; do
+    mkdir -p "deploy/$arch"
+    printf '%s' "$arch" >"deploy/$arch/${reader##*/}"
+done
+touch libertybridge/unrelated.so
+echo riscv64 >/tmp/architecture
 sed -i 's/^__version__ = .*/__version__ = "0.0.1"/' libertybridge/__init__.py
 setup
+test ! -e "/opt/libertybridge/current/$reader"
 grep -q 'python3-fastapi' /tmp/packages
 grep -q 'nftables' /tmp/packages
 test -e /tmp/socket-enabled
@@ -204,7 +218,11 @@ echo 'iface lan0 inet static' >/etc/network/interfaces
 mkdir /etc/libertybridge-crew
 echo 'LB_INTERFACE=lan0' >/etc/libertybridge-crew/lan.env
 sha256sum /etc/{network/interfaces,resolv.conf,libertybridge-crew/lan.env} >/tmp/network
+echo amd64 >/tmp/architecture
 setup
+cmp "deploy/amd64/${reader##*/}" "$dir/current/$reader"
+test "$(stat -c %a "$dir/current/$reader")" = 644
+test ! -e "$dir/current/libertybridge/unrelated.so"
 test -s /var/lib/libertybridge/snapshots/*.sqlite3
 test "$(readlink "$dir/previous")" = "$original"
 grep -qx '__version__ = "0.0.1"' "$dir/previous/libertybridge/__init__.py"
@@ -217,7 +235,15 @@ cmp deploy/libertybridge-interfaces.service "$boot"
 test -e /tmp/interfaces-enabled
 grep -qx 'enable libertybridge-interfaces.service' /tmp/actions
 : >/tmp/actions
+echo arm64 >/tmp/architecture
 update
+cmp "deploy/arm64/${reader##*/}" "$dir/current/$reader"
+test "$(stat -c %a "$dir/current/$reader")" = 644
+: >/tmp/actions
+rm "deploy/amd64/${reader##*/}" "deploy/arm64/${reader##*/}"
+update
+test ! -e "$dir/current/$reader"
+echo 'PASS  Select amd64 or arm64 only when available and drop stale binaries'
 db 'assert state.config(db)["vessel"] == "Test Cutter"'
 test "$(cat /tmp/actions)" = 'restart libertybridge.service'
 test ! -s /tmp/packages

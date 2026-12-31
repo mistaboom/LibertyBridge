@@ -61,3 +61,6 @@ config.yml
 settings.json
 *.sql
 !libertybridge/schema.sql
+
+# Optional local CPython accelerator. Release builds compile from source.
+/libertybridge/_packet_reader.abi3.so

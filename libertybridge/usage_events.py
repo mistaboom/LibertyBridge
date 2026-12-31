@@ -5,7 +5,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, timedelta
 
-from . import state, usage_warnings
+from . import usage_warnings
 
 LOG = logging.getLogger("libertybridge.traffic")
 _RETENTION = timedelta(days=30)
@@ -29,16 +29,13 @@ class Event:
 
 
 def _current(db, cfg, people=None):
-    """Use the Inbox evaluator, limiting between-minute checks to newly billed people."""
-    members = []
-    for row in usage_warnings.active_members(db, cfg):
-        if people is not None and row["person"] not in people:
-            continue
-        member = dict(row)
-        if row["quota_mode"] != "unlimited":
-            member["balance"] = state.balance(db, cfg, member)
-        members.append(member)
-    current = usage_warnings.pending(db, cfg, members, usage_warnings.read(db))
+    """Share the Inbox's batch totals, evaluating newly billed people between sweeps."""
+    members = [
+        row
+        for row in usage_warnings.active_members(db, cfg)
+        if people is None or row["person"] in people
+    ]
+    current = usage_warnings.pending(db, cfg, members, usage_warnings.read(db), people=people)
     return {member["id"] for member in members}, current
 
 

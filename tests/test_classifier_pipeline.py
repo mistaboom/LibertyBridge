@@ -59,6 +59,23 @@ class CaptureTimingTests(unittest.TestCase):
             ring.close()
             mapping.return_value.close.assert_called_once()
 
+    def test_ring_budget_is_bounded_and_wraps_at_the_configured_size(self):
+        sock = Mock()
+        for size in (1, 33, 3.5, True):
+            with self.assertRaises(ValueError):
+                packet_ring.PacketRing(sock, "lan", False, ring_mib=size)
+        sock.setsockopt.assert_not_called()
+        with patch.object(packet_ring.mmap, "mmap", return_value=bytearray(2 * 1024**2)):
+            ring = packet_ring.PacketRing(sock, "lan", False, ring_mib=2)
+            self.assertEqual(ring.blocks, 16)
+            ring.index = ring.blocks - 1
+            offset = ring.index * packet_ring._BLOCK
+            struct.pack_into("=4I", ring.queue, offset + 8, 1, 0, 64, 64)
+            with ring.borrow_block() as (_, _, view):
+                self.assertTrue(view.readonly)
+            self.assertEqual(ring.index, 0)
+            self.assertEqual(struct.unpack_from("=I", ring.queue, offset + 8), (0,))
+
     def test_router_filter_is_optional_and_never_applied_on_lan(self):
         lan, router = Mock(), Mock()
         router.setsockopt.side_effect = [OSError(), None, None]

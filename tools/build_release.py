@@ -8,12 +8,13 @@ import io
 import os
 import re
 import subprocess
+import sys
 import tarfile
 import tempfile
 from pathlib import Path
 
 from libertybridge import __version__, release
-from tools import check_public
+from tools import build_packet_reader, check_public
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = "deploy/release-signing.pub"
@@ -28,7 +29,14 @@ PRODUCT = re.compile(
 )
 
 
-def bundle(root, names):
+def _add(archive, name, data):
+    item = tarfile.TarInfo(name)
+    item.mode = 0o755 if data.startswith(b"#!") else 0o644
+    item.size = len(data)
+    archive.addfile(item, io.BytesIO(data))
+
+
+def bundle(root, names, *, packet_readers=None):
     buffer = io.BytesIO()
     with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as stream:
         with tarfile.open(fileobj=stream, mode="w") as archive:
@@ -41,11 +49,32 @@ def bundle(root, names):
                 data = path.read_bytes()
                 if check_public.inspect_file(name, data):
                     raise ValueError("Release input failed the publication checks.")
-                item = tarfile.TarInfo(name)
-                item.mode = 0o755 if data.startswith(b"#!") else 0o644
-                item.size = len(data)
-                archive.addfile(item, io.BytesIO(data))
+                _add(archive, name, data)
+            for arch, data in sorted((packet_readers or {}).items()):
+                _add(archive, build_packet_reader.PACKAGED[arch], data)
     return buffer.getvalue()
+
+
+def product_payload(*, signed, cross_root=None):
+    paths = ("deploy", "libertybridge", "native")
+    check_public.git("diff", "--quiet", "HEAD", "--", *paths)
+    names = check_public.git("ls-files", "-z", *paths).decode().split("\0")
+    source = build_packet_reader.SOURCE
+    if source not in names or (ROOT / source).is_symlink():
+        raise ValueError("Missing tracked packet reader source.")
+    if any(name and name != source and not PRODUCT.fullmatch(name) for name in names):
+        raise ValueError("Review unrecognized product paths before publishing.")
+    # Compile only the reviewed Git blob. Neither local headers in the native
+    # directory nor a locally built extension are release inputs.
+    data = check_public.git("cat-file", "blob", f"HEAD:{source}")
+    if check_public.inspect_file(source, data):
+        raise ValueError("Packet reader source failed the publication checks.")
+    if signed and cross_root is None:
+        raise ValueError("Signed releases require both architectures. Supply --cross-root.")
+    readers = build_packet_reader.release_readers(data, cross_root)
+    if cross_root is not None and readers.keys() != build_packet_reader.PACKAGED.keys():
+        raise ValueError("Missing native reader for a release architecture.")
+    return bundle(ROOT, names, packet_readers=readers)
 
 
 def sign(info, private):
@@ -60,18 +89,17 @@ def sign(info, private):
     return release.canonical(dict(release=info, signature=base64.b64encode(signature).decode()))
 
 
-def build(output, tag):
+def build(output, tag, *, cross_root=None, key_stdin=False):
     if tag and tag != "v" + __version__:
         raise ValueError("Release tag and application version must match.")
     release.version_tuple(__version__)
     private = os.environ.pop("RELEASE_SIGNING_KEY", "").encode()
+    if key_stdin:
+        # Keep the signing key out of the container environment and its metadata.
+        private = sys.stdin.buffer.read().strip()
     if tag and not private:
         raise ValueError("Configure the release signing key before publishing.")
-    subprocess.run(["git", "diff", "--quiet", "HEAD", "--", "deploy", "libertybridge"], check=True)
-    names = check_public.git("ls-files", "-z", "deploy", "libertybridge").decode().split("\0")
-    if any(name and not PRODUCT.fullmatch(name) for name in names):
-        raise ValueError("Review unrecognized product paths before publishing.")
-    payload = bundle(ROOT, names)
+    payload = product_payload(signed=bool(tag), cross_root=cross_root)
     key = (ROOT / PIN).read_bytes()
     fields = dict(
         format=1,
@@ -89,10 +117,6 @@ def build(output, tag):
         raise ValueError("Missing bootstrap verification key.")
     compile(source, release.INSTALLER, "exec")
     (output / release.INSTALLER).write_text(source)
-    if tag:
-        manifest = sign(fields, private)
-        release.verify(manifest, key)
-        (output / release.MANIFEST).write_bytes(manifest)
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp)
         release.stage(stage, fields, key, output)
@@ -113,9 +137,14 @@ def build(output, tag):
             "deploy/policy-requests.conf",
             "deploy/libertybridge-update.socket",
             "deploy/libertybridge-update@.service",
+            *(build_packet_reader.PACKAGED.values() if cross_root else ()),
         ):
             if not (stage / required).is_file():
                 raise ValueError("Missing release input.")
+    if tag:
+        manifest = sign(fields, private)
+        release.verify(manifest, key)
+        (output / release.MANIFEST).write_bytes(manifest)
     print(f"Validated LibertyBridge {__version__} ({fields['size']} bytes)")
 
 
@@ -132,11 +161,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, nargs="?")
     parser.add_argument("--check-tag")
+    parser.add_argument("--cross-root", type=Path, help="foreign CPython headers and runtime")
+    parser.add_argument("--key-stdin", action="store_true", help="read signing key from stdin")
     parser.add_argument("--tag", help="sign and publish only for a matching stable tag")
     args = parser.parse_args()
+    if args.key_stdin and not args.tag:
+        parser.error("--key-stdin requires --tag")
     if args.check_tag:
         check_tag(args.check_tag)
     elif args.output:
-        build(args.output, args.tag)
+        build(args.output, args.tag, cross_root=args.cross_root, key_stdin=args.key_stdin)
     else:
         parser.error("Specify a new output directory.")

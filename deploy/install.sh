@@ -76,10 +76,23 @@ for dest in "${queue_files[@]}"; do
 done
 release=$(mktemp -d "$base/release.XXXXXXXX")
 chmod 0755 "$release"
-for file in libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql libertybridge/policy_defaults.json libertybridge/templates/*.html libertybridge/static/*; do
+for file in libertybridge/*.py libertybridge/guides/*.py libertybridge/schema.sql \
+    libertybridge/policy_defaults.json libertybridge/templates/*.html libertybridge/static/*; do
     test -f "$file" && test ! -L "$file" || exit 1
     install -D -m 0644 "$file" "$release/$file"
 done
+# Only the matching release artifact belongs on the import path. A new
+# directory also ensures a Python-only deployment never inherits an old build.
+arch=$(dpkg --print-architecture)
+reader=_packet_reader.abi3.so
+if [[ $arch == amd64 || $arch == arm64 ]]; then
+    file=deploy/$arch/$reader
+    if [[ -e $file || -L $file ]]; then
+        [[ ! -L deploy/$arch && -f $file && ! -L $file ]]
+        install -m 0644 "$file" "$release/libertybridge/$reader"
+        cmp "$file" "$release/libertybridge/$reader"
+    fi
+fi
 if [[ -e $base/current ]]; then
     test -L "$base/current"
     ln -sfn "$(readlink "$base/current")" "$base/previous"
@@ -101,7 +114,10 @@ elif (( ${#queue_files[@]} )); then
     fi
 fi
 systemctl restart libertybridge.service
-for _ in {1..30}; do
+# Backfilling historical usage on slow storage can delay the first health
+# response. Bound the whole wait, including the cost of connection attempts.
+deadline=$((SECONDS + 120))
+while (( SECONDS < deadline )); do
     if /usr/bin/python3 -B -s -E -c 'import http.client as h,json
 from libertybridge import __version__
 c=h.HTTPConnection("127.0.0.1",8787,timeout=2)

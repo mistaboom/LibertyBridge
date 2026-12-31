@@ -8,9 +8,14 @@ import logging
 import mmap
 import socket
 import struct
-from operator import itemgetter
+from contextlib import ExitStack, contextmanager
 
 from .packet_fanout import _ATTACH_FILTER as _ATTACH_FILTER, _OUTGOING, attach
+
+try:
+    from ._packet_reader import scan_views as _scan
+except ImportError:
+    _scan = None
 
 _SOL_PACKET = 263
 _PACKET_VERSION = 10
@@ -19,14 +24,14 @@ _TPACKET_V3 = 2
 _BLOCK = 128 * 1024
 # Keep block retirement latency unchanged while absorbing short stalls.
 # Each reader has two independent rings, one on each bridge port.
-_RING_BYTES = 16 * 1024 * 1024
-_COUNT = _RING_BYTES // _BLOCK
+DEFAULT_RING_MIB = 16
+RING_SIZES = range(2, 33)
 _FRAME = 2048
 # tpacket_block_desc.hdr.bh1 starts after version and offset_to_priv.
 _DESCRIPTOR = struct.Struct("=IIII")  # status, count, first frame, block length
 # next, capture seconds/nanoseconds, snaplen, length, status, MAC offset, VLAN TCI
-_HEADER = struct.Struct("=IIIIIIH6xI")
-_KIND = 48 + 10  # TPACKET_ALIGN(sizeof(tpacket3_hdr)) + sockaddr_ll.sll_pkttype
+# and sockaddr_ll.sll_pkttype at byte 58 (aligned tpacket3_hdr size 48 + 10).
+_HEADER = struct.Struct("=IIIIIIH6xI22xB").unpack_from
 _USER = 1
 _VLAN = 1 << 4
 
@@ -60,28 +65,50 @@ def drain_ready(rings, visit):
     frames = []
     lost = 0
     for ring in rings:
-        lost += ring.drain(lambda *record: frames.append(record))
-    frames.sort(key=itemgetter(4, 5))
-    for record in frames:
-        visit(*record)
+        lost += ring.drain(visit, batch=frames)
+    # Each tuple begins with the kernel time and the insertion position.
+    # Tied timestamps keep arrival order. Payload bytes are never compared.
+    frames.sort()
+    for seconds, nanos, _, interface, kind, frame, vlan in frames:
+        visit(interface, kind, frame, vlan, seconds, nanos)
     return lost
+
+
+def process_ready(rings, visit):
+    """Use the native reader for timestamped observations when installed.
+
+    Frame views are read-only and valid for one synchronous call. Detectors
+    must copy any bounded evidence they retain, never the view or a subview.
+    The visitor may return a validated envelope for reuse within this block
+    or True for an already handled LAN attachment. The portable reader
+    always visits complete copies without supplying a prior envelope.
+    """
+    if _scan is None or len(rings) > 2:
+        return drain_ready(rings, visit)
+    with ExitStack() as stack:
+        blocks = tuple(stack.enter_context(ring.borrow_block()) for ring in rings)
+        return _scan(blocks, visit) if blocks else 0
 
 
 class PacketRing:
     """Drain a single block at a time so both bridge members get serviced."""
 
-    def __init__(self, sock, interface, egress_only):
+    def __init__(self, sock, interface, egress_only, *, ring_mib=DEFAULT_RING_MIB):
+        if type(ring_mib) is not int or ring_mib not in RING_SIZES:
+            raise ValueError("Expected 2 to 32 MiB per packet ring")
+        size = ring_mib * 1024**2
+        self.blocks = size // _BLOCK
         self.interface = interface
         self.egress_only = egress_only
         self.index = 0
         if egress_only:
             _outgoing_only(sock)
         sock.setsockopt(_SOL_PACKET, _PACKET_VERSION, _TPACKET_V3)
-        req = struct.pack("=7I", _BLOCK, _COUNT, _FRAME, _RING_BYTES // _FRAME, 24, 0, 0)
+        req = struct.pack("=7I", _BLOCK, self.blocks, _FRAME, size // _FRAME, 24, 0, 0)
         sock.setsockopt(_SOL_PACKET, _PACKET_RX_RING, req)
         self.queue = mmap.mmap(
             sock.fileno(),
-            _RING_BYTES,
+            size,
             flags=mmap.MAP_SHARED,
             prot=mmap.PROT_READ | mmap.PROT_WRITE,
         )
@@ -89,7 +116,29 @@ class PacketRing:
     def close(self):
         self.queue.close()
 
-    def drain(self, visit):
+    def _release(self, offset):
+        struct.pack_into("=I", self.queue, offset + 8, 0)
+        self.index = (self.index + 1) % self.blocks
+
+    @contextmanager
+    def borrow_block(self):
+        """Pin at most one retired block per port until the merge finishes."""
+        offset = self.index * _BLOCK
+        (status,) = struct.unpack_from("=I", self.queue, offset + 8)
+        if not status & _USER:
+            # Keep the second ring in the merge even on a spurious wakeup.
+            # An empty descriptor preserves timestamp sorting without reading
+            # packet data from, or releasing, a kernel-owned block.
+            yield self.interface, self.egress_only, bytes(24)
+            return
+        try:
+            with memoryview(self.queue)[offset : offset + _BLOCK].toreadonly() as data:
+                yield self.interface, self.egress_only, data
+        finally:
+            self._release(offset)
+
+    def drain(self, visit, *, batch=None):
+        """Visit frames immediately or append owned copies for a multi-ring merge."""
         queue = self.queue
         offset = self.index * _BLOCK
         status, count, first, length = _DESCRIPTOR.unpack_from(queue, offset + 8)
@@ -99,30 +148,34 @@ class PacketRing:
         try:
             cursor = offset + first
             end = offset + length
+            if length > _BLOCK:
+                return count
+            last = end - 68
+            unpack = _HEADER
+            interface, egress_only = self.interface, self.egress_only
+            outgoing = socket.PACKET_OUTGOING
+            append = batch.append if batch is not None else None
             for i in range(count):
-                if length > _BLOCK or cursor + 68 > end:
+                if cursor > last:
                     return lost + count - i
-                step, seconds, nanos, snap, size, flags, header, tag = _HEADER.unpack_from(
-                    queue, cursor
-                )
+                step, seconds, nanos, snap, size, flags, header, tag, kind = unpack(queue, cursor)
                 start = cursor + header
-                kind = queue[cursor + _KIND]
-                if header < 68 or start + snap > end or snap != size or nanos >= 1_000_000_000:
+                stop = start + snap
+                if header < 68 or stop > end or snap != size or nanos >= 1_000_000_000:
                     lost += 1
-                elif kind == socket.PACKET_OUTGOING or not self.egress_only:
-                    visit(
-                        self.interface,
-                        kind,
-                        queue[start : start + snap],
-                        (tag & 0xFFF) if flags & _VLAN else None,
-                        seconds,
-                        nanos,
-                    )
-                if step < 68 and i + 1 < count:
+                elif not egress_only or kind == outgoing:
+                    # A memoryview would alias a reused block after the finally
+                    # clause. Keep a single immutable mmap slice for the visitor.
+                    frame = queue[start:stop]
+                    vlan = tag & 0xFFF if flags & _VLAN else None
+                    if append is None:
+                        visit(interface, kind, frame, vlan, seconds, nanos)
+                    else:
+                        append((seconds, nanos, len(batch), interface, kind, frame, vlan))
+                if step < 68:
                     return lost + count - i - 1
                 cursor += step
             return lost
         finally:
             # TP_STATUS_KERNEL hands ownership back only after the visit ends.
-            struct.pack_into("=I", queue, offset + 8, 0)
-            self.index = (self.index + 1) % _COUNT
+            self._release(offset)

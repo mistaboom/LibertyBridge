@@ -10,7 +10,7 @@ from .datagram_evidence import DatagramEvidence
 
 MIN_BYTES = policy_thresholds.DEFAULT_THRESHOLD_KIB * 1024
 _MAX_UDP = 2048
-_UDP = struct.Struct("!HHH")
+_UDP = struct.Struct("!HHH2xB")  # Ports, declared size, skip checksum, first payload byte.
 
 
 @dataclass(slots=True)
@@ -69,10 +69,11 @@ class Download:
                 self.ready = True
             return 0
         if self.evidence == "http" and not self.server_seen:
-            if not frame.startswith(
-                (b"HTTP/1.1 200 ", b"HTTP/1.0 200 ", b"HTTP/1.1 206 ", b"HTTP/1.0 206 "),
-                offset,
-                end,
+            if frame[offset : min(offset + 13, end)] not in (
+                b"HTTP/1.1 200 ",
+                b"HTTP/1.0 200 ",
+                b"HTTP/1.1 206 ",
+                b"HTTP/1.0 206 ",
             ):
                 self.invalid = True
                 return 0
@@ -81,7 +82,7 @@ class Download:
         if not self.ready:
             return 0
         if self.position is None:
-            if self.evidence == "tls" and not frame.startswith(b"\x17\x03", offset, end):
+            if self.evidence == "tls" and (size < 2 or frame[offset : offset + 2] != b"\x17\x03"):
                 return 0
             self.position = sequence
         # Skip retransmissions and never infer bytes across a missing gap.
@@ -111,6 +112,7 @@ class _DatagramFlow:
     version: int
     service: str
     download: Download | None
+    fallback: str
 
 
 class DatagramDownloads:
@@ -119,7 +121,10 @@ class DatagramDownloads:
     def __init__(self):
         self.flows = OrderedDict()
         self.evidence = DatagramEvidence(
-            protocols.DETECTORS, protocols.CANDIDATES, protocols.ANY_HEADER_PORTS
+            protocols.DETECTORS,
+            protocols.CANDIDATES,
+            protocols.ANY_HEADER_PORTS,
+            recheck=protocols.RECHECK,
         )
 
     def clear(self):
@@ -132,15 +137,14 @@ class DatagramDownloads:
             self.flows.popitem(last=False)
 
     def observe(self, device, peer, frame, start, end, down, now, observer, *, length=0):
-        if end - start < 9:
+        if end - start < 9 or start < 0 or end > len(frame):
             return "unknown"
-        client, server, size = _UDP.unpack_from(frame, start)
+        client, server, size, header = _UDP.unpack_from(frame, start)
         if down:
             client, server = server, client
-        if not client or not server or size < 9 or start + size != end:
+        if not client or not server or start + size != end:
             return "unknown"
         key = device, peer, client, server
-        header = frame[start + 8]
         # A client Initial has high bits 1100 (v1) or 1101 (v2). Most large
         # datagrams on an established flow are short headers, even on upload.
         if (
@@ -156,29 +160,34 @@ class DatagramDownloads:
                 observer, device, peer, now, service, "udp", allow_policy=server == 443
             )
             version = struct.unpack_from("!I", frame, start + 9)[0]
-            self.flows[key] = _DatagramFlow(now, version, service, item)
+            fallback = classify.with_protocol(service, "proto_quic")
+            self.flows[key] = _DatagramFlow(now, version, service, item, fallback)
             if len(self.flows) > _MAX_UDP:
                 self.flows.popitem(last=False)
-            return classify.with_protocol(service, "proto_quic")
-        flow = self.flows.get(key)
-        if flow and now - flow.seen > 60:
+            return fallback
+        flow = self.flows.get(key) if self.flows else None
+        if flow is not None and now - flow.seen > 60:
             del self.flows[key]
             flow = None
-        if not flow or not header & 0x40:
-            # Only STUN (top two bits zero) or NTP (server port 123)
-            # can match the stateless checks. Both still need full framing.
-            if header < 64 or server == 123:
-                label = protocols.datagram(frame, start + 8, end, server, down)
+        if flow is None or not header & 0x40:
+            start += 8
+            # A STUN header needs at least 20 bytes and a fixed cookie. Reject
+            # obvious misses before unpacking. NTP can have any first two bits.
+            if server == 123 or (
+                header < 64 and size >= 28 and frame[start + 4] == protocols.STUN_COOKIE[0]
+            ):
+                label = protocols.datagram(frame, start, end, server, down)
                 if label != "unknown":
                     return label
-            detail, token = self.evidence.detect(key, frame, start + 8, end, server, down, now)
+            detail, token = self.evidence.detect(key, frame, start, end, server, down, now)
             # A paired service or delivery name still has priority over a
             # protocol. One packet can enter only one ledger bucket.
             if detail != "unknown":
                 service = observer.dns.transfer(device, peer, now, length)
-                detail = classify.with_protocol(service, detail)
-                if token is not None and classify.identification(detail) == "classified":
-                    return detail
+                if service != "unknown":
+                    detail = classify.with_protocol(service, detail)
+                    if token is not None and classify.identification(detail) == "classified":
+                        return detail
             return StreamStart(detail, token, detail != "unknown") if token is not None else detail
         if size < 8 + 21:
             return "unknown"
@@ -188,24 +197,27 @@ class DatagramDownloads:
             return "unknown"
         flow.seen = now
         self.flows.move_to_end(key)
-        # An unknown service can never acquire a DNS binding mid-flow. A site
-        # candidate, if present, still needs its own independent TTL check.
-        fallback = "proto_quic"
+        # A bound service can only expire. Revalidate it on every datagram,
+        # reusing its combined display label while the binding remains valid.
+        # A site candidate still needs its own independent TTL check.
         if flow.service != "unknown":
             flow.service = observer.dns.transfer(device, peer, now, length, previous=flow.service)
-            fallback = classify.with_protocol(flow.service, fallback)
+            if flow.service == "unknown":
+                flow.fallback = "proto_quic"
         item = flow.download
-        if not item:
-            return fallback
+        if item is None:
+            return flow.fallback
         if observer.dns.site(device, peer, now) != item.site:
             flow.download = None
-            return fallback
-        if down and header & 0x80:
-            item.server_seen = True
-        if not down and item.server_seen and header & 0xC0 == 0x40:
-            item.ready = True
+            return flow.fallback
         delta = 0
-        if down and item.ready and header & 0xC0 == 0x40:
-            delta = item.advance(size - 8)
+        if header & 0x80:
+            if down:
+                item.server_seen = True
+        elif down:
+            if item.ready:
+                delta = item.advance(size - 8)
+        elif item.server_seen:
+            item.ready = True
         result = observer.delivery(device, item, delta)
-        return fallback if result == "unknown" else result
+        return flow.fallback if result == "unknown" else result

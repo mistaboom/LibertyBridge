@@ -11,13 +11,15 @@ from collections import OrderedDict
 _MAX_STREAMS = 16
 _MAX_FLOWS = 4096
 _IDLE = 60
+_TURN = struct.Struct("!HH")
 
 
 def turn_channel(frame, start, end):
     """Return a TURN ChannelData envelope only for an exact or aligned size."""
     if end - start >= 4 and 64 <= frame[start] <= 79:  # RFC 8656 §12
-        channel, size = struct.unpack_from("!HH", frame, start)
-        if end - start - 4 in (size, (size + 3) & ~3):
+        channel, size = _TURN.unpack_from(frame, start)
+        remaining = end - start - 4
+        if remaining == size or remaining == (size + 3) & ~3:
             return channel, size
     return None
 
@@ -53,7 +55,10 @@ class Evidence:
             if step <= gap:
                 count = run + 1 if run < required else required
                 token = previous
-            del streams[key]
+            # Reinsert to maintain eviction order only when streams compete.
+            # Updating a single stream in place also avoids growing its dict.
+            if len(streams) > 1:
+                del streams[key]
         elif len(streams) >= _MAX_STREAMS:
             del streams[next(iter(streams))]
         # An opaque token follows only this run, through its first confirmation.
@@ -69,9 +74,10 @@ class Evidence:
 class DatagramEvidence:
     """Bound detector state independently from the QUIC transfer cache."""
 
-    def __init__(self, detectors, candidates=None, any_header_ports=()):
+    def __init__(self, detectors, candidates=None, any_header_ports=(), *, recheck=None):
         self.detectors = detectors
         self.candidates = candidates
+        self.recheck = recheck
         self.any_header_ports = any_header_ports
         self.flows = OrderedDict()
 
@@ -88,19 +94,20 @@ class DatagramEvidence:
     def detect(self, key, frame, start, end, server, down, now):
         """Return the detail and an optional token for provisional accounting."""
         flows = self.flows
-        flow = flows.get(key)
-        detectors = self.detectors
-        # A detector with remembered state may need to invalidate it on a
-        # nonmatching packet. Always run the full chain for those flows.
+        flow = flows.get(key) if flows else None
+        # Remembered state can require a reset even for a nonmatching header.
+        # Without a dedicated recheck index the full chain still runs.
+        checks = self.recheck if flow is not None and flow.state else self.candidates
         if (
-            self.candidates is not None
-            and (flow is None or not flow.state)
+            checks is not None
             and server not in self.any_header_ports
             and 0 <= start < end <= len(frame)
         ):
-            detectors = self.candidates[frame[start]]
+            detectors = checks[frame[start]]
             if not detectors and flow is None:
                 return "unknown", None
+        else:
+            detectors = self.detectors
         if flow is None or now - flow.seen > _IDLE:
             flow = flows[key] = Evidence()
             if len(flows) > _MAX_FLOWS:

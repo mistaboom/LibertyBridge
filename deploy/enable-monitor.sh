@@ -231,6 +231,10 @@ fi
 for file in libertybridge/*.py libertybridge/schema.sql libertybridge/policy_defaults.json; do
     cmp "$file" "$base/$file"
 done
+reader=libertybridge/_packet_reader.abi3.so
+if [[ -e $base/$reader || -L $base/$reader ]]; then
+    [[ -f $base/$reader && ! -L $base/$reader && $(stat -c %u:%g:%a "$base/$reader") == 0:0:644 ]]
+fi
 if "$update"; then
     if [[ $mode == quota ]]; then
         verify_mode block false

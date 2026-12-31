@@ -7,6 +7,7 @@ from unittest.mock import Mock
 from libertybridge.dns_hints import DnsHints
 from libertybridge.protocols import quic_initial, quic_long
 from libertybridge.transfers import DatagramDownloads, Download
+from test_dns_hints import CLIENT, PEER, PORT, RESOLVER, message, rr
 
 V2 = 0x6B3343CF
 
@@ -46,14 +47,7 @@ class DatagramTests(unittest.TestCase):
         ports = (port, 50001) if down else (50001, port)
         f = struct.pack("!HHHH", *ports, 8 + len(data), 0) + data
         return self.flows.observe(
-            (7, "02:00:00:00:00:01", "10.0.0.1"),
-            "198.51.100.1",
-            f,
-            0,
-            len(f),
-            down,
-            now,
-            self.observer,
+            CLIENT, PEER, f, 0, len(f), down, now, self.observer, length=20 + len(f)
         )
 
     def test_dns_and_server_packets_alone_never_create_event(self):
@@ -96,10 +90,48 @@ class DatagramTests(unittest.TestCase):
         for kind in (1, 0x3FFF, 0x4001, 0x8001, 0xC001, 0):
             packet = struct.pack("!HHI", kind, 0, 0x2112A442) + bytes(12)
             self.assertEqual(self.send(True, packet) == "proto_stun", 0 < kind < 0x4000)
+        for cookie in (0x2012A442, 0x2112A441):
+            packet = struct.pack("!HHI", 1, 0, cookie) + bytes(12)
+            self.assertEqual(self.send(True, packet), "unknown")
         # NTP can set both leap indicator bits when unsynchronized.
         reply = b"\xe4" + bytes(46) + b"\x01"
         self.assertEqual(self.send(True, reply, port=123), "proto_ntp")
         self.assertEqual(self.send(True, reply, port=443), "unknown")
+
+    def test_udp_header_never_reads_beyond_the_declared_or_captured_boundary(self):
+        packet = struct.pack("!HHHH", 443, 50001, 28, 0) + struct.pack("!HHI", 1, 0, 0x2112A442)
+        for end in range(len(packet) + 1):
+            self.assertEqual(
+                self.flows.observe(CLIENT, PEER, packet[:end], 0, 28, True, 0, self.observer),
+                "unknown",
+            )
+        for size in (8, 9, 27, 29):
+            frame = struct.pack("!HHHH", 443, 50001, size, 0) + packet[8:] + bytes(12)
+            self.assertEqual(
+                self.flows.observe(CLIENT, PEER, frame, 0, len(frame), True, 0, self.observer),
+                "unknown",
+            )
+        self.assertFalse(self.flows.evidence.flows)
+
+    def test_quic_network_label_and_dns_byte_credit_expire_on_the_exact_packet(self):
+        dns = self.observer.dns = DnsHints(track_sites=True)
+
+        def pair(now):
+            domain = b"edge.cloudfront.net"
+            answer = message(domain, reply=True, answers=(rr(PEER.packed, ttl=2),))
+            dns.observe(CLIENT, RESOLVER, PORT, message(domain), False, now)
+            dns.observe(CLIENT, RESOLVER, PORT, answer, True, now)
+
+        pair(0)
+        self.assertEqual(self.packet(False, 0xC0), "net_cloudfront__quic")
+        self.assertEqual(self.packet(True, 0x40, 1.99), "net_cloudfront__quic")
+        self.assertEqual(self.packet(True, 0x40, 2), "proto_quic")
+        pair(3)
+        self.assertEqual(self.packet(True, 0x40, 3), "proto_quic")
+        self.assertEqual(dns.matched_bytes, 2 * 1228)
+        self.assertEqual(self.packet(False, 0xC0, 3), "net_cloudfront__quic")
+        self.assertEqual(dns.matched_bytes, 3 * 1228)
+        self.observer.download.assert_not_called()
 
     def test_exact_dns_service_outranks_shared_site_and_never_switches(self):
         self.observer.dns.site.return_value = "google.com"

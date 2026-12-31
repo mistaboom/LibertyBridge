@@ -1,5 +1,7 @@
 """Synthetic benchmark summaries. No sockets or kernel changes."""
 
+import contextlib
+import io
 import unittest
 from collections import Counter
 from types import SimpleNamespace
@@ -13,7 +15,15 @@ def endpoint(output):
 
 
 class ClassifierLoadTests(unittest.TestCase):
-    def report(self, *, elapsed=0.0008, received=100, missed=0, drops=0):
+    def test_spread_is_explicit_and_independent_of_strict_checks(self):
+        defaults = load.options([])
+        self.assertEqual(
+            (defaults.readers, defaults.placement, defaults.strict), (1, "scheduler", False)
+        )
+        trial = load.options(["--readers", "3", "--placement", "spread", "--strict"])
+        self.assertEqual((trial.readers, trial.placement, trial.strict), (3, "spread", True))
+
+    def report(self, *, elapsed=0.0008, received=100, missed=0, drops=0, forwarding_only=False):
         key = load.KEY
         streams = [
             load.Stream(key, down, 100, endpoint(elapsed), endpoint(received))
@@ -32,7 +42,33 @@ class ClassifierLoadTests(unittest.TestCase):
             (key, down): Counter(proto_rtp=5000, unknown_udp=5000 - (100 * missed if down else 0))
             for down in (True, False)
         }
+        if forwarding_only:
+            observer = None
+            labels = {key: Counter() for key in labels}
         return load._report(streams, before, after, labels, observer, 100, 100, 0.03, 2)
+
+    def test_forwarding_is_diagnostic_even_with_perfect_rate_and_delivery(self):
+        self.assertTrue(load.options(["--forwarding-only"]).forwarding_only)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            load.options(["--forwarding-only", "--strict"])
+        report = self.report(forwarding_only=True)
+        self.assertTrue(report["at_rate"] and report["delivery_complete"])
+        self.assertFalse(report["inspection_complete"])
+        self.assertFalse(report["complete"])
+        self.assertEqual((report["readers"], report["kernel_bytes"]), (0, 20000))
+        self.assertIsNone(report["drops"])
+
+    def test_distinguish_rate_delivery_and_inspection_failures(self):
+        for args, failed in (
+            (dict(elapsed=0.001), "at_rate"),
+            (dict(received=99), "delivery_complete"),
+            (dict(missed=1), "inspection_complete"),
+            (dict(drops=1), "inspection_complete"),
+        ):
+            report = self.report(**args)
+            for name in ("at_rate", "delivery_complete", "inspection_complete"):
+                self.assertEqual(report[name], name != failed)
+            self.assertFalse(report["complete"])
 
     def test_strict_duplex_checks_each_direction_and_includes_reader_cpu(self):
         report = self.report()

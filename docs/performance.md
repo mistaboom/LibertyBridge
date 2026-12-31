@@ -1,5 +1,78 @@
 # LibertyBridge capacity tests
 
+## Architecture review
+
+The [architecture review](architecture-review.md) covers both optimization passes. The [latest appliance results](benchmarks/inspection-architecture-review.json) repeat the [earlier workloads](benchmarks/inspection-second-pass.json) on 31 December 2026 UTC, including all failures. The same i5-13500, eight eligible threads, seven-CPU quota, nice 19 and CPU weight 1, 768 MiB memory cap and 16 MiB rings were used. Sender, receiver, virtual bridge and readers shared these resources. All synthetic packets stayed on virtual ports. Each build ran once per trial, so small differences can reflect scheduling or background load.
+
+**All 22,937,497 packets in the standard trials through 2.5 Gbit/s were inspected.** Linux counted every forwarded IP byte. Every 30-second gigabit run and both 2.5 Gbit/s runs still failed strict delivery. The receiving endpoints reported fewer datagrams than the forwarding counters. The tests do not isolate where those packets were lost after being counted. Use the results to compare CPU costs and coverage, without assigning a physical link rating.
+
+The baseline is version 0.27.0. The prototype copied blocks and packets. The reviewed reader uses borrowed views. CPU measurements sum seconds across the readers. Missing packets in the last column are from the reviewed run. Duplex rates are per direction.
+
+| Workload | Seconds | Readers | 0.27.0 CPU | Prototype CPU | Reviewed CPU | CPU reduction vs 0.27.0 | Missing at receiver |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 288 bytes, 50k packets/s down | 4 | 1 | 1.034 | 0.574 | 0.854 | 17% | 0 |
+| 288 bytes, 50k packets/s up | 4 | 1 | 1.907 | 1.091 | 0.722 | 62% | 0 |
+| 1 Gbit/s up | 10 | 1 | 4.660 | 3.754 | 3.368 | 28% | 1 |
+| 1 Gbit/s down | 10 | 1 | 3.178 | 2.208 | 2.078 | 35% | 0 |
+| 1 Gbit/s duplex | 10 | 3 | 12.401 | 9.057 | 9.174 | 26% | 27 |
+| 1 Gbit/s up | 30 | 1 | 15.646 | 11.206 | 11.891 | 24% | 154 |
+| 1 Gbit/s down | 30 | 1 | 9.295 | 6.487 | 6.287 | 32% | 55 |
+| 1 Gbit/s duplex | 30 | 3 | 36.182 | 27.267 | 26.852 | 26% | 392 |
+| 1 Gbit/s duplex | 30 | 4 | 43.409 | 32.166 | 31.697 | 27% | 305 |
+| 2.5 Gbit/s down | 10 | 4 | 15.127 | 10.266 | 10.113 | 33% | 67 |
+| 2.5 Gbit/s up | 10 | 4 | 19.137 | 10.916 | 10.814 | 43% | 239 |
+
+At the 10 Gbit/s target, the generator reached 6.947 Gbit/s down and 6.871 Gbit/s up. Linux counted all 2,500,000,500 bytes per run. The receiver missed 580,894 and 668,942 datagrams respectively. The reader inspected 83.65% down and 90.91% up, compared with 64.92% and 70.83% on 0.27.0 and 88.55% and 85.09% on the prototype. Both the rates and amount of completed work differed. These results do not establish lossless 10 Gbit/s inspection.
+
+The separate three-reader production-worker test delivered 360,000 of 360,000 packets, counted exactly 103,680,000 IP bytes and recorded zero capture drops. Reconciliation retained 98.63% of known RTP bytes as RTP. The meter test verified totals and grants with every third observation absent. CPU time per poll fell from 18.071 ms in 0.27.0 and 18.649 ms in the prototype to 15.347 ms.
+
+In a separate development-host fixture with 140 people, 280 devices and 168,000 readings, daily summaries lowered median CPU time for the live Inbox count from 18.65 to 1.37 ms and the operator dashboard from 22.42 to 5.20 ms. Updating usage for 280 devices and evaluating warnings went from 33.79 to 10.26 ms. The cost of updating usage alone rose from 4.53 to 7.51 ms. The daily summary adds a write per affected row. These timings exclude browser and network overhead.
+
+### Optional placement and safety limit
+
+After completing the standard sequence, one extra ten-second run with three readers and `--placement spread` passed at 999.99 Mbit/s in each direction, with 1,666,666 of 1,666,666 packets received and inspected. It used 8.109 reader CPU seconds, compared with 9.174 under normal scheduling. This one run does not establish sustained performance.
+
+The safety guard stopped the next optional 2.5 Gbit/s download when the gigabit adapter's missed-receive counter increased by 30. No valid measurement was produced. The optional upload was cancelled. Both physical links stayed up, with no new monitor capture drops or controller accounting gaps reported. The cause of the hardware misses is unknown. Network namespaces keep test packets off the physical links, but shared CPU and memory can still affect other workloads. Use offline hardware for further saturation testing.
+
+## Appliance comparison
+
+On 31 December 2026 UTC, the second pass cut packet reader CPU time by **28% on upload and 30% on download** in separate 30-second gigabit runs. Both passed at 999.998 IP Mbit/s with one reader. **Lossless full duplex, 2.5 Gbit/s delivery and 10 Gbit/s inspection remain unproven.** All rates here measure virtual ports.
+
+The [paired results](benchmarks/inspection-second-pass.json) include every trial, including failures. We ran 0.27.0 (`4739604`) first, then the same [classifier and worker tests](lab.md#classifier-load-tests) with the new Python code and compiled packet reader. Each configuration ran once per version. The i5-13500 had 14 cores and 20 hardware threads. Each isolated trial shared eight selected threads across senders, receivers, virtual forwarding and readers, with a seven-CPU quota, nice 19, CPU weight 1 and 768 MiB of memory. The virtual networks had no physical ports and the workers used a disposable database. The 1,500-byte tests used one client per reader, alternating RTP and opaque UDP. Duplex targets apply to **each** direction.
+
+Every row below had exact Linux byte counts, **100% of forwarded packets and bytes inspected** and zero capture drops on both builds. The last two columns count sent datagrams missing at the receiving endpoint. Any nonzero entry failed the strict delivery check. CPU seconds are summed across the readers, including drain time.
+
+| Target | Seconds | Readers | CPU before | CPU after | Reduction | Missing before | Missing after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 Gbit/s up | 10 | 1 | 4.660 | 3.754 | 19% | 0 | 0 |
+| 1 Gbit/s down | 10 | 1 | 3.178 | 2.208 | 31% | 0 | 0 |
+| 1 Gbit/s duplex | 10 | 3 | 12.401 | 9.057 | 27% | 7 | 163 |
+| 1 Gbit/s up | 30 | 1 | 15.646 | 11.206 | 28% | 0 | 0 |
+| 1 Gbit/s down | 30 | 1 | 9.295 | 6.487 | 30% | 386 | 0 |
+| 1 Gbit/s duplex | 30 | 3 | 36.182 | 27.267 | 25% | 0 | 44 |
+| 1 Gbit/s duplex | 30 | 4 | 43.409 | 32.166 | 26% | 162 | 41 |
+| 2.5 Gbit/s down | 10 | 4 | 15.127 | 10.266 | 32% | 147 | 16 |
+| 2.5 Gbit/s up | 10 | 4 | 19.137 | 10.916 | 43% | 201 | 258 |
+
+The 2.5 Gbit/s runs sent 2,083,333 datagrams each. The 30-second duplex runs sent 5,000,000 each. The smaller 288-byte trials sent 200,000 packets per direction in separate four-second runs. Both passed on both builds. Reader CPU time fell from 1.034 to 0.574 seconds down and 1.907 to 1.091 seconds up.
+
+At the 10 Gbit/s target, the generator took longer than the requested two seconds to send 1,666,667 datagrams. Six readers inspected more of the traffic on the second pass. Both versions missed copies, both receivers lost packets and neither sender reached the target. Linux counted all 2,500,000,500 IP bytes per run. Differences in rates and completed work make CPU comparisons misleading here.
+
+| Direction | IP Gbit/s before | IP Gbit/s after | Inspected before | Inspected after | Missing at receiver before | Missing at receiver after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Down | 6.479 | 6.633 | 64.92% | 88.55% | 559,338 | 674,150 |
+| Up | 5.675 | 6.747 | 70.83% | 85.09% | 572,836 | 626,127 |
+
+In separate runs with three readers, the monitor, controller and SQLite, all 360,000 packets arrived. Both builds recorded exactly 103,680,000 IP bytes with zero capture drops. After reconciliation, 98.59% and 98.62% of known RTP bytes retained the RTP label. The synthetic meter test also verified all directional totals and grants with every third service report absent. Its CPU time per poll rose from 18.071 to 18.649 ms. Single paired runs cannot establish whether small differences persist.
+
+The measurements predate a Python wrapper fix that preserves timestamp ordering when two ports signal readiness and only one has a retired block. The compiled module stayed byte-identical. The corrected wrapper passed the local dual-port ordering test, a four-second gigabit download and the isolated three-reader worker test.
+
+### Scope of the earlier prototype
+
+The earlier prototype parsed packet descriptors and reused matching IPv4 envelope results. Python still validates new headers and processes transport evidence. Repeated LAN attachment observations can be combined, while portal requests and captured egress packets are still visited individually. That build copied a retired block before returning it to Linux. The reviewed build above holds one retired block per port while classifying.
+
+In the prototype, CPU placement applied to the lab as a whole. The portal used indexed cycle totals for the Inbox and account balances. The reviewed build adds optional reader placement and transactional daily summaries. Pending items are still evaluated on each request.
+
 ## 0.27 packet inspection and accounting · 31 December 2026 UTC
 
 On a four-core, eight-thread i7-1065G7 running Debian 13 and Python 3.13, the 30-second single-reader trials inspected every packet at 1 Gbit/s in each direction tested separately. **Reliable 2.5 or 10 Gbit/s inspection remains unverified.** The earlier 10 Gbit/s forwarding result below measured a different workload. No physical NIC or appliance capacity rating follows from either test.

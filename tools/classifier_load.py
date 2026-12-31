@@ -18,7 +18,8 @@ from ipaddress import ip_network
 from types import SimpleNamespace
 
 from libertybridge import kernel_counters, traffic_rules
-from libertybridge.capture_pool import MAX_READERS, ParallelObserver
+from libertybridge.capture_pool import MAX_READERS, PLACEMENTS, ParallelObserver
+from libertybridge.packet_ring import DEFAULT_RING_MIB, RING_SIZES
 from tools.bridge_lab import Lab
 from tools.traffic_rules_lab import MAC, addr, configure
 
@@ -183,14 +184,15 @@ def _check_stream(sent, received, size, kernel, labels):
     # unclassified if a minute or poll boundary splits their confirmation.
     if captured == kernel and labels["proto_rtp"] < rtp - 16 * size:
         raise RuntimeError("Did not recognize all eight advancing RTP streams")
-    return received == sent and captured == kernel
+    return received == sent, captured == kernel
 
 
 def _report(streams, before, after, labels, observer, size, target, cpu_seconds, readers):
     if before.generation != after.generation:
         raise RuntimeError("Accounting generation changed during trial")
     elapsed = 0
-    complete = not (observer.unsupported or observer.drops)
+    inspection = observer is not None and not (observer.unsupported or observer.drops)
+    delivered = True
     keys = {(s.device, s.down) for s in streams}
     for device in before.readings.keys() | after.readings.keys():
         for down in (False, True):
@@ -214,7 +216,11 @@ def _report(streams, before, after, labels, observer, size, target, cpu_seconds,
             after.readings.get(device, (0, 0))[down] - before.readings.get(device, (0, 0))[down]
         )
         amounts = labels[device, down]
-        complete &= _check_stream(stream.count, received, size, kernel, amounts)
+        # Always reconcile the real forwarding counters, even in the
+        # diagnostic that isolates sender, receiver and forwarding costs.
+        arrived, captured = _check_stream(stream.count, received, size, kernel, amounts)
+        delivered &= arrived
+        inspection &= captured
         counts = dict(
             sent=stream.count,
             received=received,
@@ -224,17 +230,18 @@ def _report(streams, before, after, labels, observer, size, target, cpu_seconds,
         totals.update(counts)
         directions["down" if down else "up"].update(counts)
         services.update(amounts)
-    if totals["captured_bytes"] != observer.packets * size:
+    if observer is not None and totals["captured_bytes"] != observer.packets * size:
         raise RuntimeError("Unexpected packet size or count")
+    at_rate = True
     for counts in directions.values():
         rate = counts["kernel_bytes"] * 8e-6 / elapsed
-        complete &= rate >= target * 0.99
+        at_rate &= rate >= target * 0.99
         counts["mbps"] = round(rate, 3)
     children_cpu = getattr(observer, "cpu_seconds", 0)
     return dict(
         **totals,
         ip_bytes=size,
-        readers=readers,
+        readers=readers if observer is not None else 0,
         clients=len(streams) // len(directions),
         target_mbps_per_direction=round(target, 6),
         directions=directions,
@@ -242,12 +249,17 @@ def _report(streams, before, after, labels, observer, size, target, cpu_seconds,
         mbps=round(totals["kernel_bytes"] * 8e-6 / elapsed, 3),
         capture_pct=round(100 * totals["captured_bytes"] / totals["kernel_bytes"], 4),
         labels=dict(services),
-        drops=observer.drops,
-        unsupported=observer.unsupported,
+        drops=observer.drops if observer is not None else None,
+        unsupported=observer.unsupported if observer is not None else None,
         cpu_seconds=round(cpu_seconds + children_cpu, 3),
         reader_cpu_seconds=round(children_cpu, 3),
-        reader_packets=getattr(observer, "reader_packets", (observer.packets,)),
-        complete=complete,
+        reader_packets=observer.reader_packets if observer is not None else (),
+        reader_cpus=getattr(observer, "reader_cpus", ()),
+        forwarding_only=observer is None,
+        delivery_complete=delivered,
+        inspection_complete=inspection,
+        at_rate=at_rate,
+        complete=inspection and delivered and at_rate,
     )
 
 
@@ -255,10 +267,22 @@ def _trial(lab, start, devices, args, size, pps, direction):
     count = round(args.seconds * pps)
     labels = defaultdict(Counter)
     before = _snapshot(start)
-    observer = ParallelObserver(args.readers, "lan", PORTS.address, "router")
-    observer.watch_macs = {MAC}
+    observer = None
+    if not args.forwarding_only:
+        observer = ParallelObserver(
+            args.readers,
+            "lan",
+            PORTS.address,
+            "router",
+            placement=args.placement,
+            ring_mib=args.ring_mib,
+        )
+        observer.watch_macs = {MAC}
 
     def poll(duration):
+        if observer is None:
+            time.sleep(duration)
+            return
         for batch in observer.poll_billing(LOCAL, duration):
             for (vlan, mac, address, service), pair in batch.readings.items():
                 for down, amount in enumerate(pair):
@@ -280,7 +304,9 @@ def _trial(lab, start, devices, args, size, pps, direction):
                 endpoint.stdin.write(f"{go}\n")
                 endpoint.stdin.flush()
         cpu_start = time.process_time()
-        deadline = go + 2 * args.seconds + 5
+        # Keep a watchdog even when a short high-rate burst takes much
+        # longer to send than requested. Score the full elapsed time below.
+        deadline = go + max(30, 2 * args.seconds + 5)
         while any(stream.source.poll() is None for stream in streams):
             if time.monotonic() > deadline:
                 raise RuntimeError("Paced sender timed out")
@@ -288,11 +314,12 @@ def _trial(lab, start, devices, args, size, pps, direction):
                 renew_at = renew()
             poll(0.25)
         # Drain residual blocks, including a final read of kernel socket drops.
-        for _ in range(20):
-            previous = observer.packets
-            poll(0.1)
-            if previous == observer.packets:
-                break
+        if observer is not None:
+            for _ in range(20):
+                previous = observer.packets
+                poll(0.1)
+                if previous == observer.packets:
+                    break
         cpu_seconds = time.process_time() - cpu_start
         return _report(
             streams,
@@ -306,7 +333,8 @@ def _trial(lab, start, devices, args, size, pps, direction):
             args.readers,
         )
     finally:
-        observer.close()
+        if observer is not None:
+            observer.close()
 
 
 def test(lab, args):
@@ -325,7 +353,14 @@ def test(lab, args):
     for i in range(args.repeats):
         for size, pps, direction in trials:
             result = _trial(lab, start, devices, args, size, pps, direction)
-            print(json.dumps(dict(trial=i + 1, direction=direction, **result)), flush=True)
+            record = dict(
+                trial=i + 1,
+                direction=direction,
+                placement=args.placement,
+                ring_mib=args.ring_mib,
+                **result,
+            )
+            print(json.dumps(record), flush=True)
             failed |= not result["complete"]
     if failed and args.strict:
         raise SystemExit(
@@ -336,6 +371,18 @@ def test(lab, args):
 def options(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--readers", type=int, choices=range(1, MAX_READERS + 1), default=1)
+    parser.add_argument(
+        "--placement",
+        choices=PLACEMENTS,
+        default="scheduler",
+        help="spread multiple readers across allowed cores, or retain normal scheduling",
+    )
+    parser.add_argument("--ring-mib", type=int, choices=RING_SIZES, default=DEFAULT_RING_MIB)
+    parser.add_argument(
+        "--forwarding-only",
+        action="store_true",
+        help="measure the isolated endpoints and forwarding with no observer, never a strict pass",
+    )
     parser.add_argument("--clients", type=int, choices=range(1, 33), default=1)
     parser.add_argument("--seconds", type=int, default=SECONDS)
     parser.add_argument("--repeats", type=int, default=REPEATS)
@@ -346,6 +393,8 @@ def options(argv):
         "--strict", action="store_true", help="require full coverage and >=99%% of target"
     )
     args = parser.parse_args(argv)
+    if args.forwarding_only and (args.strict or args.placement != "scheduler"):
+        parser.error("Forwarding-only diagnostics cannot verify inspection or place readers.")
     if not (1 <= args.seconds <= 60 and 1 <= args.repeats <= 20):
         parser.error("Use 1–60 seconds and 1–20 repeats.")
     if args.mbps is not None and not (1 <= args.mbps <= 10000 and 64 <= args.size <= 1500):

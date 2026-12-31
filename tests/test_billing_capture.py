@@ -31,6 +31,7 @@ def block(name, frames):
     """Build a retired ring block using the kernel header layout, in memory."""
     ring = packet_ring.PacketRing.__new__(packet_ring.PacketRing)
     ring.interface, ring.index, ring.egress_only = name, 0, name == "router"
+    ring.blocks = 2
     ring.queue = bytearray(128 * 1024)
     offset = 64
     for second, nanos, frame in frames:

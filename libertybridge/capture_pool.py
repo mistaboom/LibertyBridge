@@ -15,6 +15,8 @@ from dataclasses import dataclass
 
 from .observe import CaptureState, Observer, _MAX_FLOWS
 from .packet_fanout import Fanout
+from .packet_ring import DEFAULT_RING_MIB
+from .reader_placement import PLACEMENTS, spread
 
 MAX_READERS = 16
 
@@ -119,11 +121,29 @@ def _deadline(timeout):
 
 
 class ParallelObserver(CaptureState):
-    """Same poll contract as Observer. Never publish a partial capture heartbeat."""
+    """Same poll contract as Observer. Never publish a partial capture heartbeat.
 
-    def __init__(self, count, interface, portal_ip, router, local_macs=(), *, index=None):
+    placement="scheduler" preserves inherited scheduling. With "spread", try
+    to distribute multiple readers across disjoint groups of eligible cores.
+    reader_cpus contains the applied masks in queue order, empty by default.
+    """
+
+    def __init__(
+        self,
+        count,
+        interface,
+        portal_ip,
+        router,
+        local_macs=(),
+        *,
+        index=None,
+        placement="scheduler",
+        ring_mib=DEFAULT_RING_MIB,
+    ):
         if type(count) is not int or not 1 <= count <= MAX_READERS:
             raise ValueError(f"Expected 1 to {MAX_READERS} packet readers")
+        if placement not in PLACEMENTS:
+            raise ValueError(f"Expected inspection placement in {PLACEMENTS}")
         super().__init__()
         self._children = []
         self._pipes = []
@@ -131,6 +151,7 @@ class ParallelObserver(CaptureState):
         self._configured = None
         self.cpu_seconds = 0.0
         self.reader_packets = ()
+        self.reader_cpus = ()
         ctx = multiprocessing.get_context("fork")
         fanout = Fanout(count) if count > 1 else None
         sources = []
@@ -144,6 +165,7 @@ class ParallelObserver(CaptureState):
                         local_macs,
                         buffered=True,
                         fanout=fanout,
+                        ring_mib=ring_mib,
                         policy_match=index.match if index is not None else None,
                     )
                 )
@@ -162,6 +184,8 @@ class ParallelObserver(CaptureState):
                 finally:
                     child.close()
             if fanout is not None:
+                if placement == "spread":
+                    self.reader_cpus = spread([child.pid for child in self._children])
                 fanout.start()
         except BaseException:
             self.close()

@@ -124,7 +124,8 @@ class StreamEvidence:
                 offset = start + header
                 flow.feed(
                     seq,
-                    frame[offset : min(end, offset + classify.CLIENT_PREFIX_BYTES)],
+                    # Application prefixes may span multiple ring retirements.
+                    bytes(frame[offset : min(end, offset + classify.CLIENT_PREFIX_BYTES)]),
                     self.observer,
                 )
         if flow.hidden:

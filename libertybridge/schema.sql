@@ -88,6 +88,48 @@ CREATE INDEX IF NOT EXISTS usage_timeline ON usage(stamp,uploaded,downloaded);
 CREATE INDEX IF NOT EXISTS usage_by_person_cycle ON usage(person,stamp,uploaded,downloaded);
 -- Check device references on removal without scanning every patrol's readings.
 CREATE INDEX IF NOT EXISTS usage_device ON usage(device);
+-- Exact per-person UTC day cache for reports. The source remains usage.
+-- Keep counts to distinguish no readings from zero-byte readings, and
+-- both directions separately since their sum need not fit an integer.
+-- No affinity on the counters: a day that overflowed to REAL must stay
+-- marked for an exact ledger read even if a later subtraction shrinks it.
+CREATE TABLE IF NOT EXISTS usage_days (
+    person INTEGER NOT NULL, day TEXT NOT NULL,
+    readings INTEGER NOT NULL, uploaded NOT NULL, downloaded NOT NULL,
+    PRIMARY KEY(person,day)
+) WITHOUT ROWID;
+CREATE TRIGGER IF NOT EXISTS usage_days_add AFTER INSERT ON usage
+BEGIN
+    INSERT INTO usage_days VALUES(NEW.person,substr(NEW.stamp,1,10),1,NEW.uploaded,NEW.downloaded)
+    ON CONFLICT(person,day) DO UPDATE SET readings=readings+1,
+        uploaded=uploaded+excluded.uploaded,downloaded=downloaded+excluded.downloaded;
+END;
+CREATE TRIGGER IF NOT EXISTS usage_days_remove AFTER DELETE ON usage
+BEGIN
+    UPDATE usage_days SET readings=readings-1,
+        uploaded=uploaded-OLD.uploaded,downloaded=downloaded-OLD.downloaded
+        WHERE person=OLD.person AND day=substr(OLD.stamp,1,10);
+    DELETE FROM usage_days WHERE person=OLD.person AND day=substr(OLD.stamp,1,10) AND readings=0;
+END;
+-- The meter usually extends an existing hour. Change just one cache row.
+CREATE TRIGGER IF NOT EXISTS usage_days_extend AFTER UPDATE OF uploaded,downloaded ON usage
+WHEN OLD.person=NEW.person AND substr(OLD.stamp,1,10)=substr(NEW.stamp,1,10)
+BEGIN
+    UPDATE usage_days SET uploaded=uploaded-OLD.uploaded+NEW.uploaded,
+        downloaded=downloaded-OLD.downloaded+NEW.downloaded
+        WHERE person=NEW.person AND day=substr(NEW.stamp,1,10);
+END;
+CREATE TRIGGER IF NOT EXISTS usage_days_move AFTER UPDATE OF person,stamp ON usage
+WHEN OLD.person<>NEW.person OR substr(OLD.stamp,1,10)<>substr(NEW.stamp,1,10)
+BEGIN
+    UPDATE usage_days SET readings=readings-1,
+        uploaded=uploaded-OLD.uploaded,downloaded=downloaded-OLD.downloaded
+        WHERE person=OLD.person AND day=substr(OLD.stamp,1,10);
+    DELETE FROM usage_days WHERE person=OLD.person AND day=substr(OLD.stamp,1,10) AND readings=0;
+    INSERT INTO usage_days VALUES(NEW.person,substr(NEW.stamp,1,10),1,NEW.uploaded,NEW.downloaded)
+    ON CONFLICT(person,day) DO UPDATE SET readings=readings+1,
+        uploaded=uploaded+excluded.uploaded,downloaded=downloaded+excluded.downloaded;
+END;
 CREATE TABLE IF NOT EXISTS admin_people (
     username TEXT PRIMARY KEY COLLATE NOCASE REFERENCES administrators(username),
     person INTEGER UNIQUE NOT NULL REFERENCES people

@@ -12,13 +12,27 @@ from . import media, short_quic, tunnels
 # media stream. Leave estimates without a visible handshake until last.
 _DATAGRAM = (media, tunnels, short_quic)
 DETECTORS = tuple(module.detect for module in _DATAGRAM)
-# Dispatch on the current header, never a cached flow label. A detector
-# without an explicit restriction receives every datagram.
-CANDIDATES = tuple(
-    tuple(m.detect for m in _DATAGRAM if first in getattr(m, "FIRST_BYTES", range(256)))
-    for first in range(256)
-)
+
+
+def _candidates(always=()):
+    """Index detectors by the current header, retaining their priority order."""
+    return tuple(
+        tuple(
+            module.detect
+            for module in _DATAGRAM
+            if module in always or first in getattr(module, "FIRST_BYTES", range(256))
+        )
+        for first in range(256)
+    )
+
+
+CANDIDATES = _candidates()
+# Include detectors that need to invalidate earlier evidence on any mismatch.
+# A short QUIC prefix loses its continuity even on an unrelated header.
+RECHECK = _candidates((short_quic,))
 ANY_HEADER_PORTS = frozenset().union(*(getattr(m, "ANY_HEADER_PORTS", ()) for m in _DATAGRAM))
+STUN_COOKIE = b"\x21\x12\xa4\x42"
+_STUN = struct.Struct("!HH4s")
 SHORT = {"proto_icmpv6": "ICMPv6", "proto_tls_likely": "likely TLS"}
 
 # The IP protocol field can name a control or encapsulation protocol directly.
@@ -64,15 +78,17 @@ def ssh_banner(prefix):
 
 def datagram(frame, start, end, server, down):
     """Check an entire UDP body. Avoid copying packet contents."""
+    if start < 0 or end > len(frame):
+        return "unknown"
     size = end - start
     if server == 123 and 48 <= size <= 1232 and size % 4 == 0:
         mode = frame[start] & 7
         version = frame[start] >> 3 & 7
         if version in (3, 4) and mode == (4 if down else 3) and any(frame[start + 40 : start + 48]):
             return "proto_ntp"
-    if size >= 20 and size % 4 == 0 and frame[start + 4 : start + 8] == b"\x21\x12\xa4\x42":
-        kind, length = struct.unpack_from("!HH", frame, start)
-        if kind and not kind & 0xC000 and length + 20 == size:
+    if size >= 20 and size % 4 == 0:
+        kind, length, cookie = _STUN.unpack_from(frame, start)
+        if cookie == STUN_COOKIE and kind and not kind & 0xC000 and length + 20 == size:
             return "proto_stun"
     return "unknown"
 

@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from libertybridge import classify, datagram_evidence, protocols, providers
 from libertybridge.datagram_evidence import DatagramEvidence
+from libertybridge.transfers import DatagramDownloads
 from test_media import rtp, turn
 from test_tunnels import wireguard
 
@@ -74,9 +75,7 @@ class EvidenceTests(unittest.TestCase):
             self.assertEqual(self.send(packet, port, i % 2, port=port), "unknown")
 
     def test_header_dispatch_matches_full_chain_including_state_resets(self):
-        indexed = DatagramEvidence(
-            protocols.DETECTORS, protocols.CANDIDATES, protocols.ANY_HEADER_PORTS
-        )
+        indexed = DatagramDownloads().evidence
         rand = random.Random(19)
         bodies = [
             *(bytes([i]) + rand.randbytes(95) for i in range(256)),
@@ -96,6 +95,29 @@ class EvidenceTests(unittest.TestCase):
         indexed.clear()
         self.assertEqual(indexed.detect(1, bytes(100), 0, 100, 443, True, 0), ("unknown", None))
         self.assertFalse(indexed.flows)
+
+    def test_confirmed_stream_keeps_eviction_priority_but_never_reuses_a_token(self):
+        cache = DatagramDownloads().evidence
+
+        def send(source, sequence):
+            data = rtp(sequence, source=source)
+            return cache.detect(1, data, 0, len(data), 16393, True, 1)
+
+        with patch.object(datagram_evidence, "_MAX_STREAMS", 2):
+            label, first = send(1, 1)
+            self.assertEqual(label, "unknown")
+            self.assertIsNotNone(first)
+            self.assertEqual(send(1, 2), ("unknown", first))
+            self.assertEqual(send(1, 3), ("proto_rtp", first))
+            _, second = send(2, 1)
+            self.assertEqual(send(1, 4), ("proto_rtp", None))
+            send(3, 1)  # Evicts source two.
+            self.assertEqual(send(1, 5), ("proto_rtp", None))
+            label, renewed = send(2, 2)
+            self.assertEqual(label, "unknown")
+            self.assertIsNotNone(renewed)
+            self.assertIsNot(renewed, second)
+            self.assertEqual(send(2, 3), ("unknown", renewed))
 
     def test_approved_labels_and_network_combinations_preserve_confidence(self):
         for key in protocols.LABELS:

@@ -88,6 +88,7 @@ class UsageResetTests(unittest.TestCase):
         db.execute("INSERT INTO usage_reviews VALUES(1,'near','example',123)")
         cleared = (
             "usage",
+            "usage_days",
             "recent_usage",
             "usage_reviews",
             "usage_events",

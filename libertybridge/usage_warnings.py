@@ -152,9 +152,15 @@ def active_members(db, cfg):
     )
 
 
-def pending(db, cfg, members, settings):
+def pending(db, cfg, members, settings, *, people=None):
     """Current warnings by account. A review only covers the same condition."""
-    active = [m for m in members if m["status"] == "active" and not m["is_sample"]]
+    active = [
+        m
+        for m in members
+        if m["status"] == "active"
+        and not m["is_sample"]
+        and (people is None or m["person"] in people)
+    ]
     if not active:
         return []
     reviews = {
@@ -198,7 +204,7 @@ def pending(db, cfg, members, settings):
         if "balance" not in capped[0].keys():
             from . import accounts
 
-            totals = accounts.cycle_usage(db, cfg, capped_only=True)
+            totals = accounts.cycle_usage(db, cfg, capped_only=True, people=people)
         for member in capped:
             used = member["balance"]["used"] if totals is None else totals.get(member["id"], 0)
             limit = state.allowance(cfg, member)

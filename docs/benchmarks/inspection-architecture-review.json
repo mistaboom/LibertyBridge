@@ -1,0 +1,760 @@
+{
+  "comparison": "inspection-second-pass.json",
+  "classifier": [
+    {
+      "target_seconds": 2,
+      "trial": 1,
+      "direction": "down",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 4167,
+      "received": 4167,
+      "kernel_bytes": 6250500,
+      "captured_bytes": 6250500,
+      "ip_bytes": 1500,
+      "readers": 1,
+      "clients": 1,
+      "target_mbps_per_direction": 25,
+      "directions": {
+        "down": {
+          "sent": 4167,
+          "received": 4167,
+          "kernel_bytes": 6250500,
+          "captured_bytes": 6250500,
+          "mbps": 25.0
+        }
+      },
+      "actual_pps": 2083,
+      "mbps": 25.0,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 3124500,
+        "proto_rtp": 3126000
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 0.124,
+      "reader_cpu_seconds": 0.117,
+      "reader_packets": [
+        4167
+      ],
+      "reader_cpus": [],
+      "complete": true
+    },
+    {
+      "target_seconds": 4,
+      "trial": 1,
+      "direction": "down",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 33332,
+      "received": 33332,
+      "kernel_bytes": 49998000,
+      "captured_bytes": 49998000,
+      "ip_bytes": 1500,
+      "readers": 1,
+      "clients": 1,
+      "target_mbps_per_direction": 99.996,
+      "directions": {
+        "down": {
+          "sent": 33332,
+          "received": 33332,
+          "kernel_bytes": 49998000,
+          "captured_bytes": 49998000,
+          "mbps": 99.992
+        }
+      },
+      "actual_pps": 8333,
+      "mbps": 99.992,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 24999000,
+        "proto_rtp": 24999000
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 0.408,
+      "reader_cpu_seconds": 0.395,
+      "reader_packets": [
+        33332
+      ],
+      "reader_cpus": [],
+      "complete": true
+    },
+    {
+      "target_seconds": 4,
+      "trial": 1,
+      "direction": "down",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 200000,
+      "received": 200000,
+      "kernel_bytes": 57600000,
+      "captured_bytes": 57600000,
+      "ip_bytes": 288,
+      "readers": 1,
+      "clients": 1,
+      "target_mbps_per_direction": 115.2,
+      "directions": {
+        "down": {
+          "sent": 200000,
+          "received": 200000,
+          "kernel_bytes": 57600000,
+          "captured_bytes": 57600000,
+          "mbps": 115.198
+        }
+      },
+      "actual_pps": 49999,
+      "mbps": 115.198,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 28800000,
+        "proto_rtp": 28800000
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 0.861,
+      "reader_cpu_seconds": 0.854,
+      "reader_packets": [
+        200000
+      ],
+      "reader_cpus": [],
+      "complete": true
+    },
+    {
+      "target_seconds": 4,
+      "trial": 1,
+      "direction": "up",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 200000,
+      "received": 200000,
+      "kernel_bytes": 57600000,
+      "captured_bytes": 57600000,
+      "ip_bytes": 288,
+      "readers": 1,
+      "clients": 1,
+      "target_mbps_per_direction": 115.2,
+      "directions": {
+        "up": {
+          "sent": 200000,
+          "received": 200000,
+          "kernel_bytes": 57600000,
+          "captured_bytes": 57600000,
+          "mbps": 115.198
+        }
+      },
+      "actual_pps": 49999,
+      "mbps": 115.198,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 28800000,
+        "proto_rtp": 28800000
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 0.729,
+      "reader_cpu_seconds": 0.722,
+      "reader_packets": [
+        200000
+      ],
+      "reader_cpus": [],
+      "complete": true
+    },
+    {
+      "target_seconds": 10,
+      "trial": 1,
+      "direction": "up",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 833333,
+      "received": 833332,
+      "kernel_bytes": 1249999500,
+      "captured_bytes": 1249999500,
+      "ip_bytes": 1500,
+      "readers": 1,
+      "clients": 1,
+      "target_mbps_per_direction": 1000,
+      "directions": {
+        "up": {
+          "sent": 833333,
+          "received": 833332,
+          "kernel_bytes": 1249999500,
+          "captured_bytes": 1249999500,
+          "mbps": 999.994
+        }
+      },
+      "actual_pps": 83333,
+      "mbps": 999.994,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 624999000,
+        "proto_rtp": 625000500
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 3.38,
+      "reader_cpu_seconds": 3.368,
+      "reader_packets": [
+        833333
+      ],
+      "reader_cpus": [],
+      "complete": false
+    },
+    {
+      "target_seconds": 10,
+      "trial": 1,
+      "direction": "down",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 833333,
+      "received": 833333,
+      "kernel_bytes": 1249999500,
+      "captured_bytes": 1249999500,
+      "ip_bytes": 1500,
+      "readers": 1,
+      "clients": 1,
+      "target_mbps_per_direction": 1000,
+      "directions": {
+        "down": {
+          "sent": 833333,
+          "received": 833333,
+          "kernel_bytes": 1249999500,
+          "captured_bytes": 1249999500,
+          "mbps": 999.994
+        }
+      },
+      "actual_pps": 83333,
+      "mbps": 999.994,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 624999000,
+        "proto_rtp": 625000500
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 2.09,
+      "reader_cpu_seconds": 2.078,
+      "reader_packets": [
+        833333
+      ],
+      "reader_cpus": [],
+      "complete": true
+    },
+    {
+      "target_seconds": 10,
+      "trial": 1,
+      "direction": "duplex",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 1666666,
+      "received": 1666639,
+      "kernel_bytes": 2499999000,
+      "captured_bytes": 2499999000,
+      "ip_bytes": 1500,
+      "readers": 3,
+      "clients": 3,
+      "target_mbps_per_direction": 1000,
+      "directions": {
+        "up": {
+          "sent": 833333,
+          "received": 833313,
+          "kernel_bytes": 1249999500,
+          "captured_bytes": 1249999500,
+          "mbps": 999.991
+        },
+        "down": {
+          "sent": 833333,
+          "received": 833326,
+          "kernel_bytes": 1249999500,
+          "captured_bytes": 1249999500,
+          "mbps": 999.991
+        }
+      },
+      "actual_pps": 166665,
+      "mbps": 1999.983,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 1249998000,
+        "proto_rtp": 1250001000
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 9.197,
+      "reader_cpu_seconds": 9.174,
+      "reader_packets": [
+        555556,
+        555556,
+        555554
+      ],
+      "reader_cpus": [],
+      "complete": false
+    },
+    {
+      "target_seconds": 10,
+      "trial": 1,
+      "direction": "down",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 2083333,
+      "received": 2083266,
+      "kernel_bytes": 3124999500,
+      "captured_bytes": 3124999500,
+      "ip_bytes": 1500,
+      "readers": 4,
+      "clients": 4,
+      "target_mbps_per_direction": 2500,
+      "directions": {
+        "down": {
+          "sent": 2083333,
+          "received": 2083266,
+          "kernel_bytes": 3124999500,
+          "captured_bytes": 3124999500,
+          "mbps": 2499.983
+        }
+      },
+      "actual_pps": 208332,
+      "mbps": 2499.983,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 1562497500,
+        "proto_rtp": 1562502000
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 10.132,
+      "reader_cpu_seconds": 10.113,
+      "reader_packets": [
+        520834,
+        520833,
+        520833,
+        520833
+      ],
+      "reader_cpus": [],
+      "complete": false
+    },
+    {
+      "target_seconds": 10,
+      "trial": 1,
+      "direction": "up",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 2083333,
+      "received": 2083094,
+      "kernel_bytes": 3124999500,
+      "captured_bytes": 3124999500,
+      "ip_bytes": 1500,
+      "readers": 4,
+      "clients": 4,
+      "target_mbps_per_direction": 2500,
+      "directions": {
+        "up": {
+          "sent": 2083333,
+          "received": 2083094,
+          "kernel_bytes": 3124999500,
+          "captured_bytes": 3124999500,
+          "mbps": 2499.977
+        }
+      },
+      "actual_pps": 208331,
+      "mbps": 2499.977,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 1562509500,
+        "proto_rtp": 1562490000
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 10.833,
+      "reader_cpu_seconds": 10.814,
+      "reader_packets": [
+        520834,
+        520833,
+        520833,
+        520833
+      ],
+      "reader_cpus": [],
+      "complete": false
+    },
+    {
+      "target_seconds": 30,
+      "trial": 1,
+      "direction": "up",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 2500000,
+      "received": 2499846,
+      "kernel_bytes": 3750000000,
+      "captured_bytes": 3750000000,
+      "ip_bytes": 1500,
+      "readers": 1,
+      "clients": 1,
+      "target_mbps_per_direction": 1000,
+      "directions": {
+        "up": {
+          "sent": 2500000,
+          "received": 2499846,
+          "kernel_bytes": 3750000000,
+          "captured_bytes": 3750000000,
+          "mbps": 999.998
+        }
+      },
+      "actual_pps": 83333,
+      "mbps": 999.998,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 1875000000,
+        "proto_rtp": 1875000000
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 11.925,
+      "reader_cpu_seconds": 11.891,
+      "reader_packets": [
+        2500000
+      ],
+      "reader_cpus": [],
+      "complete": false
+    },
+    {
+      "target_seconds": 30,
+      "trial": 1,
+      "direction": "down",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 2500000,
+      "received": 2499945,
+      "kernel_bytes": 3750000000,
+      "captured_bytes": 3750000000,
+      "ip_bytes": 1500,
+      "readers": 1,
+      "clients": 1,
+      "target_mbps_per_direction": 1000,
+      "directions": {
+        "down": {
+          "sent": 2500000,
+          "received": 2499945,
+          "kernel_bytes": 3750000000,
+          "captured_bytes": 3750000000,
+          "mbps": 999.998
+        }
+      },
+      "actual_pps": 83333,
+      "mbps": 999.998,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 1875000000,
+        "proto_rtp": 1875000000
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 6.319,
+      "reader_cpu_seconds": 6.287,
+      "reader_packets": [
+        2500000
+      ],
+      "reader_cpus": [],
+      "complete": false
+    },
+    {
+      "target_seconds": 30,
+      "trial": 1,
+      "direction": "duplex",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 5000000,
+      "received": 4999608,
+      "kernel_bytes": 7500000000,
+      "captured_bytes": 7500000000,
+      "ip_bytes": 1500,
+      "readers": 3,
+      "clients": 3,
+      "target_mbps_per_direction": 1000,
+      "directions": {
+        "up": {
+          "sent": 2500000,
+          "received": 2499791,
+          "kernel_bytes": 3750000000,
+          "captured_bytes": 3750000000,
+          "mbps": 999.897
+        },
+        "down": {
+          "sent": 2500000,
+          "received": 2499817,
+          "kernel_bytes": 3750000000,
+          "captured_bytes": 3750000000,
+          "mbps": 999.897
+        }
+      },
+      "actual_pps": 166650,
+      "mbps": 1999.795,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 3749997000,
+        "proto_rtp": 3750003000
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 26.909,
+      "reader_cpu_seconds": 26.852,
+      "reader_packets": [
+        1666668,
+        1666666,
+        1666666
+      ],
+      "reader_cpus": [],
+      "complete": false
+    },
+    {
+      "target_seconds": 30,
+      "trial": 1,
+      "direction": "duplex",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 5000000,
+      "received": 4999695,
+      "kernel_bytes": 7500000000,
+      "captured_bytes": 7500000000,
+      "ip_bytes": 1500,
+      "readers": 4,
+      "clients": 4,
+      "target_mbps_per_direction": 1000,
+      "directions": {
+        "up": {
+          "sent": 2500000,
+          "received": 2499867,
+          "kernel_bytes": 3750000000,
+          "captured_bytes": 3750000000,
+          "mbps": 999.906
+        },
+        "down": {
+          "sent": 2500000,
+          "received": 2499828,
+          "kernel_bytes": 3750000000,
+          "captured_bytes": 3750000000,
+          "mbps": 999.906
+        }
+      },
+      "actual_pps": 166651,
+      "mbps": 1999.812,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 3750000000,
+        "proto_rtp": 3750000000
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 31.779,
+      "reader_cpu_seconds": 31.697,
+      "reader_packets": [
+        1250000,
+        1250000,
+        1250000,
+        1250000
+      ],
+      "reader_cpus": [],
+      "complete": false
+    },
+    {
+      "target_seconds": 2,
+      "trial": 1,
+      "direction": "down",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 1666667,
+      "received": 1085773,
+      "kernel_bytes": 2500000500,
+      "captured_bytes": 2091274500,
+      "ip_bytes": 1500,
+      "readers": 6,
+      "clients": 6,
+      "target_mbps_per_direction": 10000,
+      "directions": {
+        "down": {
+          "sent": 1666667,
+          "received": 1085773,
+          "kernel_bytes": 2500000500,
+          "captured_bytes": 2091274500,
+          "mbps": 6946.62
+        }
+      },
+      "actual_pps": 578885,
+      "mbps": 6946.62,
+      "capture_pct": 83.651,
+      "labels": {
+        "unknown_udp": 1045605000,
+        "proto_rtp": 1045669500
+      },
+      "drops": 272488,
+      "unsupported": 0,
+      "cpu_seconds": 6.7,
+      "reader_cpu_seconds": 6.692,
+      "reader_packets": [
+        253806,
+        239150,
+        160814,
+        264548,
+        244783,
+        231082
+      ],
+      "reader_cpus": [],
+      "complete": false
+    },
+    {
+      "target_seconds": 2,
+      "trial": 1,
+      "direction": "up",
+      "placement": "scheduler",
+      "ring_mib": 16,
+      "sent": 1666667,
+      "received": 997725,
+      "kernel_bytes": 2500000500,
+      "captured_bytes": 2272840500,
+      "ip_bytes": 1500,
+      "readers": 6,
+      "clients": 6,
+      "target_mbps_per_direction": 10000,
+      "directions": {
+        "up": {
+          "sent": 1666667,
+          "received": 997725,
+          "kernel_bytes": 2500000500,
+          "captured_bytes": 2272840500,
+          "mbps": 6870.595
+        }
+      },
+      "actual_pps": 572550,
+      "mbps": 6870.595,
+      "capture_pct": 90.9136,
+      "labels": {
+        "unknown_udp": 1136313000,
+        "proto_rtp": 1136527500
+      },
+      "drops": 302957,
+      "unsupported": 0,
+      "cpu_seconds": 7.663,
+      "reader_cpu_seconds": 7.655,
+      "reader_packets": [
+        236353,
+        261546,
+        264317,
+        255521,
+        267217,
+        230273
+      ],
+      "reader_cpus": [],
+      "complete": false
+    }
+  ],
+  "spread": [
+    {
+      "target_seconds": 10,
+      "trial": 1,
+      "direction": "duplex",
+      "placement": "spread",
+      "ring_mib": 16,
+      "sent": 1666666,
+      "received": 1666666,
+      "kernel_bytes": 2499999000,
+      "captured_bytes": 2499999000,
+      "ip_bytes": 1500,
+      "readers": 3,
+      "clients": 3,
+      "target_mbps_per_direction": 1000,
+      "directions": {
+        "up": {
+          "sent": 833333,
+          "received": 833333,
+          "kernel_bytes": 1249999500,
+          "captured_bytes": 1249999500,
+          "mbps": 999.992
+        },
+        "down": {
+          "sent": 833333,
+          "received": 833333,
+          "kernel_bytes": 1249999500,
+          "captured_bytes": 1249999500,
+          "mbps": 999.992
+        }
+      },
+      "actual_pps": 166665,
+      "mbps": 1999.983,
+      "capture_pct": 100.0,
+      "labels": {
+        "unknown_udp": 1249998000,
+        "proto_rtp": 1250001000
+      },
+      "drops": 0,
+      "unsupported": 0,
+      "cpu_seconds": 8.128,
+      "reader_cpu_seconds": 8.109,
+      "reader_packets": [
+        555556,
+        555556,
+        555554
+      ],
+      "reader_cpus": [
+        [
+          0,
+          14,
+          17
+        ],
+        [
+          2,
+          15
+        ],
+        [
+          12,
+          13,
+          16
+        ]
+      ],
+      "complete": true
+    }
+  ],
+  "stopped": {
+    "placement": "spread",
+    "target_mbps_per_direction": 2500,
+    "direction": "down",
+    "reason": "Guard stopped trial on physical port receive misses. No complete measurement. Subsequent spread upload cancelled."
+  },
+  "workers": {
+    "sent": 360000,
+    "received": 360000,
+    "actual_pps": 20000,
+    "observed_bytes": 103680000,
+    "capture_drops": 0,
+    "labels": {
+      "proto_rtp": 51129792,
+      "unknown_udp": 51129504,
+      "unknown": 1420704
+    },
+    "rtp_coverage_pct": 98.63
+  },
+  "meter": {
+    "users": 140,
+    "devices": 2,
+    "history_hours": 168,
+    "checkpoints": 30,
+    "stage_ms": {
+      "p50": 1.255,
+      "p95": 1.267,
+      "p99": 1.378,
+      "p100": 1.378
+    },
+    "commit_ms": {
+      "p50": 8.345,
+      "p95": 8.413,
+      "p99": 19.103,
+      "p100": 19.103
+    },
+    "permissions_ms": {
+      "p50": 6.06,
+      "p95": 6.093,
+      "p99": 6.102,
+      "p100": 6.102
+    },
+    "cpu_ms_per_poll": 15.347,
+    "verified": "device directions, vessel bytes, absent observer, grants"
+  }
+}

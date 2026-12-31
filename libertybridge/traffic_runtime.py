@@ -26,6 +26,7 @@ from . import (
 )
 from .network import canonical_mac
 from .capture_pool import ParallelObserver
+from .packet_ring import DEFAULT_RING_MIB
 from .portal import portal_address
 
 LOG = logging.getLogger("libertybridge.traffic")
@@ -136,6 +137,7 @@ def _observe_ports(ports, stop):
     prior_owners = {}
     changed_watches = set()
     readers = int(os.environ.get("LB_INSPECTION_WORKERS", "1"))
+    ring_mib = int(os.environ.get("LB_INSPECTION_RING_MIB", DEFAULT_RING_MIB))
     source = ParallelObserver(
         readers,
         ports.lan,
@@ -143,8 +145,10 @@ def _observe_ports(ports, stop):
         ports.router,
         (*ports.macs, ports.bridge_mac),
         index=index,
+        ring_mib=ring_mib,
+        placement=os.environ.get("LB_INSPECTION_PLACEMENT", "scheduler"),
     )
-    LOG.info("Using %d packet inspection reader(s)", readers)
+    LOG.info("Using %d packet inspection reader(s), %d MiB per port per reader", readers, ring_mib)
     last_log = last_drops = last_bad = uploaded = downloaded = 0
     LOG.info("Metering started. Policy matches stay in the restricted local event log.")
     try:

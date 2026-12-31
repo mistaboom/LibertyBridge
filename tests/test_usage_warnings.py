@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from isolated_state import fresh_state, writable_database
 
-from libertybridge import cli, recent_usage, state, usage_events, usage_warnings
+from libertybridge import accounts, cli, recent_usage, state, usage_events, usage_warnings
 from libertybridge.billing import GB
 from libertybridge.identity import Problem
 
@@ -126,6 +126,19 @@ class WarningTests(unittest.TestCase):
             self.db, "editor", settings.form("allowance") | {"near_mode": "on", "percent": "90"}
         )
         self.assertEqual(usage_warnings.read(self.db).percent, 90)
+
+    def test_live_cycle_totals_preserve_zero_and_full_width_direction_sums(self):
+        maximum = 2**63 - 1
+        self.db.execute("INSERT INTO usage VALUES(1,1,?,1,1)", (self.cfg["end"],))
+        self.assertEqual(accounts.cycle_usage(self.db, self.cfg), {})
+        self.db.execute("INSERT INTO usage VALUES(1,1,?,0,0)", (self.cfg["start"],))
+        self.assertEqual(accounts.cycle_usage(self.db, self.cfg), {1: 0})
+        self.db.execute(
+            "UPDATE usage SET uploaded=?, downloaded=? WHERE stamp=?",
+            (maximum, maximum, self.cfg["start"]),
+        )
+        self.assertEqual(accounts.cycle_usage(self.db, self.cfg), {1: 2 * maximum})
+        self.assertEqual(self.pending()["over"].used, 2 * maximum)
 
     def test_exact_threshold_review_escalation_and_cycle_rollover(self):
         self.db.execute(
@@ -289,7 +302,7 @@ class WarningUpgradeTests(unittest.TestCase):
         cli.backup()
         state.init()
         with state.database(write=True) as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 23)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], state.SCHEMA_VERSION)
             self.assertEqual(
                 tuple(
                     db.execute("SELECT unsupported,last_unsupported FROM traffic_state").fetchone()
@@ -340,7 +353,7 @@ class WarningUpgradeTests(unittest.TestCase):
         state.init()
         state.init()
         with state.database() as db:
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 23)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], state.SCHEMA_VERSION)
             self.assertTrue(db.execute("PRAGMA index_info(usage_by_person_cycle)").fetchall())
             self.assertEqual(db.execute("SELECT scope FROM usage_reviews").fetchone()[0], scope)
             self.assertFalse(usage_events.recent(db, cfg))

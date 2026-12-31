@@ -19,6 +19,7 @@ from .ipconfig import IPConfig
 from .terms import DEFAULT_TERMS
 
 HERE = Path(__file__).resolve().parent
+SCHEMA_VERSION = 24
 
 
 def now():
@@ -61,6 +62,8 @@ def database(write=False):
     db.row_factory = sqlite3.Row
     try:
         db.execute("PRAGMA foreign_keys = ON")
+        # REPLACE must also fire the old ledger row's DELETE trigger.
+        db.execute("PRAGMA recursive_triggers = ON")
         if write:
             _begin_write(db)
         else:
@@ -270,6 +273,11 @@ def init():
 
             policies.migrate_defaults(db, 23)
             db.execute("PRAGMA user_version=23")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 24:
+            from . import usage_totals
+
+            usage_totals.rebuild(db)
+            db.execute("PRAGMA user_version=24")
         if legacy:
             from .patrols import migrate_archives
 

@@ -19,6 +19,7 @@ LABELS = {
 }
 SHORT = {"proto_rtp": "RTP/SRTP", "proto_rtcp": "RTCP", "proto_dtls": "DTLS"}
 _MAX_RECORDS = 16
+_RTP_IDS = struct.Struct("!H4xI")
 # Initial ChangeCipherSpec, Alert and Handshake record sizes.
 _INITIAL_SIZES = {20: (1,), 21: (2,), 22: range(12, 16385)}
 
@@ -105,18 +106,19 @@ def detect(flow, frame, start, end, server, down, now):
     if not 0 <= start <= end - 8 or end > len(frame):
         return None
     channel = 0
-    if 64 <= frame[start] <= 79:  # RFC 7983 and RFC 8656 §12.4–5
+    flags = frame[start]
+    if 64 <= flags <= 79:  # RFC 7983 and RFC 8656 §12.4–5
         envelope = turn_channel(frame, start, end)
         if not envelope or envelope[1] < 8:
             return None
         channel, size = envelope
         start += 4
         end = start + size
+        flags = frame[start]
 
-    flags = frame[start]
-    if 20 <= flags <= 23:
-        return "proto_dtls" if _dtls(frame, start, end) else None
     if flags >> 6 != 2:
+        if 20 <= flags <= 23:
+            return "proto_dtls" if _dtls(frame, start, end) else None
         return None
     kind = frame[start + 1]
     if 192 <= kind <= 223:
@@ -135,7 +137,8 @@ def detect(flow, frame, start, end, server, down, now):
         payload += 4 + 4 * words
     if payload >= end or (flags & 0x20 and not 0 < frame[end - 1] < end - payload):
         return None
-    sequence, source = struct.unpack_from("!H4xI", frame, start + 2)
-    if flow.advance("proto_rtp", (channel, source), sequence, bits=16, gap=16):
+    sequence, source = _RTP_IDS.unpack_from(frame, start + 2)
+    stream = (channel, source) if channel else source
+    if flow.advance("proto_rtp", stream, sequence, bits=16, gap=16):
         return "proto_rtp"
     return None

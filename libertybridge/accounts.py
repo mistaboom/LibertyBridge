@@ -18,6 +18,7 @@ from .identity import (
 )
 from .identity import text as text
 from .state import allowance, audit, digest, now
+from .usage_totals import by_account as cycle_usage
 
 
 def quota(form):
@@ -214,23 +215,6 @@ def _identity_options(db, cfg, applicant=None):
 
 def matching_people(db, cfg, applicant):
     return _identity_options(db, cfg, applicant).fetchall()
-
-
-def cycle_usage(db, cfg, *, capped_only=False):
-    # Aggregate over the person, preserving earlier patrol traffic in this cycle.
-    # The two signed 64-bit direction sums can jointly exceed SQLite's
-    # integer range. Add them in Python, as on the individual dashboard.
-    # Each patrol has at most one account per person. Group in the order
-    # of that unique index so SQLite need not sort the entire usage ledger.
-    totals = db.execute(
-        """SELECT a.id, sum(u.uploaded), sum(u.downloaded)
-           FROM crew_accounts a CROSS JOIN usage u
-           WHERE a.patrol=? AND u.person=a.person AND u.stamp>=? AND u.stamp<?
-             AND (NOT ? OR (a.status='active' AND a.is_sample=0 AND a.quota_mode!='unlimited'))
-           GROUP BY a.person""",
-        (cfg["patrol"], cfg["start"], cfg["end"], capped_only),
-    )
-    return {uid: up + down for uid, up, down in totals}
 
 
 def populate_balances(db, cfg, members, *, used=None):

@@ -22,6 +22,21 @@ git push origin "refs/tags/v$version"
 
 The tag run repeats the tests on Debian 13. The publishing job checks the main commit, version and tag, builds a package from selected tracked product files, signs its manifest and verifies it locally. It uploads all three assets to a draft, then publishes the immutable release. GitHub does not need access to any appliance. Check the published installer and the version shown by **Check for updates**. If a release is faulty, publish a higher version.
 
+## Verify the release build
+
+One signed archive serves both amd64 and arm64. The build reads `native/packet_reader.c` directly from the reviewed Git commit. An isolated Debian 13 container uses GCC for amd64 and the GNU cross compiler for arm64. Both CPython modules must import and process a synthetic pair of packet queues. The arm64 check runs under QEMU, which verifies functionality without measuring processor speed. The archive excludes local developer builds and the C source.
+
+To test the same build without signing, run these commands from a clean checkout on an amd64 Linux development host with Docker. The first command prepares the toolchain. Compilation and package verification run offline as the calling user.
+
+```sh
+docker build -t libertybridge-release - < tools/release.Dockerfile
+output=$(mktemp -d)
+docker run --rm --network=none --user "$(id -u):$(id -g)" \
+  -v "$PWD:/src:ro" -v "$output:/out" libertybridge-release
+```
+
+The preview appears in `$output/product`. For a quick local preview, `python3 -B -m tools.build_release "$output/local"` builds just the host module when the compiler and Python headers are available. A signed build requires both modules.
+
 ## Verification and recovery
 
 The release signing key is an Ed25519 private key in the Actions secret `RELEASE_SIGNING_KEY`. It has no scheduled expiration. Only its public verification key belongs in Git. GitHub supplies the workflow token automatically. Restrict changes to the workflow and tags to the repository owner. Review external changes before merging.

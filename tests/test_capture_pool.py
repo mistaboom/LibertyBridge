@@ -133,6 +133,26 @@ class PoolTests(unittest.TestCase):
         group = packet_fanout.Fanout(2)
         with self.assertRaises(RuntimeError):
             group.start()
+        with self.assertRaises(ValueError):
+            capture_pool.ParallelObserver(2, "lan", None, "router", placement="invalid")
+
+    def test_only_explicit_multi_reader_spread_touches_affinity(self):
+        context = self.enterContext(patch.object(capture_pool.multiprocessing, "get_context"))
+        ctx = context.return_value
+        ctx.Pipe.side_effect = lambda: (Mock(), Mock())
+        ctx.Process.side_effect = [Mock(pid=i) for i in range(10, 15)]
+        self.enterContext(patch.object(capture_pool, "Observer"))
+        self.enterContext(patch.object(capture_pool, "Fanout"))
+        spread = self.enterContext(patch.object(capture_pool, "spread", return_value=((2,), (3,))))
+        for count, options in ((2, {}), (1, {"placement": "spread"})):
+            pool = capture_pool.ParallelObserver(count, "lan", None, "router", **options)
+            self.assertEqual(pool.reader_cpus, ())
+            pool.close()
+        spread.assert_not_called()
+        pool = capture_pool.ParallelObserver(2, "lan", None, "router", placement="spread")
+        spread.assert_called_once_with([13, 14])
+        self.assertEqual(pool.reader_cpus, ((2,), (3,)))
+        pool.close()
 
 
 class MappingTests(unittest.TestCase):

@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from libertybridge import release
+from tools import build_packet_reader as reader
 from tools import build_release as build
 
 
@@ -27,6 +28,8 @@ class ReleaseTests(unittest.TestCase):
             "local/settings.json": b"{}",
             "libertybridge/static/private.json": b"{}",
             "libertybridge/libertybridge.sqlite3": b"",
+            reader.EXTENSION: b"stale developer build",
+            **{path: b"unreviewed" for path in reader.PACKAGED.values()},
         }
         for name, data in self.members.items():
             dest = self.root / name
@@ -55,6 +58,97 @@ class ReleaseTests(unittest.TestCase):
             names, {"deploy/setup.sh", "deploy/release-signing.pub", "libertybridge/__init__.py"}
         )
         self.assertTrue((self.stage / "deploy/setup.sh").stat().st_mode & 0o100)
+
+    def test_only_both_generated_readers_are_signed_and_staged(self):
+        source = self.root / reader.SOURCE
+        source.parent.mkdir()
+        source.write_bytes(b"local copy")
+        names = ["deploy/release-signing.pub", "libertybridge/__init__.py", reader.SOURCE]
+        paths = "\0".join(names).encode()
+        compiled = {"amd64": b"\x7fELF\x00x86", "arm64": b"\x7fELF\x00arm"}
+        with (
+            patch.object(build, "ROOT", self.root),
+            patch.object(build.check_public, "git", side_effect=[b"", paths, b"reviewed"]) as git,
+            patch.object(reader, "release_readers", return_value=compiled) as compile_readers,
+        ):
+            payload = build.product_payload(signed=True, cross_root=self.root)
+        git.assert_called_with("cat-file", "blob", f"HEAD:{reader.SOURCE}")
+        compile_readers.assert_called_once_with(b"reviewed", self.root)
+        (self.root / release.BUNDLE).write_bytes(payload)
+        info = dict(self.info, size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+        verified = release.verify(build.sign(info, self.key), self.public)
+        release.stage(self.stage, verified, self.public, self.root)
+        for arch, data in compiled.items():
+            path = self.stage / reader.PACKAGED[arch]
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o644)
+        self.assertFalse((self.stage / reader.EXTENSION).exists())
+        self.assertFalse((self.stage / reader.SOURCE).exists())
+
+    def test_signed_releases_require_both_architectures(self):
+        for root in (None, self.root):
+            with (
+                self.subTest(cross_root=root),
+                patch.object(build, "ROOT", self.root),
+                patch.object(
+                    build.check_public, "git", side_effect=[b"", reader.SOURCE.encode(), b"source"]
+                ),
+                patch.object(reader, "release_readers", return_value={"amd64": b"one"}),
+                self.assertRaisesRegex(ValueError, "architecture"),
+            ):
+                build.product_payload(signed=True, cross_root=root)
+
+    def test_reject_missing_or_binary_source_and_tracked_object_before_build(self):
+        for paths in (
+            [],
+            [reader.SOURCE],
+            [reader.SOURCE, reader.EXTENSION],
+            [reader.SOURCE, reader.PACKAGED["arm64"]],
+        ):
+            with (
+                self.subTest(paths=paths),
+                patch.object(build, "ROOT", self.root),
+                patch.object(
+                    build.check_public, "git", side_effect=[b"", "\0".join(paths).encode(), b"\0"]
+                ),
+                patch.object(reader, "release_readers") as compile_readers,
+                self.assertRaises(ValueError),
+            ):
+                build.product_payload(signed=True, cross_root=self.root)
+            compile_readers.assert_not_called()
+
+    def test_preview_and_unsupported_builds_can_omit_native_reader(self):
+        with (
+            patch.object(reader.sys, "platform", "linux"),
+            patch.object(reader.platform, "machine", return_value="x86_64"),
+            patch.object(reader.shutil, "which", return_value=None),
+        ):
+            self.assertIsNone(reader.compile_reader(b"", required=False))
+            with self.assertRaisesRegex(ValueError, "development headers"):
+                reader.compile_reader(b"", required=True)
+        with patch.object(reader.platform, "machine", return_value="armv7l"):
+            self.assertIsNone(reader.compile_reader(b"", required=True))
+
+    def test_cross_compiler_and_emulator_match_the_other_architecture(self):
+        for host, other in (("amd64", "arm64"), ("arm64", "amd64")):
+            with (
+                self.subTest(host=host),
+                patch.object(reader.sys, "platform", "linux"),
+                patch.object(reader.platform, "machine", return_value=reader.MACHINES[host]),
+                patch.object(reader, "_compile", return_value=b"cross") as cross,
+                patch.object(reader, "compile_reader", return_value=b"native"),
+            ):
+                self.assertEqual(reader.host_arch(), host)
+                self.assertEqual(reader.release_readers(b"source"), {host: b"native"})
+                self.assertEqual(
+                    reader.release_readers(b"source", self.root),
+                    {host: b"native", other: b"cross"},
+                )
+                data, cc, headers, runner = cross.call_args.args
+                self.assertEqual(data, b"source")
+                self.assertEqual(cc, f"{reader.MACHINES[other]}-linux-gnu-gcc")
+                self.assertIn(self.root / "usr/include", headers)
+                self.assertEqual(runner[:3], [f"qemu-{reader.MACHINES[other]}", "-L", self.root])
 
     def test_signature_binds_length_version_source_and_digest(self):
         for field, value in (
