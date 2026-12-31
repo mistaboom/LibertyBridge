@@ -34,7 +34,6 @@
   </label>
 {% endmacro %}
 <div id="warning-settings">
-  <p>These alerts go to the shared Inbox. They leave internet access and billing unchanged.</p>
   {% if warning_error is defined and failed not in warning_forms %}
     {% call feedback('Check usage warning settings', 'warning-error') %}{{warning_error}}{% endcall %}
   {% endif %}
