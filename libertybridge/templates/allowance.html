@@ -1,0 +1,4 @@
+{% macro allowance_meter(amount, label, suffix='') %}
+  {% if amount.limit %}<progress aria-label="{{label}}" value="{{[amount.used, amount.limit]|min}}" max="{{amount.limit}}"></progress>{% endif %}
+  <small>{{amount.used|volume}} of {{amount.limit|volume}} used{{suffix}}</small>
+{% endmacro %}

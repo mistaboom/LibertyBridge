@@ -7,6 +7,7 @@ from datetime import datetime
 
 from . import (
     attribution,
+    daily_budget,
     meter,
     policy_events,
     recent_usage,
@@ -39,16 +40,20 @@ def _window(cfg, stamp):
     )
 
 
-def _credit(db, window, stamp, devices):
+def _credit(db, cfg, window, stamp, devices):
     if not devices:
         return {}
     # One anchor per device. Only extend rows opened by this meter in this
     # window, never samples from another importer.
+    # A personal reset can fall inside an otherwise reusable UTC hour.
+    # Split only that person's ledger rows, keeping fleet totals unchanged.
+    schedules = daily_budget.periods(db, cfg)
     anchors = {
         (person, device): first
         for person, device, first in db.execute(
             "SELECT person,device,stamp FROM traffic_anchors WHERE window=?", (window,)
         )
+        if person not in schedules or schedules[person].includes(first)
     }
     samples, estimates, updates, services = [], [], [], []
     charged = defaultdict(lambda: [0, 0])
@@ -203,7 +208,7 @@ def record_verified(
         group[0] += up
         group[1] += down
 
-    charged = _credit(db, window, stamp, devices)
+    charged = _credit(db, cfg, window, stamp, devices)
     infrastructure = [pair for (group, _), pair in groups.items() if group == "infrastructure"]
     if infrastructure:
         # Read the anchor before inserting labels. Multiple blocks can share

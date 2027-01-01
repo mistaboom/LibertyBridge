@@ -1,6 +1,8 @@
 {% from "sections.html" import disclosure %}
 {% from "feedback.html" import feedback %}
-{% call disclosure("Your devices", id="devices", refresh="devices", opened=show_devices|default(false) or device_error is defined) %}
+
+{% call disclosure("Your devices", id="devices", refresh="devices",
+                   opened=show_devices|default(false) or device_error is defined) %}
 <p>On a shared device, select <strong>Sign out</strong> before handing it over. This removes the device from your account and signs you out across its browsers. Your other devices stay connected.</p>
 {% if not user.is_sample %}
 <details class="device" id="add-device"{% if device_error is defined %} open{% endif %}>
@@ -25,27 +27,42 @@
 {% endif %}
 {% for d in devices %}
 {% set target = 'current' if d.id==session.device else d.id %}
-<div class="device"><div class="row" id="device-{{d.id}}">
-<div><b>{{d.name}}</b> {% if d.id==session.device %}<span class="tag">This device</span>{% endif %}
-<small>{{device_totals.get(d.id,0)|volume}} this cycle</small>
-{% if d.mac %}
-<small><code>{{d.mac|upper}}</code> · {{'Paused' if d.paused else 'Linked' if d.linked else 'Waiting for connection'}}</small>
-{% if traffic.hardware_only and local_address(d.mac) %}
-<small class="warning">Private address. Quota mode requires the hardware MAC.</small>
-{% endif %}
-{% if not d.linked and not d.paused %}
-<small>Connect it to this network, try an online app and wait a few seconds. <a href="/dashboard?devices=1" data-switch>Check again</a></small>
-{% endif %}
-{% else %}
-<small>{{'Paused' if d.paused else 'Enabled'}} · Last sign-in {{d.last_login|date(plan.zone)}}</small>
-{% endif %}</div>
-<form method="post" action="/device" class="actions">{{csrf()}}<input type="hidden" name="id" value="{{target}}">
-<button class="secondary" name="action" value="{{'resume' if d.paused else 'pause'}}">{{'Resume' if d.paused else 'Pause'}} internet</button>
-<button class="link warning" name="action" value="forget">Remove</button></form>
-</div>
-<details id="rename-{{d.id}}"><summary>Rename device</summary><form method="post" action="/device" class="actions" data-saved="Device renamed">{{action("name")}}
-<input type="hidden" name="id" value="{{target}}"><label>Device name<input name="name" required value="{{d.name}}" maxlength="45"></label><button>Save name</button></form></details>
-</div>
+<details class="device" id="device-{{d.id}}" data-remember-open data-device{% if show_device|default('') == d.id|string %} open{% endif %}>
+  <summary class="row" aria-label="Manage {{d.name}}" aria-describedby="device-{{d.id}}-summary">
+    <span id="device-{{d.id}}-summary">
+      <b>{{d.name}}</b> {% if d.id==session.device %}<span class="tag">This device</span>{% endif %}
+      <small>{{device_totals.get(d.id,0)|volume}} this cycle</small>
+      {% if d.mac %}
+        <small><code>{{d.mac|upper}}</code> · {{'Paused' if d.paused else 'Linked' if d.linked else 'Waiting for connection'}}</small>
+        {% if traffic.hardware_only and local_address(d.mac) %}
+          <small class="warning">Private address. Quota mode requires the hardware MAC.</small>
+        {% endif %}
+      {% else %}
+        <small>{{'Paused' if d.paused else 'Enabled'}} · Last sign-in {{d.last_login|date(plan.zone)}}</small>
+      {% endif %}
+    </span>
+    <span class="button secondary chevron">Manage</span>
+  </summary>
+  <div class="stack">
+    {% if d.mac and not d.linked and not d.paused %}
+      <small>Connect it to this network, try an online app and wait a few seconds. <a href="/dashboard?devices=1" data-switch>Check again</a></small>
+    {% endif %}
+    <form method="post" action="/device" class="actions" data-saved="Device renamed">
+      {{action("name")}}
+      <input type="hidden" name="id" value="{{target}}">
+      <input type="hidden" name="manage" value="yes">
+      <label>Device name<input name="name" required value="{{d.name}}" maxlength="45"></label>
+      <button>Save name</button>
+    </form>
+    <form method="post" action="/device" class="actions">
+      {{csrf()}}
+      <input type="hidden" name="id" value="{{target}}">
+      <input type="hidden" name="manage" value="yes">
+      <button class="secondary" name="action" value="{{'resume' if d.paused else 'pause'}}">{{'Resume' if d.paused else 'Pause'}} internet</button>
+      <button class="link warning" name="action" value="forget">Remove</button>
+    </form>
+  </div>
+</details>
 {% else %}<p>Sign in on a device to link it to your account.</p>
 {% endfor %}
 {% endcall %}

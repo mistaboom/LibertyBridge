@@ -19,7 +19,7 @@ from .ipconfig import IPConfig
 from .terms import DEFAULT_TERMS
 
 HERE = Path(__file__).resolve().parent
-SCHEMA_VERSION = 24
+SCHEMA_VERSION = 26
 
 
 def now():
@@ -278,6 +278,9 @@ def init():
 
             usage_totals.rebuild(db)
             db.execute("PRAGMA user_version=24")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 26:
+            # schema.sql creates optional schedules. No existing account opts in.
+            db.execute("PRAGMA user_version=26")
         if legacy:
             from .patrols import migrate_archives
 

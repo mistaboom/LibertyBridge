@@ -1,3 +1,4 @@
+{% from "allowance.html" import allowance_meter %}
 {% from "sections.html" import disclosure, reading %}
 {% from "ranking.html" import ranking %}
 <section class="panel balance" aria-labelledby="balance-title">
@@ -5,8 +6,7 @@
     <h2 id="balance-title">{{'Data remaining' if balance.limit is not none else 'Total usage'}}</h2>
     <strong class="number">{{(balance.left if balance.limit is not none else balance.used)|volume}}</strong>
     {% if balance.limit is not none %}
-    {% if balance.limit %}<progress aria-label="Allowance used" value="{{[balance.used,balance.limit]|min}}" max="{{balance.limit}}"></progress>{% endif %}
-    <small>{{balance.used|volume}} of {{balance.limit|volume}} used</small>
+    {{allowance_meter(balance, 'Allowance used')}}
     {% else %}<span class="tag">Unlimited</span>{% endif %}
     {% if balance.left==0 %}<strong class="warning">Allowance exhausted</strong>{% endif %}
   </div>
@@ -16,6 +16,9 @@
     <small>Resets {{cfg.end|date(plan.zone)}}</small>
   </div>
 </section>
+{% if daily is defined and (balance.limit is not none or daily.enabled or daily_error is defined) %}
+  {% include "usage_controls.html" %}
+{% endif %}
 {% call disclosure("Usage stats", id="usage-stats") %}
   {% with personal=true %}{% include "pace.html" %}{% endwith %}
   {% if usage_month %}{{ranking(usage_month, coverage)}}

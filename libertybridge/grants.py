@@ -8,7 +8,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 
-from . import state
+from . import daily_budget, state
 from .network import canonical_mac, canonical_network
 
 
@@ -117,6 +117,7 @@ def freeze(db: sqlite3.Connection, bindings: dict[str, int], *, cfg=None) -> Pol
         raise ValueError("Billing cycle changed during snapshot")
     networks, infrastructure = exceptions(db)
     observations = _observations(bindings, infrastructure)
+    schedules = daily_budget.periods(db, cfg)
     devices, pools = [], {}
     for device, mac in sorted(observations.items()):
         account = eligible_device(db, device, cfg["patrol"], cfg["terms"]["version"], stamp)
@@ -124,9 +125,9 @@ def freeze(db: sqlite3.Connection, bindings: dict[str, int], *, cfg=None) -> Pol
             continue
         person = account["person"]
         if person not in pools:
-            balance = state.balance(db, cfg, account)
-            if person <= 0 or (balance["limit"] is None and account["quota_mode"] != "unlimited"):
+            left = daily_budget.remaining(db, cfg, account, schedules)
+            if person <= 0 or (left is None and account["quota_mode"] != "unlimited"):
                 raise ValueError("Invalid person or missing quota")
-            pools[person] = balance["left"]
+            pools[person] = left
         devices.append(Device(mac, device, person, pools[person]))
     return Policy(networks, infrastructure, tuple(devices))

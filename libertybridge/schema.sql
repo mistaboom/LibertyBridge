@@ -33,6 +33,16 @@ CREATE VIEW IF NOT EXISTS account_records AS
     FROM accounts a LEFT JOIN account_removals r ON r.account=a.id;
 CREATE VIEW IF NOT EXISTS crew_accounts AS
     SELECT * FROM accounts WHERE status IN ('active','suspended','pending');
+-- Voluntary account-wide schedules. Byte totals remain in the usage ledger.
+CREATE TABLE IF NOT EXISTS daily_budgets (
+    account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    reset_time TEXT NOT NULL, zone TEXT NOT NULL, enabled_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS daily_budget_archive AFTER UPDATE OF status ON accounts
+WHEN NEW.status IN ('archived','denied')
+BEGIN
+    DELETE FROM daily_budgets WHERE account=NEW.id;
+END;
 CREATE TABLE IF NOT EXISTS acceptance (
     account INTEGER NOT NULL REFERENCES accounts, version INTEGER NOT NULL REFERENCES terms,
     accepted_at TEXT NOT NULL, method TEXT NOT NULL, signature TEXT NOT NULL,

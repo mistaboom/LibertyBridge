@@ -221,7 +221,7 @@ def _record(db, generation, readings, stamp, infrastructure, close, hourly):
         # colliding with an existing import must never advance the checkpoint.
         inserts = samples
         if hourly is not None and samples:
-            inserts = hourly.merge(db, generation, cfg["plan"], stamp, samples)
+            inserts = hourly.merge(db, generation, dict(cfg, **bounds, as_of=stamp), stamp, samples)
         if inserts:
             if meter.import_usage(db, inserts) != len(inserts):
                 raise ValueError("Usage already exists at this timestamp")

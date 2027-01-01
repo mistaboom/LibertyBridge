@@ -13,6 +13,7 @@ from dataclasses import dataclass, field
 from datetime import UTC
 from zoneinfo import ZoneInfo
 
+from . import daily_budget
 from .meter import Sample
 
 
@@ -73,15 +74,19 @@ class Hourly:
     def stage(self):
         return Hourly(self.window, self.anchors.copy())
 
-    def merge(self, db, generation, plan, stamp, samples):
+    def merge(self, db, generation, cfg, stamp, samples):
         """Return all deltas that still need normal exact insertion."""
-        key = _window(generation, plan, stamp)
+        key = _window(generation, cfg["plan"], stamp)
         if self.window != key:
             self.window = key
             self.anchors.clear()
         inserts = []
+        schedules = daily_budget.periods(db, cfg) if self.anchors else {}
         for sample in samples:
             anchor = self.anchors.get(sample.device)
+            period = schedules.get(sample.person)
+            if anchor and period and not period.includes(anchor.stamp.isoformat()):
+                anchor = None
             extended = _extend(db, anchor, sample) if anchor else None
             if extended is None:
                 inserts.append(sample)

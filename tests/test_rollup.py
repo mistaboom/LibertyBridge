@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from libertybridge import attribution, collector, engine, meter, pace, state
+from libertybridge import attribution, collector, daily_budget, engine, meter, pace, state
 from tools.ledger_stress import Clock, Counters, fixture
 
 
@@ -52,6 +52,19 @@ class HourlyTests(unittest.TestCase):
         self.agent.start(self.bindings)
         self.charge()
         self.assertEqual(self.rows(), [(6, 8), (10, 12), (2, 4), (2, 4), (1, 2)])
+
+    def test_personal_budget_splits_a_merged_hour_at_the_selected_minute(self):
+        with state.database(write=True) as db:
+            person = db.execute("SELECT * FROM accounts WHERE id=1").fetchone()
+            daily_budget.save(
+                db, state.config(db), person, dict(enabled="yes", reset_time="18:15", zone="UTC")
+            )
+        self.agent.start(self.bindings)
+        self.charge(seconds=10)
+        self.charge(seconds=289)
+        self.charge(seconds=1)
+        self.charge(seconds=30)
+        self.assertEqual(self.rows(), [(2, 4), (2, 4)])
 
     def test_calendar_midnight_and_provider_checkpoints_inside_one_utc_hour(self):
         with state.database(write=True) as db:

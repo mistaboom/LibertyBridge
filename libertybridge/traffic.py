@@ -9,7 +9,7 @@ from collections import defaultdict
 from datetime import UTC, datetime
 from ipaddress import ip_address, ip_network
 
-from . import attribution, device_ownership, grants, state, traffic_rules
+from . import attribution, daily_budget, device_ownership, grants, state, traffic_rules
 from .classify import LABELS
 from .network import canonical_mac
 from .portal import is_lan
@@ -456,6 +456,7 @@ def allowed(db, cfg, networks, bypass, *, attachment=None):
     require_hardware = hardware_required(db)
     balances = {}
     links = bindings(db, cfg, networks, bypass, attachment=attachment)
+    schedules = daily_budget.periods(db, cfg) if links else {}
     for link, (_, account) in links.items():
         if require_hardware and local_address(link[1]):
             continue
@@ -464,7 +465,7 @@ def allowed(db, cfg, networks, bypass, *, attachment=None):
             yield link
             continue
         if person not in balances:
-            balances[person] = state.balance(db, cfg, account)["left"]
+            balances[person] = daily_budget.remaining(db, cfg, account, schedules)
         if balances[person] is not None and balances[person] > 0:
             yield link
 

@@ -1,0 +1,43 @@
+{% from "allowance.html" import allowance_meter %}
+{% from "sections.html" import disclosure %}
+{% from "feedback.html" import feedback %}
+{% from "fields.html" import select_field %}
+
+{% set budget_status %}
+  {% if daily.limit is not none %}
+    <span class="line">
+      <strong{% if daily.exhausted %} class="warning"{% endif %}>{{daily.left|volume}} left today</strong>
+      <span>Resets {{daily.next_label}}</span>
+    </span>
+  {% else %}
+    Daily budget {{'inactive' if daily.enabled else 'off'}}
+  {% endif %}
+{% endset %}
+{% call disclosure("Usage controls", id="usage-controls", refresh="usage-controls", meta=budget_status|trim,
+                   opened=show_daily|default(false) or daily_error is defined) %}
+  {% if daily.limit is not none %}
+    <div class="daily-usage">
+      {{allowance_meter(daily, 'Daily budget used', ' today across all devices')}}
+      {% if daily.exhausted %}<strong class="warning">Daily budget reached</strong>{% endif %}
+    </div>
+  {% elif balance.limit is none %}
+    <small>Daily budgeting is inactive while your allowance is unlimited.</small>
+  {% endif %}
+  <form id="daily-budget" method="post" action="/device#usage-controls" class="stack" data-saved="Daily budget saved">
+    {{action("daily_budget")}}
+    <label class="check"><input type="checkbox" name="enabled" value="yes"{% if daily_form.enabled %} checked{% endif %}>Use a daily budget</label>
+    <p>Each day, your remaining data is divided by the days left in this billing cycle. All your devices share this budget. Unused data goes toward future days.</p>
+    <div class="grid">
+      <label>Resume time (24-hour)
+        <input name="reset_time" required maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" placeholder="06:00"
+               title="Use 24-hour time from 00:00 to 23:59." value="{{daily_form.time}}">
+      </label>
+      {{select_field('Time zone', 'zone', daily_zones, daily_form.zone, required=true)}}
+    </div>
+    <small>In quota mode, reaching your daily budget pauses internet access until your chosen time. Onboard services stay available. Changing the schedule starts a new budget from your remaining data.</small>
+    {% if daily_error is defined %}
+      {% call feedback("Check your daily budget", "daily-error") %}{{daily_error}}{% endcall %}
+    {% endif %}
+    <div class="actions"><button>Save daily budget</button></div>
+  </form>
+{% endcall %}

@@ -1,16 +1,18 @@
 #device-address:empty { display: none; }
 #device-address > small { margin-top: var(--panel-gap); }
 .device + .device { border-top: 1px solid var(--line); padding-top: var(--panel-gap); }
-.device > details { margin-top: 8px; }
 .device summary { padding-block: 10px; }
 .device p + p { margin-top: 8px; }
-@media (min-width: 700px) {
-  .device .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.device > summary.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  color: var(--ink);
+  font: inherit;
 }
-@media (max-width: 699px) {
-  .device .row .actions { width: 100%; }
-  .device .row .secondary { flex: auto; }
-}
+.device > summary.row::-webkit-details-marker { display: none; }
+.device > summary:hover .button { background: var(--soft); }
+.device[open] > summary .chevron::after { rotate: 180deg; }
+.device > summary.row + .stack { margin-top: 14px; }
 .balance {
   display: grid;
   align-items: center;
@@ -25,6 +27,7 @@
   border-left: 1px solid var(--line);
   padding-left: clamp(20px, 4vw, 58px);
 }
+.daily-usage { display: grid; gap: 8px; }
 .balance progress { margin: 16px 0 8px; }
 .balance .line { font-size: 15px; }
 .balance .line b { font-size: 17px; }

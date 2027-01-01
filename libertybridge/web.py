@@ -36,6 +36,7 @@ from . import (
     attribution,
     captive,
     charts,
+    daily_budget,
     data_amounts,
     device_ownership,
     form_retries,
@@ -698,6 +699,21 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
             409,
         )
         action = form.get("action")
+        if action == "daily_budget":
+            check(not a["is_sample"], "Unknown account.", 404)
+            try:
+                daily_budget.save(db, cfg, a, form)
+            except Problem as exc:
+                if inline(req):
+                    raise
+                ctx.update(
+                    status_code=exc.status,
+                    daily_error=exc.message,
+                    daily_form=daily_budget.draft(form),
+                    show_daily=True,
+                )
+                return dashboard(db, ctx)
+            return redirect("/dashboard?daily=1#usage-controls")
         if action == "add":
             try:
                 manual_devices.register(
@@ -729,9 +745,13 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
         else:
             check(action in ("pause", "resume"), "Unknown action.")
             db.execute("UPDATE devices SET paused=? WHERE id=?", (action == "pause", device["id"]))
+        if action != "forget" and form.get("manage") == "yes":
+            return redirect(f"/dashboard?devices=1&manage={device['id']}#device-{device['id']}")
         return redirect("/dashboard")
     check(path == "dashboard" and not post, "Page not found.", 404)
     ctx["show_devices"] = req.query_params.get("devices") == "1"
+    ctx["show_daily"] = req.query_params.get("daily") == "1"
+    ctx["show_device"] = req.query_params.get("manage", "")
     return dashboard(db, ctx)
 
 
@@ -1079,6 +1099,10 @@ def dashboard(db, ctx):
     ).fetchall()
     if a["status"] == "active":
         summary = pace.personal_summary(db, cfg, a, now=cfg["as_of"])
+        if current and not a["is_sample"]:
+            daily = daily_budget.status(db, cfg, a, summary.balance)
+            ctx.update(daily=daily, daily_zones=daily_budget.zone_options())
+            ctx.setdefault("daily_form", daily)
         usage = attribution.usage_month(db, cfg, a["person"], balance=summary.balance)
         ctx.update(
             balance=summary.balance,

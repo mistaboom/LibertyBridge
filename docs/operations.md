@@ -31,9 +31,19 @@ Start Debian 13 with DHCP on the management interface. A DHCP reservation keeps 
 
 New databases use the fictional vessel **Cutter Harbor Star** and an empty service directory. Open **Settings → Agreement** and review the vessel name and agreement text together. Publishing either change creates a new version that everyone must sign. Earlier signed PDFs retain their original name and wording. Use **Settings → Services → + Service** to add public links. Review **Data plan** before inviting crew. Software upgrades preserve vessel names, links, pending network changes, agreement versions and signatures for current accounts. See [account removal](#denying-suspending-and-deleting-accounts) for the version 0.20 cleanup.
 
+## Daily budgeting
+
+Open **My usage → Usage controls**. Check **Use a daily budget**, enter the daily resume time in 24-hour format such as **06:30** or **18:00**, choose your time zone and select **Save daily budget**. This optional setting covers uploads and downloads on all your devices. Unlimited allowances have no daily cap. Clear the checkbox and save to turn it off.
+
+Your first budget starts when you enable it. The bridge divides your remaining cycle data by the number of budget days left, including today. A partial day at either end of the cycle gets one share. For example, with 12 GB left and four days to go you get 3 GB today. If you use only 1.5 GB, the next three days share 10.5 GB, starting with 3.5 GB tomorrow. Changing the schedule starts a new share from the data still available. Saving an unchanged schedule keeps today's usage.
+
+**Usage controls** shows today's balance and the next reset in the selected time zone even when the card is collapsed. A repeated local time uses the first occurrence. A missing time moves forward by the daylight saving gap. The billing cycle takes priority if it resets sooner.
+
+In **Enforce quotas**, reaching the budget pauses internet access across your devices. The controller checks every few seconds, so a transfer can exceed the threshold slightly. All forwarded data still counts. Onboard services and the portal remain available. At the next reset, eligible devices resume automatically. Manually paused devices, suspended accounts and exhausted monthly allowances stay blocked. **Monitor only** displays the budget without enforcing it, and **Block all internet** takes priority.
+
 ## Shared devices and signing out
 
-Before handing over a borrowed device, select **Sign out**. This removes it from **My usage → Your devices** and ends your sessions in all browsers the bridge has matched to that device. You can also select **Remove** from another signed-in device. Your other devices stay connected. Closing a tab or letting the portal session expire leaves the registration in place.
+Before handing over a borrowed device, select **Sign out**. This removes it from **My usage → Your devices** and ends your sessions in all browsers the bridge has matched to that device. You can also select **Manage → Remove** from another signed-in device. Your other devices stay connected. Closing a tab or letting the portal session expire leaves the registration in place.
 
 Each account can have multiple devices. Each device has one owner at a time. Several browsers signed in to the same account share one entry, name and pause setting. When another approved user signs in, the bridge transfers the registration after verifying the new connection. A pending request cannot take ownership, claim earlier usage or trigger an ownership warning. A new application on a shared device can interrupt the previous user's connection to protect their allowance. After approval, select **Check status** if the connection needs to be matched again. The former owner's browser sessions on that device end. Both accounts keep their own earlier usage. Approval, agreement, address and allowance checks still apply to the new owner.
 
@@ -50,7 +60,7 @@ Crew and administrators use the same **My usage → Your devices → Add a devic
 3. Enter a name and that hardware MAC. Colons, hyphens and twelve plain hexadecimal digits are accepted. Select **Add device**.
 4. While the entry says **Waiting for connection**, open an online app on that device. Wait a few seconds and select **Check again**. After **Linked** appears, retry the app if needed. This device shares your allowance with your other devices, including any [earlier usage the bridge can match](#assigning-earlier-usage).
 
-Use **Pause internet**, **Resume internet**, **Rename device** and **Remove** as usual. To correct a MAC, remove the entry and add it again. Removing a device keeps its previous usage. A direct portal sign-in on the device takes priority over a manual entry.
+Open **Manage** beside a device to change its name, pause or resume internet access, or remove it. To correct a MAC, remove the entry and add it again. Removing a device keeps its previous usage. A direct portal sign-in on the device takes priority over a manual entry.
 
 If a device stays pending, check the active adapter, the network and the [metering requirements](monitoring.md#matching-and-limitations). A reserved or registered address cannot be claimed. Contact an administrator for a conflict or a hardware MAC flagged as private. Avoid adding personal devices to the infrastructure bypass list.
 
