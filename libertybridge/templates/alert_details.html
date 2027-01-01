@@ -29,6 +29,7 @@
 
 {% macro usage_amounts(detail, zone, activity=none) %}
   <div>
+    {% if detail.triggered_at|default %}<small>At alert · {{detail.triggered_at|date(zone)}}</small>{% endif %}
     <b>{{detail.used|warning_volume(detail)}} used</b> · {{detail.limit|warning_volume(detail)}} {{'threshold' if detail.kind == 'rapid' else 'allowed'}}
     {% if activity %}
       <small>{{activity.uploaded|volume}} uploaded · {{activity.downloaded|volume}} downloaded</small>

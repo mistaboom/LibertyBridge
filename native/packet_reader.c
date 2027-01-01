@@ -13,11 +13,13 @@
 #include <string.h>
 
 enum { BLOCK_BYTES = 128 * 1024, MIN_RECORD = 68, MAX_RINGS = 2 };
+/* Ethernet + maximum IPv4 and TCP headers fit in 134 bytes. */
+enum { LAN_PREFIX = 160 };
 enum { CACHE_BITS = 4, CACHE_SLOTS = 1 << CACHE_BITS };
 
 typedef struct {
     const unsigned char *data;
-    uint32_t size, seconds, nanos, ordinal;
+    uint32_t size, wire, seconds, nanos, ordinal;
     int16_t tag;  /* -1 or a 12-bit VLAN ID */
     uint8_t kind, ring;
 } Frame;
@@ -46,7 +48,7 @@ static uint16_t u16(const unsigned char *p) {
 /* Native-endian descriptor fields can be unaligned. Check every offset
  * against the block boundary before forming the next pointer. */
 static uint32_t collect(const unsigned char *buf, uint32_t size, int ring,
-                        int outgoing_only, Frame *frames, uint32_t *used) {
+                        int outgoing_only, int lan_headers, Frame *frames, uint32_t *used) {
     uint32_t count = u32(buf + 12), cursor = u32(buf + 16), end = u32(buf + 20);
     uint32_t missed = 0;
     if (!(u32(buf + 8) & TP_STATUS_USER)) return 0;
@@ -56,13 +58,20 @@ static uint32_t collect(const unsigned char *buf, uint32_t size, int ring,
         const unsigned char *rec = buf + cursor;
         uint32_t step = u32(rec), nanos = u32(rec + 8), snap = u32(rec + 12);
         uint32_t header = u16(rec + 24);
+        uint32_t wire = u32(rec + 16);
         int kind = rec[58];  /* sockaddr_ll.sll_pkttype */
         if (header < MIN_RECORD || header > end - cursor ||
-            snap > end - cursor - header || snap != u32(rec + 16) || nanos >= 1000000000) {
+            snap > end - cursor - header || nanos >= 1000000000) {
+            missed++;
+        } else if (snap != wire &&
+                   !(lan_headers && !outgoing_only && snap == LAN_PREFIX && wire > snap &&
+                     (kind == PACKET_HOST || kind == PACKET_OTHERHOST) &&
+                     rec[header + 12] == 8 && rec[header + 13] == 0)) {
+            /* Only the configured IPv4 ingress prefix is intentional. */
             missed++;
         } else if (!outgoing_only || kind == PACKET_OUTGOING) {
             int tag = (u32(rec + 20) & TP_STATUS_VLAN_VALID) ? (int)(u32(rec + 32) & 4095) : -1;
-            frames[*used] = (Frame){rec + header, snap, u32(rec + 4), nanos, *used,
+            frames[*used] = (Frame){rec + header, snap, wire, u32(rec + 4), nanos, *used,
                                      (int16_t)tag, (uint8_t)kind, (uint8_t)ring};
             (*used)++;
         }
@@ -92,7 +101,7 @@ static uint32_t merge_boundary(Frame *frames, uint32_t used, uint32_t split) {
 }
 
 /* Interleaved clients can share a ring. Pick one bounded slot by address,
- * size and VLAN, then verify the entire fixed IPv4 envelope except ID and
+ * size and VLAN, then verify the whole fixed envelope except IPv4 ID and
  * checksum. A collision only costs another Python decode. Transport headers,
  * payloads and labels are never reused. */
 static Cache *envelope_slot(PortCache *port, const Frame *f, PyObject **prior) {
@@ -104,18 +113,32 @@ static Cache *envelope_slot(PortCache *port, const Frame *f, PyObject **prior) {
         if (f->size < 38) return NULL;
         ip = 18;
     }
-    if (y[ip-2] != 8 || y[ip-1] != 0 || y[ip] != 0x45) return NULL;
+    int ipv4 = y[ip-2] == 8 && y[ip-1] == 0 && y[ip] == 0x45;
+    uint32_t pair;
+    if (ipv4) {
+        pair = u32(y + ip + 12) ^ u32(y + ip + 16);
+    } else {
+        /* Only direct TCP and UDP. Extension chains and ICMPv6 neighbor
+         * detection can depend on bytes beyond the fixed header. */
+        if (y[ip-2] != 0x86 || y[ip-1] != 0xdd || f->size < ip + 40 || y[ip] >> 4 != 6 ||
+            (y[ip + 6] != 6 && y[ip + 6] != 17)) return NULL;
+        pair = u32(y + ip + 20) ^ u32(y + ip + 36);
+    }
     uint32_t tag = ip == 18 ? u16(y + 14) : (uint32_t)(f->tag + 1);
-    uint32_t key = u32(y + ip + 12) ^ u32(y + ip + 16) ^ f->size ^ (tag << 16);
+    uint32_t key = pair ^ f->wire ^ (tag << 16);
     /* Mix the address bits even for clients assigned to the same fanout queue. */
     unsigned index = (key * 2654435761u) >> (32 - CACHE_BITS);
     Cache *slot = &port->slots[f->kind == PACKET_OUTGOING][index];
     const Frame *a = slot->last;
-    if (a && a->tag == f->tag && a->kind == f->kind && a->size == f->size) {
+    if (a && a->tag == f->tag && a->kind == f->kind &&
+        a->size == f->size && a->wire == f->wire) {
         const unsigned char *x = a->data;
-        if (memcmp(x, y, ip + 4) == 0 && memcmp(x + ip + 6, y + ip + 6, 4) == 0 &&
-            memcmp(x + ip + 12, y + ip + 12, 8) == 0)
+        if (!ipv4) {
+            if (memcmp(x, y, ip + 40) == 0) *prior = slot->decoded;
+        } else if (memcmp(x, y, ip + 4) == 0 && memcmp(x + ip + 6, y + ip + 6, 4) == 0 &&
+                   memcmp(x + ip + 12, y + ip + 12, 8) == 0) {
             *prior = slot->decoded;
+        }
     }
     return slot;
 }
@@ -147,8 +170,17 @@ static int deliver(PyObject *visit, PyObject *name, PyObject *block, const Py_bu
     PyObject *nanos = PyLong_FromUnsignedLong(f->nanos);
     PyObject *result = NULL;
     if (kind && tag && nanos) {
-        result = PyObject_CallFunctionObjArgs(visit, name, kind, frame, tag,
-                                              seconds, nanos, prior, NULL);
+        if (f->wire == f->size) {
+            result = PyObject_CallFunctionObjArgs(visit, name, kind, frame, tag,
+                                                  seconds, nanos, prior, NULL);
+        } else {
+            PyObject *wire = PyLong_FromUnsignedLong(f->wire);
+            if (wire) {
+                result = PyObject_CallFunctionObjArgs(visit, name, kind, frame, tag,
+                                                      seconds, nanos, prior, wire, NULL);
+                Py_DECREF(wire);
+            }
+        }
     }
     /* Normally the local reference is the last one. Invalidate a retained
      * view (including in an exception traceback) before Linux gets the block. */
@@ -186,7 +218,7 @@ static PyObject *scan_views(PyObject *self, PyObject *args) {
     }
     Py_buffer views[MAX_RINGS] = {0};
     PyObject *names[MAX_RINGS], *sources[MAX_RINGS], *result = NULL;
-    int egress[MAX_RINGS];
+    int egress[MAX_RINGS], lan_headers[MAX_RINGS] = {0};
     uint32_t capacity = 0;
     Frame *frames = NULL;
     for (Py_ssize_t i = 0; i < n; i++) {
@@ -195,7 +227,8 @@ static PyObject *scan_views(PyObject *self, PyObject *args) {
             PyErr_SetString(PyExc_TypeError, "Expected a ring record");
             goto cleanup;
         }
-        if (!PyArg_ParseTuple(row, "OpO:block", &names[i], &egress[i], &sources[i]))
+        if (!PyArg_ParseTuple(row, "OpO|p:block", &names[i], &egress[i],
+                              &sources[i], &lan_headers[i]))
             goto cleanup;
         if (!PyMemoryView_Check(sources[i]) && !PyBytes_CheckExact(sources[i])) {
             PyErr_SetString(PyExc_TypeError, "Expected bytes or a read-only view");
@@ -221,10 +254,10 @@ static PyObject *scan_views(PyObject *self, PyObject *args) {
     uint64_t lost = 0;
     /* Order reads after the owner's status check on weakly ordered CPUs. */
     atomic_thread_fence(memory_order_acquire);
-    lost += collect(views[0].buf, (uint32_t)views[0].len, 0, egress[0], frames, &used);
+    lost += collect(views[0].buf, (uint32_t)views[0].len, 0, egress[0], lan_headers[0], frames, &used);
     uint32_t split = used;
     if (n == 2) {
-        lost += collect(views[1].buf, (uint32_t)views[1].len, 1, egress[1], frames, &used);
+        lost += collect(views[1].buf, (uint32_t)views[1].len, 1, egress[1], lan_headers[1], frames, &used);
         split = merge_boundary(frames, used, split);
     }
     PortCache cache[MAX_RINGS] = {0};
@@ -279,5 +312,10 @@ static struct PyModuleDef module = {
 };
 
 PyMODINIT_FUNC PyInit__packet_reader(void) {
-    return PyModule_Create(&module);
+    PyObject *reader = PyModule_Create(&module);
+    if (reader && PyModule_AddIntConstant(reader, "LAN_PREFIX", LAN_PREFIX) < 0) {
+        Py_DECREF(reader);
+        return NULL;
+    }
+    return reader;
 }

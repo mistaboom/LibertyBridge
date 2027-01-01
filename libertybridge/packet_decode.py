@@ -19,8 +19,12 @@ class FrameError(ValueError):
     """A fixed category for aggregate diagnostics, never packet contents."""
 
 
-def decode(frame, vlan, down, resolve):
-    """Identify the client and remote peer before looking at any TCP data."""
+def decode(frame, vlan, down, resolve, *, wire_size=None):
+    """Resolve one frame, or an explicitly limited IPv4 attachment copy.
+
+    For a limited copy validate the IP length against the original frame
+    length. No returned payload boundary may extend beyond captured data.
+    """
     size = len(frame)
     if size < 14:
         raise FrameError("short_ethernet")
@@ -50,8 +54,10 @@ def decode(frame, vlan, down, resolve):
         if length < header:
             raise FrameError("invalid_ipv4_length")
         end = offset + length
-        if end > size:
+        if end > (size if wire_size is None else wire_size) or offset + header > size:
             raise FrameError("short_ipv4")
+        if wire_size is not None:
+            end = min(end, size)
         if fragment & 0x3FFF:
             protocol = 0
     elif ethertype == 0x86DD:

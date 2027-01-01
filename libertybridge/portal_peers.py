@@ -4,10 +4,10 @@ import time
 from itertools import islice
 
 from . import portal_settings, traffic
-from .portal import is_lan
+from .portal import PEER_HINT_SECONDS, is_lan
 
 MAX_PEERS = 512
-MAX_AGE = 4
+MAX_AGE = PEER_HINT_SECONDS
 
 
 def record(db, peers):

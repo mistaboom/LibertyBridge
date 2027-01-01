@@ -76,18 +76,31 @@ class Activity:
         return (_EPOCH + timedelta(minutes=self.minute)).isoformat()
 
 
-def activity(db, cfg, minutes):
+def activity(db, cfg, minutes, *, people=None):
     """Aggregate both directions and the last billed minute in the same window."""
     if type(minutes) is not int or not 1 <= minutes <= MAX_MINUTES:
         raise ValueError(f"Expected an interval of 1 to {MAX_MINUTES} minutes")
     now = _minute(cfg)
+    params = [cfg["patrol"], cfg["start"], now - minutes + 1, now]
+    query = """SELECT person,SUM(uploaded),SUM(downloaded),MAX(minute) FROM recent_usage
+               WHERE patrol=? AND cycle=? AND minute BETWEEN ? AND ?"""
     try:
-        rows = db.execute(
-            """SELECT person,SUM(uploaded),SUM(downloaded),MAX(minute) FROM recent_usage
-               WHERE patrol=? AND cycle=? AND minute BETWEEN ? AND ? GROUP BY person""",
-            (cfg["patrol"], cfg["start"], now - minutes + 1, now),
-        )
-        return {person: Activity(up, down, minute) for person, up, down, minute in rows}
+        # Omit unchanged people before grouping. Filter very large selections
+        # after the query so one window scan still fits SQLite's bind limit.
+        if people is not None:
+            people = frozenset(people)
+            if not people:
+                return {}
+            if len(params) + len(people) <= db.getlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER):
+                query += f" AND person IN ({','.join('?' * len(people))})"
+                params.extend(people)
+                people = None
+        rows = db.execute(query + " GROUP BY person", params)
+        return {
+            person: Activity(up, down, minute)
+            for person, up, down, minute in rows
+            if people is None or person in people
+        }
     except sqlite3.Error:
         LOG.warning("Recent usage totals unavailable")
         return {}

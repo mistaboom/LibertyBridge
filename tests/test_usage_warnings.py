@@ -3,6 +3,7 @@
 import sqlite3
 import unittest
 from contextlib import closing
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -252,13 +253,69 @@ class WarningTests(unittest.TestCase):
         self.assertFalse(usage_events.recent(self.db, dict(self.cfg, patrol=2)))
         self.assertFalse(usage_events.recent(self.db, self.cfg, limit=0))
 
+    def test_unseen_burst_survives_minute_boundary_and_review_targets_only_latest(self):
+        self.save(minutes="1")
+        self.cfg["as_of"] += timedelta(seconds=59)
+        recent_usage.record(self.db, self.cfg, {1: (GB, GB)})
+        usage_events.observe(self.db, self.cfg)
+        first = self.pending()["rapid"]
+        self.cfg["as_of"] += timedelta(seconds=2)
+        missed = self.pending()["rapid"]
+        self.assertEqual(missed.activity, first.activity)
+        self.assertEqual(missed.event_id, first.event_id)
+        self.assertIsNotNone(missed.triggered_at)
+
+        # The next poll already exceeds the threshold. Even a two-second-old
+        # review form must not acknowledge the replacement episode.
+        recent_usage.record(self.db, self.cfg, {1: (GB, 2 * GB)})
+        usage_events.observe(self.db, self.cfg)
+        with self.assertRaises(Problem) as stale:
+            self.review(missed)
+        self.assertEqual(stale.exception.status, 409)
+        latest = self.pending()["rapid"]
+        self.assertNotEqual(latest.event_id, first.event_id)
+        recent_usage.record(self.db, self.cfg, {1: (GB, 0)})
+        usage_events.observe(self.db, self.cfg)
+        self.assertEqual(self.pending()["rapid"].used, 4 * GB)
+        self.cfg["as_of"] += timedelta(minutes=1)
+        usage_events.observe(self.db, self.cfg)
+        saved = self.pending()["rapid"]
+        self.assertEqual(saved.activity, latest.activity)
+        self.assertEqual(saved.used, 3 * GB)
+        self.assertEqual(saved.triggered_at, usage_events.recent(self.db, self.cfg)[0].last)
+        self.review(saved)
+        self.assertFalse(self.pending())
+        self.assertEqual(
+            [(e.used, e.status) for e in usage_events.recent(self.db, self.cfg)],
+            [(3 * GB, "reviewed"), (2 * GB, "inactive")],
+        )
+
+    def test_rapid_queue_obeys_cycle_eligibility_settings_and_retention(self):
+        self.cfg["as_of"] = datetime(2026, 1, 1, tzinfo=UTC)
+        recent_usage.record(self.db, self.cfg, {1: (GB, GB)})
+        usage_events.observe(self.db, self.cfg)
+        self.cfg["as_of"] += timedelta(hours=2)
+        self.save(percent="75")
+        self.assertEqual(self.pending()["rapid"].used, 2 * GB)
+        self.db.execute("UPDATE accounts SET status='suspended'")
+        self.assertFalse(self.pending())
+        self.db.execute("UPDATE accounts SET status='active'")
+        with patch.dict(self.cfg, start=self.cfg["end"]):
+            self.assertFalse(self.pending())
+        with patch.dict(self.cfg, as_of=self.cfg["as_of"] + timedelta(days=30)):
+            self.assertFalse(self.pending())
+        self.save(rapid_mode="off")
+        self.save(rapid_mode="on", rapid_gb="2")
+        self.assertFalse(self.pending())
+        self.assertIsNone(self.db.execute("SELECT 1 FROM rapid_inbox").fetchone())
+
     def test_history_keeps_distinct_bursts_and_original_settings(self):
         recent_usage.record(self.db, self.cfg, {1: (2**62, 2**62)})
         usage_events.observe(self.db, self.cfg)
         self.cfg["as_of"] += timedelta(minutes=60)
         usage_events.observe(self.db, self.cfg)
         (initial,) = usage_events.recent(self.db, self.cfg)
-        self.assertEqual((initial.used, initial.minutes, initial.status), (2**63, 60, "inactive"))
+        self.assertEqual((initial.used, initial.minutes, initial.status), (2**63, 60, "pending"))
         recent_usage.record(self.db, self.cfg, {1: (GB, GB)})
         usage_events.observe(self.db, self.cfg)
         self.save(minutes="10", rapid_gb="1.5")
@@ -271,7 +328,7 @@ class WarningTests(unittest.TestCase):
         )
         self.assertEqual(history[0].limit, 1_500_000_000)
         self.assertEqual(history[1].limit, 2 * GB)
-        self.assertEqual(history[2], initial)
+        self.assertEqual(history[2], replace(initial, status="inactive"))
         with patch.object(usage_events, "_MAX_EVENTS", 2):
             usage_events.observe(self.db, self.cfg)
         self.assertEqual(usage_events.recent(self.db, self.cfg), history[:2])
@@ -290,9 +347,58 @@ class WarningTests(unittest.TestCase):
 
 
 class WarningUpgradeTests(unittest.TestCase):
+    def test_v27_restores_latest_eligible_unreviewed_burst_once(self):
+        fresh_state(self)
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            scope = usage_warnings.warning_scope(cfg, 2 * GB)
+            stamp = cfg["as_of"].isoformat()
+            db.execute("DROP TABLE rapid_inbox")
+            db.execute("PRAGMA user_version=27")
+            for uid in range(1, 5):
+                name = f"Example {uid}"
+                db.execute(
+                    "INSERT INTO people(id,name_key,full_name) VALUES(?,?,?)", (uid, name, name)
+                )
+                db.execute(
+                    """INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,status)
+                       VALUES(?,1,?,?,?,?,?,'active')""",
+                    (uid, uid, f"example{uid}", name, name, stamp),
+                )
+                for total in (2 * GB, 3 * GB):
+                    db.execute(
+                        """INSERT INTO usage_events(account,kind,scope,observed,used,threshold,
+                                                   minutes,active,reviewed_at)
+                           VALUES(?,'rapid',?,?,?,?,?,0,?)""",
+                        (
+                            uid,
+                            "previous" if uid == 3 else scope,
+                            stamp,
+                            str(total),
+                            2 * GB,
+                            20 if uid == 4 else 60,
+                            stamp if uid == 2 and total == 3 * GB else None,
+                        ),
+                    )
+        state.init()
+        state.init()
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            self.assertEqual(db.execute("SELECT count(*) FROM rapid_inbox").fetchone()[0], 1)
+            (alert,) = usage_warnings.pending(
+                db, cfg, usage_warnings.active_members(db, cfg), usage_warnings.read(db)
+            )
+            self.assertEqual((alert.account, alert.used, alert.triggered_at), (1, 3 * GB, stamp))
+            self.assertIsNone(alert.activity)
+            usage_warnings.review(
+                db, cfg, "reviewer", {"kind": "rapid", "id": "1", "token": alert.token}
+            )
+            self.assertFalse(db.execute("SELECT 1 FROM rapid_inbox").fetchall())
+            self.assertEqual(db.execute("SELECT count(*) FROM usage_events").fetchone()[0], 8)
+
     def test_upgrade_and_snapshot_keep_settings_without_short_lived_activity(self):
         fresh_state(self)
-        transient = ("recent_usage", "usage_reviews", "usage_events", "outage_polls")
+        transient = ("recent_usage", "usage_reviews", "rapid_inbox", "usage_events", "outage_polls")
         with state.database(write=True) as db:
             for table in (*transient, "usage_warning_settings"):
                 db.execute(f"DROP TABLE {table}")

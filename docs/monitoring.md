@@ -137,7 +137,11 @@ A controller restart can recover unsaved increments from intact counters. A new 
 
 ### Tuning packet inspection
 
-The signed bundle includes a compiled packet reader for Linux amd64 and arm64. The installer selects the matching build. It reads retired packet blocks through temporary, read-only views and reuses matching, validated IPv4 header results within each block. The reader passes every captured egress frame to Python for classification without sampling. Other architectures and source installs without the module use the Python reader. Neither path changes Linux usage counters. See the [isolated comparison](performance.md#architecture-review) and [lab build instructions](lab.md#classifier-load-tests).
+The signed bundle includes a compiled packet reader for Linux amd64 and arm64. The installer selects the matching build. It reads retired packet blocks through temporary, read-only views. Within each block it reuses matching, validated IPv4 headers without options and fixed IPv6 headers followed directly by TCP or UDP. The reader passes every captured egress frame to Python for classification without sampling. Other architectures and source installs without the module use the Python reader. Neither path changes Linux usage counters. See the [isolated comparison](performance.md#architecture-review) and [lab build instructions](lab.md#classifier-load-tests).
+
+On two-port bridges the native reader can limit the extra IPv4 copy for device identification to its first 160 bytes. Forwarded packet inspection still receives the full frame. See the [reader design](architecture-review.md#bound-the-packet-reader) for eligibility and fallback behavior.
+
+After an overload, check that the dropped-copy count stops rising when demand falls. Readers check for queued blocks even when a socket stops waking them. Already missed copies cannot be recovered. Verify forwarding counters and byte totals independently.
 
 Start with the default single reader. Test on isolated ports using the [classifier and worker labs](lab.md#classifier-load-tests). If the packet reader is CPU bound and other cores are available, additional readers can divide the work across clients. Linux directs both directions for a client IP to the same reader, keeping DNS and connection evidence together. A single busy client still uses one reader. The selector divides packet copies among readers without sampling. The forwarding path and usage counters are independent.
 

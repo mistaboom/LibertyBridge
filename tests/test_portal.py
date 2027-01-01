@@ -836,6 +836,73 @@ class PortalTests(PortalCase):
         )
         self.assertEqual(self.row("SELECT requested FROM traffic_state")[0], "monitor")
 
+    def test_missed_rapid_alert_stays_reviewable_alongside_allowance(self):
+        from libertybridge import recent_usage, usage_events
+
+        path = "/admin/inbox"
+        history = "/admin/alerts/history"
+        uid = self.join(self.member)
+        person = self.approve(uid)
+        device = self.session(self.member)["device"]
+        other = self.join(
+            self.browser(), username="second", last_name="Field", typed="Morgan Field"
+        )
+        self.approve(other)
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            db.execute(
+                "UPDATE accounts SET quota_mode='custom',custom_bytes=? WHERE id=?", (10 * GB, uid)
+            )
+            db.execute(
+                "INSERT INTO usage VALUES(?,?,?,?,?)", (person, device, state.now(), GB, 7 * GB)
+            )
+            recent_usage.record(db, cfg, {person: (GB, 2 * GB)})
+            usage_events.observe(db, cfg)
+            # The burst ages out before any administrator opens the Inbox.
+            db.execute("DELETE FROM recent_usage")
+            usage_events.observe(db, cfg)
+
+        def review_form(page, kind):
+            form = page.split(f'name="kind" value="{kind}"', 1)[1].split("</form>", 1)[0]
+            fields = dict(re.findall(r'name="(id|token)" value="([^"]+)"', form))
+            self.assertEqual(fields["id"], str(uid))
+            return dict(kind=kind, **fields)
+
+        page = self.get(self.admin, path).text
+        self.assertIn('Rapid use <span class="tag">1</span>', page)
+        self.assertIn("At alert · ", page)
+        self.assertIn("3.00 GB used", page)
+        self.assertIn("1.00 GB uploaded · 2.00 GB downloaded", page)
+        self.assertIn('id="near-limit"', page)
+        for html in (page, self.get(self.admin, "/dashboard").text):
+            self.assertIn('aria-label="2 pending alerts">2</span>', html)
+        events = self.get(self.admin, history).text
+        self.assertEqual(events.count('data-kind="rapid" data-status="pending"'), 1)
+        self.assertIn('data-kind="near" data-status="pending"', events)
+        self.assertNotIn("MORGAN FIELD", events)
+        self.assertNotIn("pending-count", self.get(self.member, "/dashboard").text)
+        self.get(self.member, history, 403)
+
+        rapid = review_form(page, "rapid")
+        self.post(self.admin, path + "/review", 409, **(rapid | {"id": other}))
+        self.post(self.admin, path + "/review", path + "?saved=1", **rapid)
+        page = self.get(self.admin, path).text
+        self.assertNotIn('id="rapid-use"', page)
+        self.assertIn('aria-label="1 pending alert">1</span>', page)
+        events = self.get(self.admin, history).text
+        self.assertIn('data-kind="rapid" data-status="reviewed"', events)
+        self.assertIn('data-kind="near" data-status="pending"', events)
+        self.post(self.admin, path + "/review", path + "?saved=1", **review_form(page, "near"))
+        self.assertNotIn("pending-count", self.get(self.admin, "/dashboard").text)
+
+        with state.database(write=True) as db:
+            db.execute("UPDATE usage SET downloaded=? WHERE person=?", (9 * GB, person))
+            usage_events.observe(db, state.config(db))
+        page = self.get(self.admin, path).text
+        self.assertIn('id="allowance-reached"', page)
+        self.assertIn('aria-label="1 pending alert">1</span>', page)
+        self.assertIn('data-kind="over" data-status="pending"', self.get(self.admin, history).text)
+
     def test_custom_monitoring_notice_preview_does_not_publish(self):
         from libertybridge import terms
 

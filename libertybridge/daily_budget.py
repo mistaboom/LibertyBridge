@@ -44,17 +44,18 @@ def _period(cfg, row):
     return Period(max(start.isoformat(), row["enabled_at"]), reset, days)
 
 
-def periods(db, cfg):
-    """Fetch opted-in people once per snapshot, regardless of device count."""
+def periods(db, cfg, *, account=None):
+    """Fetch schedules for a full snapshot or one verified captive portal account."""
     # Drive this SQLite join from the small opt-in table. Otherwise the
     # patrol index can lead to a lookup per account even with no budgets.
-    rows = db.execute(
-        """SELECT a.person,b.reset_time,b.zone,b.enabled_at
-           FROM daily_budgets b CROSS JOIN accounts a
-           WHERE a.id=b.account AND a.patrol=? AND a.status='active'""",
-        (cfg["patrol"],),
-    )
-    return {row["person"]: _period(cfg, row) for row in rows}
+    query = """SELECT a.person,b.reset_time,b.zone,b.enabled_at
+               FROM daily_budgets b CROSS JOIN accounts a
+               WHERE a.id=b.account AND a.patrol=? AND a.status='active'"""
+    params = [cfg["patrol"]]
+    if account is not None:
+        query += " AND b.account=?"
+        params.append(account)
+    return {row["person"]: _period(cfg, row) for row in db.execute(query, params)}
 
 
 def remaining(db, cfg, account, schedules):

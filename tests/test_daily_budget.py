@@ -62,6 +62,27 @@ class DailyBudgetTests(unittest.TestCase):
     def allowed(self):
         return set(traffic.allowed(self.db, state.config(self.db), *self.policy))
 
+    def test_single_attachment_budget_matches_full_grant_without_other_schedules(self):
+        self.db.execute("UPDATE accounts SET quota_mode='standard' WHERE id=2")
+        other = self.db.execute("SELECT * FROM accounts WHERE id=2").fetchone()
+        cfg = state.config(self.db)
+        daily_budget.save(self.db, cfg, other, SCHEDULE | {"zone": "Asia/Tokyo"})
+        self.assertEqual(set(daily_budget.periods(self.db, cfg, account=1)), {1})
+
+        def check(peer):
+            return set(traffic.allowed(self.db, cfg, *self.policy, attachment=peer))
+
+        with patch.object(daily_budget, "_period", wraps=daily_budget._period) as period:
+            self.assertEqual(check(PHONE), {PHONE})
+            self.assertEqual(period.call_count, 1)
+            period.reset_mock()
+            self.assertEqual(self.allowed(), {PHONE, LAPTOP, OTHER})
+            self.assertEqual(period.call_count, 2)  # Shared by the phone and laptop.
+        self.record((250, 750))
+        self.assertEqual(check(LAPTOP), set())
+        self.assertEqual(check(OTHER), self.allowed())
+        self.assertEqual(self.allowed(), {OTHER})
+
     def test_controller_withdraws_and_renews_only_in_quota_mode(self):
         self.record((250, 750))
         self.db.execute("UPDATE traffic_state SET capture=unixepoch()")

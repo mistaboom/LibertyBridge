@@ -67,6 +67,7 @@ def backup():
                 "recent_usage",
                 "outage_polls",
                 "usage_reviews",
+                "rapid_inbox",
                 "usage_events",
                 "password_requests",
             ):

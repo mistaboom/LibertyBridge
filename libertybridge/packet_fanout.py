@@ -27,6 +27,29 @@ _OUTGOING = (
 )
 
 
+def lan_headers(sock, prefix):
+    """Limit only the extra IPv4 copy used for inbound device evidence.
+
+    Keep every outgoing frame whole, including local traffic. Check the
+    length before loading the EtherType so even runt frames reach diagnostics.
+    Inline tags and IPv6 extension chains use full copies.
+    """
+    attach(
+        sock,
+        (
+            (0x20, 0, 0, _PACKET_TYPE),
+            (0x15, 1, 0, socket.PACKET_HOST),
+            (0x15, 0, 5, socket.PACKET_OTHERHOST),
+            (0x80, 0, 0, 0),  # LD LEN
+            (0x25, 0, 3, prefix),  # JGT K
+            (0x28, 0, 0, _MAC + 12),  # LD H ABS
+            (0x15, 0, 1, 0x0800),
+            (0x06, 0, 0, prefix),
+            _FULL,
+        ),
+    )
+
+
 def attach(sock, instructions, *, selector=False):
     # sock_fprog contains a native pointer. setsockopt copies the program
     # synchronously while the backing array of sock_filter records is alive.

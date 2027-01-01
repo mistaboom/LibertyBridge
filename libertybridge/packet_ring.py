@@ -10,12 +10,16 @@ import socket
 import struct
 from contextlib import ExitStack, contextmanager
 
-from .packet_fanout import _ATTACH_FILTER as _ATTACH_FILTER, _OUTGOING, attach
+from .packet_fanout import _ATTACH_FILTER as _ATTACH_FILTER, _OUTGOING, attach, lan_headers
 
 try:
-    from ._packet_reader import scan_views as _scan
+    from . import _packet_reader
 except ImportError:
     _scan = None
+    _LAN_PREFIX = 0
+else:
+    _scan = _packet_reader.scan_views
+    _LAN_PREFIX = getattr(_packet_reader, "LAN_PREFIX", 0)
 
 _SOL_PACKET = 263
 _PACKET_VERSION = 10
@@ -34,6 +38,7 @@ _DESCRIPTOR = struct.Struct("=IIII")  # status, count, first frame, block length
 _HEADER = struct.Struct("=IIIIIIH6xI22xB").unpack_from
 _USER = 1
 _VLAN = 1 << 4
+_STATUS = struct.Struct("=I").unpack_from
 
 
 def _outgoing_only(sock):
@@ -93,6 +98,8 @@ def process_ready(rings, visit):
 class PacketRing:
     """Drain a single block at a time so both bridge members get serviced."""
 
+    lan_headers = False
+
     def __init__(self, sock, interface, egress_only, *, ring_mib=DEFAULT_RING_MIB):
         if type(ring_mib) is not int or ring_mib not in RING_SIZES:
             raise ValueError("Expected 2 to 32 MiB per packet ring")
@@ -116,6 +123,41 @@ class PacketRing:
     def close(self):
         self.queue.close()
 
+    def limit_ingress(self, sock):
+        """Opt in only after fanout has started and the native reader supports it."""
+        if self.egress_only or _scan is None or _LAN_PREFIX < 14 + 60 + 60:
+            return
+        try:
+            lan_headers(sock, _LAN_PREFIX)
+        except OSError:
+            logging.getLogger(__name__).warning("Using full LAN attachment copies")
+        else:
+            self.lan_headers = True
+
+    def ready(self):
+        """Check ownership without touching a block's packet data."""
+        return bool(_STATUS(self.queue, self.index * _BLOCK + 8)[0] & _USER)
+
+    def recover(self, *, adjacent=False):
+        """Find the first retired block after a gap, including across a wrap.
+
+        An overrun can leave a kernel-owned slot at the cursor with retired
+        blocks beyond it. Only examine ownership words. Recheck earlier slots
+        before advancing in case the kernel handed them over during the scan.
+        """
+        limit = min(self.blocks, 2) if adjacent else self.blocks
+        for distance in range(1, limit):
+            slot = (self.index + distance) % self.blocks
+            if _STATUS(self.queue, slot * _BLOCK + 8)[0] & _USER:
+                for step in range(distance):
+                    earlier = (self.index + step) % self.blocks
+                    if _STATUS(self.queue, earlier * _BLOCK + 8)[0] & _USER:
+                        slot = earlier
+                        break
+                self.index = slot
+                return True
+        return False
+
     def _release(self, offset):
         struct.pack_into("=I", self.queue, offset + 8, 0)
         self.index = (self.index + 1) % self.blocks
@@ -124,8 +166,7 @@ class PacketRing:
     def borrow_block(self):
         """Pin at most one retired block per port until the merge finishes."""
         offset = self.index * _BLOCK
-        (status,) = struct.unpack_from("=I", self.queue, offset + 8)
-        if not status & _USER:
+        if not self.ready():
             # Keep the second ring in the merge even on a spurious wakeup.
             # An empty descriptor preserves timestamp sorting without reading
             # packet data from, or releasing, a kernel-owned block.
@@ -133,7 +174,8 @@ class PacketRing:
             return
         try:
             with memoryview(self.queue)[offset : offset + _BLOCK].toreadonly() as data:
-                yield self.interface, self.egress_only, data
+                row = self.interface, self.egress_only, data
+                yield (*row, True) if self.lan_headers else row
         finally:
             self._release(offset)
 

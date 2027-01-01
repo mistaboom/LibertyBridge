@@ -1,10 +1,10 @@
 # LibertyBridge
 
-LibertyBridge 0.29.0 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
+LibertyBridge 0.29.1 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
 
 [Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Domain alerts preview](docs/policy-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Stress tests](docs/performance.md) · [Architecture review](docs/architecture-review.md) · [Inline deployment plan](docs/inline.md)
 
-See the [0.29.0 release notes](docs/releases/v0.29.0.md) for daily budgets, more reliable approvals on phones, upstream connectivity graphs and optional outage credits.
+See the [0.29.1 release notes](docs/releases/v0.29.1.md) for rapid-use Inbox recovery, packet inspection improvements and upgrade guidance.
 
 ## Install and update
 

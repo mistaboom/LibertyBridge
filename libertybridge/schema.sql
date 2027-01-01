@@ -190,6 +190,15 @@ CREATE TABLE IF NOT EXISTS usage_events (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS usage_event_active ON usage_events(account,kind) WHERE active=1;
 CREATE INDEX IF NOT EXISTS usage_event_latest ON usage_events(observed);
+-- The latest unreviewed rapid episode survives the rolling minute window.
+-- Deleting the event (expiry, reset or patrol closure) also retires the item.
+-- Older history has a trigger total but no directional split.
+CREATE TABLE IF NOT EXISTS rapid_inbox (
+    account INTEGER PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+    event INTEGER NOT NULL UNIQUE REFERENCES usage_events(id) ON DELETE CASCADE,
+    uploaded INTEGER, downloaded INTEGER, minute INTEGER,
+    last_minute INTEGER NOT NULL
+);
 -- Short-lived per-person minute totals. No device or destination details.
 CREATE TABLE IF NOT EXISTS recent_usage (
     patrol INTEGER NOT NULL, cycle TEXT NOT NULL, minute INTEGER NOT NULL,

@@ -123,6 +123,8 @@ def save(db, operator, form):
         if changed:
             db.execute("DELETE FROM usage_reviews WHERE kind=?", (kind,))
             db.execute("UPDATE usage_events SET active=0 WHERE active=1 AND kind=?", (kind,))
+            if kind == "rapid":
+                db.execute("DELETE FROM rapid_inbox")
     near = f"{percent}%" if percent else "off"
     burst = f"{gb_input(rapid)} GB in {minutes} min" if rapid else "off"
     state.audit(db, operator, f"Changed inbox warnings · allowance {near} · rapid use {burst}")
@@ -141,6 +143,8 @@ class Warning:
     activity: recent_usage.Activity | None = None
     percent: int | None = None
     minutes: int | None = None
+    event_id: int | None = None
+    triggered_at: str | None = None
 
 
 def active_members(db, cfg):
@@ -152,7 +156,11 @@ def active_members(db, cfg):
     )
 
 
-def pending(db, cfg, members, settings, *, people=None):
+def warning_scope(cfg, limit):
+    return f"{cfg['patrol']}|{cfg['start']}|{limit}"
+
+
+def pending(db, cfg, members, settings, *, people=None, live_only=False):
     """Current warnings by account. A review only covers the same condition."""
     active = [
         m
@@ -172,15 +180,18 @@ def pending(db, cfg, members, settings, *, people=None):
     now = int(cfg["as_of"].timestamp())
     warnings = []
 
-    def add(member, kind, used, limit, activity=None):
+    def add(member, kind, used, limit, activity=None, episode=None, *, retained=False):
         uid = member["id"]
-        scope = f"{cfg['patrol']}|{cfg['start']}|{limit}"
+        scope = warning_scope(cfg, limit)
         previous, when = reviews.get((uid, kind), (None, None))
         if scope == previous and (kind != "rapid" or 0 <= now - when < settings.minutes * 60):
             return
         # A stale tab must not acknowledge a different account, allowance, cycle,
         # threshold or repeat burst. Usage itself changes with each poll.
-        key = state.digest(f"{scope}|{uid}|{kind}|{settings.revision}|{when}")
+        identity = f"{scope}|{uid}|{kind}|{settings.revision}|{when}"
+        if episode is not None:
+            identity += f"|{episode['event']}|{episode['observed']}"
+        key = state.digest(identity)
         token = f"{key}.{now}" if kind == "rapid" else key
         warnings.append(
             Warning(
@@ -195,6 +206,8 @@ def pending(db, cfg, members, settings, *, people=None):
                 activity=activity,
                 percent=settings.percent if kind == "near" else None,
                 minutes=settings.minutes if kind == "rapid" else None,
+                event_id=episode["event"] if episode is not None else None,
+                triggered_at=episode["observed"] if retained else None,
             )
         )
 
@@ -213,11 +226,37 @@ def pending(db, cfg, members, settings, *, people=None):
             elif limit and settings.percent and used * 100 >= limit * settings.percent:
                 add(member, "near", used, limit)
     if settings.rapid_bytes:
-        recent = recent_usage.activity(db, cfg, settings.minutes)
+        from . import usage_events
+
+        recent = recent_usage.activity(db, cfg, settings.minutes, people=people)
+        saved = {} if live_only else usage_events.pending_rapid(db, cfg, settings)
         for member in active:
             entry = recent.get(member["person"])
+            episode = saved.get(member["id"])
             if entry and entry.used >= settings.rapid_bytes:
-                add(member, "rapid", entry.used, settings.rapid_bytes, entry)
+                # A new burst may be visible before its first history write.
+                current = episode
+                if episode and (
+                    not episode["active"]
+                    or not usage_events.same_burst(episode, entry, settings.minutes)
+                ):
+                    current = None
+                add(member, "rapid", entry.used, settings.rapid_bytes, entry, current)
+            elif episode:
+                recorded = None
+                if episode["minute"] is not None:
+                    recorded = recent_usage.Activity(
+                        episode["uploaded"], episode["downloaded"], episode["minute"]
+                    )
+                add(
+                    member,
+                    "rapid",
+                    int(episode["used"]),
+                    settings.rapid_bytes,
+                    recorded,
+                    episode,
+                    retained=True,
+                )
     return warnings
 
 
@@ -232,9 +271,9 @@ def review(db, cfg, operator, form):
         (cfg["patrol"], form.get("id")),
     ).fetchone()
     members = [dict(member, balance=state.balance(db, cfg, member))] if member else []
-    warning = next(
-        (w for w in pending(db, cfg, members, settings) if w.kind == form.get("kind")), None
-    )
+    people = (member["person"],) if member else ()
+    current = pending(db, cfg, members, settings, people=people)
+    warning = next((w for w in current if w.kind == form.get("kind")), None)
     stale = "This warning changed or was already reviewed. Refresh the inbox."
     check(warning is not None, stale, 409)
     now = int(cfg["as_of"].timestamp())

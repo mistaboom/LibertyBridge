@@ -20,6 +20,7 @@ from . import classify, domain_names, network, protocols
 from .dns_hints import DnsHints
 from .packet_decode import FrameError, decode
 from .packet_ring import DEFAULT_RING_MIB, PacketRing, process_ready
+from .portal import PEER_HINT_SECONDS
 from .stream_evidence import StreamEvidence
 from .transfers import DatagramDownloads, Download, StreamStart
 
@@ -280,6 +281,9 @@ class Observer(CaptureState):
         self._hints = StreamEvidence(self, _MAX_FLOWS)
         self._sockets = []
         self._rings = {}
+        self._lan_ingress = None
+        self._watch_since = {}
+        self._patrol_since = 0
         if router == interface:
             raise ValueError("Expected different LAN and router interfaces")
         try:
@@ -291,6 +295,8 @@ class Observer(CaptureState):
                 self._sockets.append(sock)
                 if buffered:
                     self._rings[sock] = PacketRing(sock, name, name == router, ring_mib=ring_mib)
+                    if router is not None and name == interface:
+                        self._lan_ingress = sock
                 else:
                     sock.setsockopt(_SOL_PACKET, _PACKET_AUXDATA, 1)
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4 * 1024 * 1024)
@@ -312,6 +318,8 @@ class Observer(CaptureState):
 
     def clear_hints(self):
         """Discard connection evidence and peer hints at a patrol boundary."""
+        self._patrol_since = time.monotonic()
+        self._watch_since.clear()
         self.dns.clear()
         self.events.clear()
         self.sites.clear()
@@ -320,6 +328,15 @@ class Observer(CaptureState):
         self._hints.clear()
         self._peers.clear()
         self.attachments.clear()
+
+    def watch_attachments(self, watched, changed):
+        """A queued packet predating a new registration cannot confirm it."""
+        if watched != self.watch_macs or changed:
+            now = time.monotonic()
+            self._watch_since = {
+                mac: now if mac in changed else self._watch_since.get(mac, now) for mac in watched
+            }
+            self.watch_macs = watched
 
     def download(self, name, evidence):
         if self._policy_match:
@@ -363,7 +380,8 @@ class Observer(CaptureState):
             return
         self._frame(totals, resolve, side, kind, frame, vlan, now)
 
-    def _frame(self, totals, resolve, side, kind, frame, vlan, now, packet=None):
+    def _envelope(self, resolve, side, kind, frame, vlan, now, captured_ns=None, wire_size=None):
+        """Validate the link and IP headers and process any ingress-only evidence."""
         outgoing = kind == socket.PACKET_OUTGOING
         if side == self.interface:
             if not outgoing and kind not in (socket.PACKET_HOST, socket.PACKET_OTHERHOST):
@@ -371,21 +389,14 @@ class Observer(CaptureState):
             down = outgoing
             # NAT reverses the IP on a local HTTP reply. Its Ethernet source
             # still identifies the bridge, so it must never count as a download.
-            # A reused decode already passed this check with the same MACs.
-            if (
-                down
-                and packet is None
-                and self._local_sources
-                and frame[6:12] in self._local_sources
-            ):
+            if down and self._local_sources and frame[6:12] in self._local_sources:
                 return
         elif side == self.router and outgoing:
             down = False
         else:
             return
         try:
-            if packet is None:
-                packet = decode(frame, vlan, down, resolve)
+            packet = decode(frame, vlan, down, resolve, wire_size=wire_size)
         except FrameError as error:
             self._reject(str(error), side, kind, frame, vlan)
             return
@@ -397,8 +408,19 @@ class Observer(CaptureState):
             return
         if packet is None:
             return
-        endpoints, length, protocol, start, end = packet
+        endpoints, _, protocol, start, end = packet
         device, peer = endpoints.device, endpoints.peer
+        if captured_ns is not None and (endpoints.portal or device[1] in self.watch_macs):
+            # A recovered block may be much older than the current poll.
+            # Return no reusable result: the next matching copy may be fresh.
+            age = time.time_ns() - captured_ns
+            if not 0 <= age <= PEER_HINT_SECONDS * 1_000_000_000:
+                return
+            # Compare in the clock used for peer expiry. A wall clock step
+            # backwards must not silence fresh hints until it catches up.
+            now -= age / 1_000_000_000
+            if now < self._patrol_since or now < self._watch_since.get(device[1], 0):
+                return
         # A client without a browser must be visible even if the forwarding
         # gate drops its first attempt. Never account ingress as forwarded bytes.
         if not outgoing and device[1] in self.watch_macs and len(peer) == 4:
@@ -416,6 +438,18 @@ class Observer(CaptureState):
             # A repeat of this validated ingress envelope can only add
             # the same attachment to the set. Portal flows returned above.
             return True
+        return packet
+
+    def _frame(self, totals, resolve, side, kind, frame, vlan, now, packet=None):
+        # A repeated envelope has identical addresses, direction, protocol,
+        # offsets and bounds. The transport header and payload are always new.
+        if packet is None:
+            packet = self._envelope(resolve, side, kind, frame, vlan, now)
+            if packet is None or packet is True:
+                return packet
+        down = side == self.interface and kind == socket.PACKET_OUTGOING
+        endpoints, length, protocol, start, end = packet
+        device, peer = endpoints.device, endpoints.peer
         # Observe local DNS before excluding onboard bytes. With a two-port
         # bridge only the forwarded client leg of a routed exchange qualifies.
         server = start if down else start + 2
@@ -490,9 +524,41 @@ class Observer(CaptureState):
             raise ValueError("Billing requires timestamped packet rings")
         return self._poll(networks, timeout, split=True, wake=wake)
 
+    def _ready(self, inputs, wake, remaining, previous):
+        # After an overrun, a socket can stop signalling readability with
+        # retired blocks still at the cursor. Check both ports before sleeping,
+        # keeping their merge order and the supervisor's priority on every pass.
+        if self._rings:
+            # Once per poll, check the whole ring. Between blocks only look
+            # one slot ahead on a port we just drained, never scan an idle
+            # port in a tight loop while its peer is busy.
+            queued = []
+            for sock, ring in self._rings.items():
+                if ring.ready() or (
+                    (previous is None or sock in previous)
+                    and ring.recover(adjacent=previous is not None)
+                ):
+                    queued.append(sock)
+            if queued:
+                if wake is not None and select.select([wake], [], [], 0)[0]:
+                    return [wake]
+                return queued
+        ready = select.select(inputs, [], [], max(0, remaining))[0]
+        if self._rings and wake not in ready:
+            for sock in ready:
+                ring = self._rings[sock]
+                if not ring.ready():
+                    ring.recover()
+        return ready
+
     def _poll(self, networks, timeout, *, split, wake=None):
         if not math.isfinite(timeout) or timeout < 0:
             raise ValueError("Expected a finite nonnegative timeout")
+        # The parent enables fanout after forking. Only the owning reader
+        # can replace its LAN filter once that setup is complete.
+        if self._lan_ingress is not None:
+            self._rings[self._lan_ingress].limit_ingress(self._lan_ingress)
+            self._lan_ingress = None
         self.attachments.clear()
         self._starts.clear()
         resolve = _resolver(networks, self.portal, self.local_macs)
@@ -517,8 +583,21 @@ class Observer(CaptureState):
             queries, responses, answers = self.dns.queries, self.dns.responses, self.dns.matches
             dns_bytes = self.dns.matched_bytes
 
-        def visit(side, kind, frame, vlan, seconds, nanos, packet=None):
+        def visit(side, kind, frame, vlan, seconds, nanos, packet=None, wire_size=None):
             nonlocal active, minute
+            if self.router and kind != socket.PACKET_OUTGOING:
+                # In two-port mode ingress contributes only attachment evidence.
+                # It must never set the timestamp of a newer egress estimate.
+                return self._envelope(
+                    resolve,
+                    side,
+                    kind,
+                    frame,
+                    vlan,
+                    time.monotonic(),
+                    seconds * 1_000_000_000 + nanos,
+                    wire_size,
+                )
             if split and seconds // 60 != minute:
                 finish()
                 minute = seconds // 60
@@ -539,14 +618,13 @@ class Observer(CaptureState):
 
         deadline = time.monotonic() + timeout
         inputs = self._sockets if wake is None else [*self._sockets, wake]
-        first = timeout > 0
+        ready = None
         while True:
             remaining = deadline - time.monotonic()
-            if not first and remaining <= 0:
+            if remaining <= 0 and (ready is not None or timeout == 0):
                 break
             # Even a reader delayed by scheduling must check its sockets.
-            first = False
-            ready = select.select(inputs, [], [], max(0, remaining))[0]
+            ready = self._ready(inputs, wake, remaining, ready)
             if wake is not None and wake in ready:
                 break
             if self._rings:

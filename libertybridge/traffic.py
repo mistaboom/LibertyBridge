@@ -456,7 +456,7 @@ def allowed(db, cfg, networks, bypass, *, attachment=None):
     require_hardware = hardware_required(db)
     balances = {}
     links = bindings(db, cfg, networks, bypass, attachment=attachment)
-    schedules = daily_budget.periods(db, cfg) if links else {}
+    schedules = None
     for link, (_, account) in links.items():
         if require_hardware and local_address(link[1]):
             continue
@@ -465,6 +465,11 @@ def allowed(db, cfg, networks, bypass, *, attachment=None):
             yield link
             continue
         if person not in balances:
+            if schedules is None:
+                # A captive check resolves one verified link. Controller sweeps
+                # share one schedule query across all limited accounts.
+                selected = account["account"] if attachment is not None else None
+                schedules = daily_budget.periods(db, cfg, account=selected)
             balances[person] = daily_budget.remaining(db, cfg, account, schedules)
         if balances[person] is not None and balances[person] > 0:
             yield link

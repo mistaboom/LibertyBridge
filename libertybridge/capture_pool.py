@@ -65,7 +65,7 @@ def _serve(pipe, source, index):
             pending, attachments, complete = (), set(), True
         if configured is not None:
             index.refresh(configured)
-        source.watch_macs = watched
+        source.watch_attachments(watched, changed)
         source._samples_left = max(0, samples - source._frame_samples.total())
         # Require a real socket poll, even after a slow policy refresh.
         intervals = source.poll_billing(networks, max(0.01, deadline - time.monotonic()))

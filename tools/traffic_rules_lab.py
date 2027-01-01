@@ -54,20 +54,22 @@ def configure(lab):
                 lab.ip(name, "addr", "add", addr(tag, 6, ident) + "/64", "dev", port, "nodad")
 
 
-def probe(lab, tag, version, ident, expected):
+def probe(lab, tag, version, ident, expected, *, payload=56):
     remote = addr(tag, version, ident)
-    result = run(*lab.nodes["lan"], "ping", "-q", "-n", "-c1", "-W0.15", remote, check=False)
+    result = run(
+        *lab.nodes["lan"], "ping", "-q", "-n", "-c1", "-W0.15", f"-s{payload}", remote, check=False
+    )
     if result.returncode != int(not expected):
         raise RuntimeError(
             f"tag {tag}, {remote}, expected {expected}, ping returned {result.returncode}"
         )
 
 
-def check(lab, permitted):
+def check(lab, permitted, *, payload=56):
     for version in (4, 6):
         for tag in TAGS:
-            probe(lab, tag, version, 2, True)
-            probe(lab, tag, version, 3, (tag, version) in permitted)
+            probe(lab, tag, version, 2, True, payload=payload)
+            probe(lab, tag, version, 3, (tag, version) in permitted, payload=payload)
 
 
 def check_fanout(lab, networks, pairs):
@@ -80,14 +82,20 @@ def check_fanout(lab, networks, pairs):
             source.watch_macs = {MAC}
             sources.append(source)
         fanout.start()
-        check(lab, pairs)
+        # Let each reader install its LAN filter, then exercise both directions
+        # with frames longer than the attachment prefix.
+        for source in sources:
+            source.poll(tuple(networks), 0)
+        payload = 1400
+        check(lab, pairs, payload=payload)
         for position, source in enumerate(sources):
             expected = {}
             for tag, version in pairs:
                 address = ip_address(addr(tag, version, 1))
                 if (int(address) & 0xFFFFFFFF) % len(sources) != position:
                     continue
-                size, label = (84, "proto_icmp") if version == 4 else (104, "proto_icmpv6")
+                size = payload + (28 if version == 4 else 48)
+                label = "proto_icmp" if version == 4 else "proto_icmpv6"
                 expected[tag, MAC, str(address), label] = (size, size)
             if source.poll(tuple(networks), 0.12) != expected or source.drops:
                 raise RuntimeError("Unexpected per-reader inspection coverage")
@@ -323,8 +331,9 @@ def test(lab):
     observer = Observer("lan", router="router", buffered=True)
     try:
         observer.watch_macs = {MAC}
+        observer.poll(tuple(networks), 0)
         for tag in (0, 2):
-            probe(lab, tag, 4, 3, False)
+            probe(lab, tag, 4, 3, False, payload=1400)
         totals = observer.poll(tuple(networks), 0.1)
         expected = {(tag, MAC, addr(tag, 4, 1)) for tag in (0, 2)}
         if totals or observer.drops or observer.attachments != expected:

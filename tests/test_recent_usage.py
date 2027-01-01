@@ -335,11 +335,66 @@ class RecentUsageTests(MeterCase):
         history = usage_events.recent(self.db, self.at(60))
         self.assertEqual(
             [(e.kind, e.status, e.used) for e in history],
-            [("over", "pending", 3 * gb), ("rapid", "inactive", 2 * gb)],
+            [("over", "pending", 3 * gb), ("rapid", "pending", 2 * gb)],
+        )
+        self.assertEqual(
+            self.db.execute("SELECT active FROM usage_events WHERE kind='rapid'").fetchone()[0], 0
         )
         snapshot = Snapshot("a", self.start, {DEVICE: (0, 5 * gb)})
         kernel_meter.commit(self.db, self.at(60, seconds=3), (snapshot,), *self.policy)
         self.assertEqual(self.db.execute("SELECT count(*) FROM usage_events").fetchone()[0], 3)
+
+    def test_scoped_activity_matches_full_window_and_respects_sqlite_limits(self):
+        cfg = self.at(1440)
+        recent_usage.record(self.db, self.at(1), {1: (3, 1), 2: (8, 2)})
+        recent_usage.record(self.db, cfg, {1: (2, 5)})
+        all_activity = recent_usage.activity(self.db, cfg, 1440)
+        self.assertEqual(set(all_activity), {1, 2})
+        self.assertEqual(recent_usage.activity(self.db, cfg, 1440, people=()), {})
+        self.assertEqual(
+            recent_usage.activity(self.db, cfg, 1440, people=[1, 1]), {1: all_activity[1]}
+        )
+        self.assertEqual(recent_usage.activity(self.db, cfg, 1439, people={2}), {})
+        limit = sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER
+        previous = self.db.setlimit(limit, 5)
+        try:
+            self.assertEqual(
+                recent_usage.activity(self.db, cfg, 1440, people={2, 3}), {2: all_activity[2]}
+            )
+        finally:
+            self.db.setlimit(limit, previous)
+
+    def test_controller_scopes_rapid_checks_until_the_next_full_sweep(self):
+        self.poll(0, {})
+        readings = {DEVICE: (billing.GB, billing.GB)}
+        with patch.object(recent_usage, "activity", wraps=recent_usage.activity) as activity:
+            self.poll(3, readings)
+            self.assertEqual(set(activity.call_args.kwargs["people"]), {1})
+            self.poll(60, readings)
+            self.assertIsNone(activity.call_args.kwargs["people"])
+
+    def test_broad_meter_update_preserves_unchanged_warnings_until_sweep(self):
+        self.db.execute("INSERT INTO people(id,name_key,full_name) VALUES(3,'lee lab','Lee Lab')")
+        self.db.execute(
+            """INSERT INTO accounts(id,patrol,person,username,full_name,name_key,created,status)
+               VALUES(3,1,3,'lee','Lee Lab','lee lab',?,'active')""",
+            (self.cfg["start"],),
+        )
+        recent_usage.record(self.db, self.cfg, {i: (billing.GB, billing.GB) for i in (1, 2, 3)})
+
+        def active():
+            return {
+                row[0] for row in self.db.execute("SELECT account FROM usage_events WHERE active")
+            }
+
+        usage_events.observe(self.db, self.cfg, {1, 2})
+        self.assertEqual(active(), {1, 2})
+        usage_events.observe(self.db, self.cfg)
+        self.assertEqual(active(), {1, 2, 3})
+        usage_events.observe(self.db, self.at(60), {1, 2})
+        self.assertEqual(active(), {3})
+        usage_events.observe(self.db, self.at(60))
+        self.assertEqual(active(), set())
 
     def test_history_failure_never_discards_a_billed_interval(self):
         kernel_meter.commit(self.db, self.cfg, (Snapshot("a", self.start, {}),), *self.policy)

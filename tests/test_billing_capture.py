@@ -51,7 +51,9 @@ def capture(lan, router):
         source = observe.Observer("lan", portal_ip="10.0.0.1", router="router")
     for sock, side, data in zip(source._sockets, ("lan", "router"), (lan, router)):
         sock.getsockopt.return_value = bytes(8)
-        source._rings[sock] = block(side, data)
+        ring = block(side, data)
+        ring.blocks = 1
+        source._rings[sock] = ring
     with patch.object(observe.time, "monotonic", return_value=1) as clock:
 
         def ready(*_):
@@ -65,6 +67,142 @@ def capture(lan, router):
 def frame(attachment, down, extra=0):
     vlan, mac, address = attachment
     return packet(vlan=vlan, mac=mac, client=address, reply=down, data=bytes(extra))[0]
+
+
+class RingRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        with patch.object(observe.socket, "socket", side_effect=lambda *_: MagicMock()):
+            self.source = observe.Observer("lan", portal_ip="10.0.0.1", router="router")
+        self.addCleanup(self.source.close)
+        self.addCleanup(self.source._rings.clear)
+        for sock in self.source._sockets:
+            sock.getsockopt.return_value = bytes(8)
+
+    def install(self, name, sock, down):
+        # Simulate an overrun at the end of the ring with two retired blocks
+        # spanning the wrap. The middle block is still owned by the kernel.
+        first = block(name, [(61, 0, frame(DEVICE, down))])
+        last = block(name, [(59, 0, frame(DEVICE, down))])
+        first.queue.extend(bytes(len(first.queue)) + last.queue)
+        first.index, first.blocks = 2, 3
+        self.source._rings[sock] = first
+        return first
+
+    def test_retired_blocks_drain_without_socket_notification(self):
+        lan, router = self.source._sockets
+        rings = self.install("lan", lan, True), self.install("router", router, False)
+        lan.getsockopt.return_value = struct.pack("=II", 9, 5)
+        with patch.object(observe.time, "monotonic", return_value=1) as clock:
+
+            def idle(*_):
+                clock.return_value = 3
+                return [], [], []
+
+            with patch.object(observe.select, "select", side_effect=idle) as wait:
+                batches = self.source.poll_billing((), 1)
+                wait.assert_called_once()
+        self.assertEqual([b.stamp.minute for b in batches], [0, 1])
+        for batch in batches:
+            self.assertEqual(list(batch.readings.values()), [[40, 40]])
+        self.assertEqual((self.source.packets, self.source.drops), (4, 5))
+        for ring in rings:
+            self.assertEqual(ring.index, 1)
+            self.assertFalse(ring.ready())
+
+    def test_supervisor_interrupt_preserves_backlog(self):
+        sock = self.source._sockets[0]
+        ring = self.install("lan", sock, True)
+        wake = object()
+        with patch.object(observe.select, "select", return_value=([wake], [], [])) as wait:
+            self.assertEqual(self.source.poll_billing((), 30, wake=wake), ())
+            wait.assert_called_once_with([wake], [], [], 0)
+        self.assertEqual(self.source.packets, 0)
+        self.assertTrue(ring.ready())
+
+    def test_overrun_gap_and_wrap_leave_kernel_blocks_untouched(self):
+        sock = self.source._sockets[0]
+        ring = self.install("lan", sock, True)
+        ring.index = 1
+        offset = len(ring.queue) // 3
+        inactive = bytes(ring.queue[offset : 2 * offset])
+        with patch.object(observe.select, "select", return_value=([], [], [])):
+            self.source.poll_billing((), 0.01)
+        self.assertEqual(self.source.packets, 2)
+        self.assertEqual(ring.index, 1)
+        self.assertFalse(ring.ready())
+        self.assertEqual(ring.queue[offset : 2 * offset], inactive)
+
+    def test_signalled_gap_after_wait_resumes_at_first_owned_block(self):
+        sock = self.source._sockets[0]
+        ring = self.install("lan", sock, True)
+        ring.index = 1
+        with patch.object(observe.select, "select", return_value=([sock], [], [])):
+            self.assertEqual(self.source._ready([sock], None, 1, []), [sock])
+        self.assertEqual(ring.index, 2)
+        self.assertTrue(ring.ready())
+
+    def test_second_gap_while_other_port_stays_busy(self):
+        lan, router = self.source._sockets
+        first = self.install("lan", lan, True)
+        second = self.install("router", router, False)
+        first.index = 1
+        with patch.object(observe.select, "select") as wait:
+            self.assertEqual(
+                self.source._ready([lan, router], None, 1, [lan, router]), [lan, router]
+            )
+            wait.assert_not_called()
+        self.assertEqual((first.index, second.index), (2, 2))
+
+    def test_old_ingress_cannot_refresh_identity_or_hide_a_fresh_copy(self):
+        sock = self.source._sockets[0]
+        tagged = dict(vlan=DEVICE[0], mac=DEVICE[1], client=DEVICE[2])
+        portal = packet(remote="10.0.0.1", **tagged)[0]
+        internet = packet(**tagged)[0]
+        watched = frozenset({DEVICE[1]})
+        with patch.object(observe.time, "monotonic", return_value=120):
+            self.source.watch_attachments(watched, watched)
+
+        def deliver(frames, wall=121, monotonic=121):
+            ring = block("lan", frames)
+            ring.blocks = 1
+            offset = 64
+            for _ in frames:
+                ring.queue[offset + 58] = socket.PACKET_OTHERHOST
+                offset += struct.unpack_from("=I", ring.queue, offset)[0]
+            self.source._rings[sock] = ring
+            with (
+                patch.object(observe.time, "time_ns", return_value=wall * 1_000_000_000),
+                patch.object(observe.time, "monotonic", return_value=monotonic) as clock,
+                patch.object(observe.select, "select") as wait,
+            ):
+
+                def idle(*_):
+                    clock.return_value += 1
+                    return [], [], []
+
+                wait.side_effect = idle
+                self.source.poll_billing((), 0.001)
+
+        deliver([(56, 0, portal), (119, 0, internet), (123, 0, internet)])
+        self.assertFalse(self.source.attachments)
+        self.assertFalse(self.source.peers())
+        deliver([(119, 0, internet), (120, 1, internet), (120, 2, portal)])
+        self.assertEqual(self.source.attachments, {DEVICE})
+        with patch.object(observe.time, "monotonic", return_value=121):
+            self.assertTrue(self.source.peers(max_age=4))
+            self.assertFalse(self.source.peers(max_age=0.5))
+        # A patrol reset followed by a backwards clock correction must
+        # reject queued evidence yet still admit new traffic.
+        with patch.object(observe.time, "monotonic", return_value=122):
+            self.source.clear_hints()
+        deliver([(58, 0, portal)], wall=60, monotonic=123)
+        self.assertFalse(self.source.attachments)
+        self.assertFalse(self.source.peer_snapshot())
+        deliver([(60, 0, portal)], wall=60, monotonic=123)
+        self.assertEqual(self.source.attachments, {DEVICE})
+        with patch.object(observe.time, "monotonic", return_value=124):
+            self.assertTrue(self.source.peers(max_age=4))
+        self.assertEqual(self.source.packets, 0)
 
 
 class CaptureBillingTests(unittest.TestCase):

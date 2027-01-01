@@ -19,7 +19,7 @@ from .ipconfig import IPConfig
 from .terms import DEFAULT_TERMS
 
 HERE = Path(__file__).resolve().parent
-SCHEMA_VERSION = 27
+SCHEMA_VERSION = 28
 
 
 def now():
@@ -295,6 +295,12 @@ def init():
                     "CHECK(unassigned_down IN (0,1))"
                 )
             db.execute("PRAGMA user_version=27")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 28:
+            from . import usage_events
+
+            if db.execute("SELECT 1 FROM usage_events WHERE kind='rapid' LIMIT 1").fetchone():
+                usage_events.restore_rapid(db, config(db))
+            db.execute("PRAGMA user_version=28")
         if legacy:
             from .patrols import migrate_archives
 

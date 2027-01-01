@@ -33,7 +33,7 @@
   {% set rapid = warning_forms['rapid-use'] %}
   {% set summary = rapid.rapid_gb ~ ' GB in ' ~ rapid.minutes ~ ' min' if rapid.rapid_gb else 'Rapid use off' %}
   {% call(form) warning_card('rapid-use', 'Rapid use', summary) %}
-    <p>Alert when an account reaches the threshold within the time window. Uploads and downloads count across all devices, even on unlimited accounts.</p>
+    <p>Alert when an account reaches the threshold within the time window. Uploads and downloads count across all devices, even on unlimited accounts. The latest unreviewed burst stays in the Inbox after the window ends.</p>
     <div class="grid stats">
       {{toggle('Rapid use alerts', 'rapid_mode', form.rapid_mode, 'rapid-help')}}
       <label>Data threshold (GB)

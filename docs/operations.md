@@ -89,7 +89,7 @@ Expand a card to see individual items and their actions. You can keep several ca
 - **Check internet controls** keeps the fault and **Check bridge** shortcut visible. Expand the card for the last reports from the meter and controller. The fault clears when the workers confirm a healthy state.
 - **Account approvals** previews the five oldest applicants. Select **Review requests** for the [full queue](#reviewing-accounts) even when the card is closed. Account alerts show the full name, username and account number when available. **View account** opens the registration.
 - Expand **Password reset requests** to issue a setup code or dismiss a request. **Device conflicts** and **Domain alerts** keep the **Review network** and **View alert history** shortcuts visible even when closed.
-- **Rapid use** shows the threshold, time window, total, upload and download split, and last recorded minute. **Near limit** and **Allowance reached** show the balance or overage and next reset. Rapid use can appear alongside either allowance warning for the same account.
+- **Rapid use** shows the threshold, window and total. When available, it also shows the upload and download split and the last recorded minute. **Near limit** and **Allowance reached** show the balance or overage and next reset. Rapid use can appear alongside either allowance warning for the same account.
 
 **Monitor only** records usage while allowing internet access without sign-in. LibertyBridge does not enforce allowances in this mode. A historical unsupported frame count stays visible under **Live traffic this cycle**. Older versions did not record the last report time. New unsupported copies trigger a five-minute advisory there. See [monitoring](monitoring.md) for the distinction between service estimates and forwarded byte counts.
 
@@ -149,13 +149,15 @@ Open **Alerts → Usage alerts** or expand a usage warning in **Inbox** and sele
 
 The rapid-use window includes the current UTC minute and the preceding whole minutes. Bytes enter the window when the bridge records a counter reading. For example, the 60-minute setting at 12:15 includes readings from 11:16 through the current part of 12:15. Minute totals start at upgrade and cannot be reconstructed from hourly history. The bridge keeps up to 24 hours of these totals without device or destination details. Sample accounts, infrastructure and unassigned traffic do not generate personal warnings.
 
+The Inbox keeps the latest unreviewed rapid-use alert for each eligible account in the current patrol and billing cycle. While the threshold is met, the Inbox shows the rolling total. After the burst ends, **At alert** shows the time and amount when the meter first detected it. A new burst replaces that account’s pending rapid-use item. The previous entry stays in Alert history. Changing the rapid threshold or window, disabling the rule or reaching the history retention limit clears the saved alert.
+
 **Mark reviewed** clears that account's warning for everyone. A rapid-use warning can return after one configured window if use is still high. Allowance reviews apply to the current allowance and billing cycle. Changing a threshold rechecks the affected warnings. A review leaves other accounts and other kinds of warnings visible. Review actions appear in **System → Status → Logs**. Patrol closure and usage reset clear the short-lived totals, reviews and alert history. Snapshots omit these records and preserve the warning settings.
 
 #### Alert history
 
 Open [Alerts → Alert history](alert-history-preview.png) to see the latest 250 alerts for the current patrol, newest observations first. Search by account, domain or policy. Filter by alert type or review status. Select **Show all** to clear the filters. Without JavaScript, the same entries appear in order and you can use the browser’s Find command. Select **Review in Inbox** to act on an outstanding alert.
 
-Domain entries show the matching policies, download evidence and any review notes. Usage entries show the amount and threshold when the warning first appeared. Ongoing usage does not create a new entry on each reading. Reaching an allowance creates a separate alert from nearing it. **No longer active** means the condition cleared or changed without a review. A reviewed entry keeps the administrator’s username and review time.
+Domain entries show the matching policies, download evidence and any review notes. Usage entries show the amount and threshold when the warning first appeared. Ongoing usage does not create a new entry on each reading. Reaching an allowance creates a separate alert from nearing it. **No longer active** means an unreviewed alert no longer applies or was superseded. A pending rapid-use alert can remain reviewable after traffic slows. A reviewed entry keeps the administrator’s username and review time.
 
 The appliance retains up to 20,000 domain groups and 20,000 usage alerts for up to 30 days. Closing the patrol or resetting usage clears both histories. The list is shared by administrators only.
 
@@ -315,6 +317,8 @@ Schema 16 preserves verified links, existing usage, signatures, and settings. In
 **Schema 26** adds [daily budgets](#daily-budgeting) shared across a crew account's devices. Existing accounts keep their current allowance with no daily cap until they opt in.
 
 **Schema 27** adds [outage credit settings](monitoring.md#choosing-an-outage-credit-mode) and a separate record of applied credits. An upgrade starts in **Observation only**. Earlier comparisons lack the unassigned download check and cannot change balances. Upgrade the portal, controller and observer together. Check the confirmed internet mode and the credit setting after the update.
+
+**Schema 28** restores the most recent unreviewed rapid-use alert per active account when it matches the current patrol, billing cycle, threshold, window and history retention limits. Earlier history contains only the trigger total and time. The upgrade preserves earlier reviews and allowance settings. Upgrade the portal and workers together.
 
 For a portal-only update on a configured workstation, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 

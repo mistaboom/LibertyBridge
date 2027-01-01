@@ -427,7 +427,8 @@ def _usage(db, cfg, members):
             title = "Rapid use"
             summary = f"{gb_input(settings.rapid_bytes)} GB in {interval}"
             message = (
-                f"Uploads and downloads across all devices in the last {interval}. "
+                f"Current bursts show uploads and downloads across all devices in the last {interval}. "
+                "Ended bursts show the total when the alert first appeared. "
                 f"Review clears this warning for all administrators for {interval}."
             )
             rows.sort(key=lambda w: -w.used)

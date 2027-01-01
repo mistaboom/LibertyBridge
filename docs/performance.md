@@ -1,5 +1,42 @@
 # LibertyBridge capacity tests
 
+## Three-guest inspection tests · 1 January 2027 UTC
+
+The [trial data](benchmarks/inspection-virtual.csv) compares 0.29.0 (`ef0cb93`) with the inspection changes in 0.29.1. **10 Gbit/s with complete delivery and inspection failed.** A passing run requires at least 99% of the requested IP rate in each direction, all sequence numbers received exactly once in order, exact directional byte counts in both the usage ledger and the inspector, expected labels, and zero new capture drops, unsupported frames, worker faults or accounting gaps. The receiver rate uses the longer of the transmit and receive times.
+
+Three Debian 13 guests used separate cores on a Xeon E5-2660 v3 host. The two endpoints had eight virtual CPUs each and the bridge had 16. Only isolated virtual ports carried load. The bridge ran in Monitor only with eight spread readers and 32 MiB per port per reader. The test used larger virtual queues and receive buffers and disabled transmit steering on the endpoints. These are lab settings. No physical port capacity or appliance default follows from them.
+
+Each of 16 client IPs carried eight advancing media streams and eight opaque UDP streams. Client addresses distributed evenly across the readers. The sender batched datagrams and the receiver tracked every sequence number. The bridge used the regular forwarding counters and a monitor probe that summed packets and labels before database reconciliation. The test permits the first two packets per media stream to await confirmation. Reconciliation can still leave bytes unattributed. The three-guest test used synthetic traffic and no registered accounts.
+
+| Demand | Traffic | Duration | Result |
+| --- | --- | ---: | --- |
+| 1 Gbit/s | One client, 1,500-byte packets | 10 s each way | Passed |
+| 1 Gbit/s | 16 clients, 288-byte packets | 10 s each way | Passed |
+| 2.5 Gbit/s each way | Simultaneous, 1,500-byte packets | 20 s | Passed |
+| 5 Gbit/s each way | Simultaneous, 1,500-byte packets | 8 s | Failed in both directions |
+| 5 Gbit/s | 1,500-byte packets | 30 s each way | Passed |
+| 6 Gbit/s | 1,500-byte packets | 20 s then 60 s each way | Passed all four trials |
+| 7 Gbit/s | 1,500-byte packets | 9 s then 30 s each way | Both short trials passed. Both longer trials lost packets |
+| 8 and 10 Gbit/s | 1,500-byte packets | 10 s and 8 s each way | Failed |
+
+The two 60-second runs delivered and inspected 30 million packets per direction, with 45 GB per direction in the ledger. The two 10 Gbit/s forwarding controls delivered all datagrams with exact ledger totals when inspection was stopped. The endpoints alone also delivered all datagrams. With full packet copies enabled and blocks immediately returned without classification, the endpoints already lost 540,451 upload packets and 23,337 download packets. Controls cannot qualify as inspection passes.
+
+At 10 Gbit/s with inspection, the receiver averaged 7.60 Gbit/s up and 7.94 Gbit/s down in separate runs. The equivalent 0.29.0 runs delivered 7.23 and 7.46 Gbit/s. Short runs vary with VM scheduling. Forwarding counters measure traffic at the Linux accounting hook. Loss before that point can reduce the ledger relative to the sender, while packets lost later can already be counted. In the 30-second 7 Gbit/s upload the ledger matched the sender even though the receiver missed 42,883 packets. The CSV reports each component independently. The ledger column in a failed run describes that difference from offered load.
+
+An earlier six-reader 0.29.0 overload left one reader stalled. When the lab reduced demand to 300 Mbit/s, all 100,000 packets arrived and all bytes were counted, but only 83,328 packets were inspected. With the [recovery changes](architecture-review.md#bound-the-packet-reader), the 1 Gbit/s trials immediately after 10 Gbit/s overload delivered and inspected all 500,000 packets per direction without restarting the readers.
+
+During the 5 Gbit/s test window all 144 fresh HTTPS requests from the bridge guest to its crew sign-in page succeeded. Median duration was 33 ms and the 95th percentile was 53 ms. These requests include TLS and exclude browser rendering and the external network.
+
+The repository's [classifier load test](lab.md#classifier-load-tests) used isolated quota rules, eight clients, eight readers, pooled receivers and five-second targets. In this test the endpoints and forwarding path shared the bridge VM. It passed 1 Gbit/s simultaneously each way and 2.5 Gbit/s separately each way. At targets of 5 and 10 Gbit/s the senders reached only 3.74–3.86 Gbit/s. The monitor inspected every forwarded byte. At the 10 Gbit/s download target the receiver missed 1,414 datagrams. These are separate tests from the three-guest comparison.
+
+In a separate [worker test](lab.md) a live observer restart and a controller restart preserved byte totals. A classifier run captured 360,000 packets with no lost copies and reconciled 103,680,000 bytes, with 98.65% of the expected RTP bytes credited as media. Both [accounting stress tests](lab.md#sustained-accounting-and-storage) committed 120 simulated five-second checkpoints for 140 users and 280 devices over 28 days of history. Each verified 750 GB and zero missed intervals. These tests exercise the accounting and permission paths independently of network throughput.
+
+### CPU costs outside the forwarding path
+
+In a development-host comparison with 140 users, 280 devices, 188,160 hourly rows and 201,600 minute rows, median CPU time for a single portal permission check fell from 0.630 to 0.169 ms. Checking rapid usage warnings after one person's usage changed fell from 2.908 to 0.765 ms for an hour and from 75.660 to 15.611 ms for a day. Whole-crew sweep times stayed within 4% of baseline.
+
+An in-memory comparison isolated the IPv6 cache change with the same Python classifiers, before the LAN prefix optimization. Median CPU per 1,500-byte IPv6 packet fell from 3.59 to 2.47 µs down and from 5.38 to 2.67 µs up. IPv4 timings were within 2%. These measurements used repeated fixed headers with alternating RTP and opaque UDP. They exclude kernel forwarding, capture and the database.
+
 ## 0.28.1 inspection and receiver tests · 31 December 2026 UTC
 
 The [trial data](benchmarks/inspection-0.28.1.json) includes failures. The [lab](lab.md) used the same i5-13500 with a private virtual network and isolated quota rules. Synthetic senders, receivers, kernel forwarding and the readers shared a seven-CPU quota on eight eligible processors. The lab counted every forwarded IP byte. A strict pass also requires at least 99% of the target rate in each direction, complete delivery and full inspection without capture losses. Rates are IP bit rates.

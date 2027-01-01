@@ -12,6 +12,7 @@ from libertybridge import (
     live_meter,
     outage_usage,
     policy_events,
+    recent_usage,
     state,
     traffic,
     usage_events,
@@ -85,6 +86,7 @@ class UsageResetTests(unittest.TestCase):
         )
 
         db.execute("UPDATE accounts SET quota_mode='custom',custom_bytes=2 WHERE id=1")
+        recent_usage.record(db, cfg, {1: (1_000_000_000, 1_000_000_000)})
         usage_events.observe(db, cfg)
         outage_usage.record(db, cfg, cfg["as_of"], None, {}, {})
         db.execute("INSERT INTO usage_reviews VALUES(1,'near','example',123)")
@@ -94,6 +96,7 @@ class UsageResetTests(unittest.TestCase):
             "recent_usage",
             "outage_polls",
             "usage_reviews",
+            "rapid_inbox",
             "usage_events",
             "service_usage",
             "traffic_anchors",

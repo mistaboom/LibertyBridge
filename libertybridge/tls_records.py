@@ -110,21 +110,26 @@ class RecordTracker:
         """A confirmed direction also identifies its peer and ACKs until expiry."""
         if not 0 <= start <= end <= len(frame):
             return False
-        self.expire(now)
+        streams = self._streams
+        if streams:
+            self.expire(now)
         side = key, down
-        stream = self._streams.get(side)
-        if start < end and stream is None:
+        stream = streams.get(side) if streams else None
+        if stream is None and start < end:
             stream = _Stream(seq) if frame[start] == 23 else _resync(frame, start, end, seq)
+        # No record in either direction can identify this segment or ACK.
+        if stream is None and not streams:
+            return False
         if start < end and stream is not None:
             if not stream.feed(frame, start, end, seq):
-                self._streams.pop(side, None)
+                streams.pop(side, None)
                 return False
             stream.seen = now
-            self._streams[side] = stream
-            self._streams.move_to_end(side)
-            if len(self._streams) > _MAX_STREAMS:
-                self._streams.popitem(last=False)
+            streams[side] = stream
+            streams.move_to_end(side)
+            if len(streams) > _MAX_STREAMS:
+                streams.popitem(last=False)
         if stream and stream.confirmed:
             return True
-        reverse = self._streams.get((key, not down))
+        reverse = streams.get((key, not down))
         return bool(reverse and reverse.confirmed)

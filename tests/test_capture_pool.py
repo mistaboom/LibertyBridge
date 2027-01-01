@@ -85,6 +85,7 @@ class PoolTests(unittest.TestCase):
     def test_reader_keeps_inspecting_during_commits_and_forgets_prior_patrol(self):
         pipe, source, index = Mock(), Mock(), Mock()
         watched = frozenset({DEVICE[1]})
+        source.watch_macs = watched
         source.attachments = {DEVICE}
         source._frame_samples = Counter()
         pipe.poll.return_value = True
@@ -111,6 +112,7 @@ class PoolTests(unittest.TestCase):
         self.assertFalse(reports[1].attachments)
         self.assertFalse(reports[2].attachments)
         self.assertEqual(source.poll_billing.call_count, 6)
+        self.assertEqual(source.watch_attachments.call_args_list[1].args, (watched, watched))
         for active, waiting in zip(
             source.poll_billing.call_args_list[::2], source.poll_billing.call_args_list[1::2]
         ):

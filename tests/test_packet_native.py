@@ -9,7 +9,7 @@ import tempfile
 import unittest
 import weakref
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from test_billing_capture import block
 from test_observe import CLIENT, MAC, OTHER, PORTAL, datagrams_with_dns_changes, hello, packet, udp
@@ -35,17 +35,22 @@ def _compiled_scan():
         return module.scan_views
 
 
-def records(name, items):
-    """Store kind and optional NIC-stripped VLAN metadata for each packet."""
-    source = block(name, [(s, n, f) for s, n, f, _, _ in items])
+def records(name, items, *, snap=None):
+    """Store packet type, optional VLAN metadata and the original wire length."""
+    source = block(name, [(s, n, f[:snap]) for s, n, f, _, _ in items])
     offset = 64
-    for _, _, _, kind, tag in items:
+    for _, _, frame, kind, tag in items:
+        struct.pack_into("=I", source.queue, offset + 16, len(frame))
         source.queue[offset + 58] = kind
         if tag is not None:
             struct.pack_into("=I", source.queue, offset + 20, 1 << 4)
             struct.pack_into("=I", source.queue, offset + 32, tag)
         offset += struct.unpack_from("=I", source.queue, offset)[0]
     return source
+
+
+def ipv6_frame(**options):
+    return packet(client="2001:db8:1::1", remote="2001:db8:2::1", **options)[0]
 
 
 def observe_blocks(reader, lan, router):
@@ -71,10 +76,150 @@ def observe_blocks(reader, lan, router):
     )
 
 
+class IngressSetupTests(unittest.TestCase):
+    def test_only_two_port_lan_changes_filter_after_setup(self):
+        for router in (None, "router"):
+            with (
+                self.subTest(router=router),
+                patch.object(observe.socket, "socket", side_effect=lambda *_: MagicMock()),
+                patch.object(observe, "PacketRing", side_effect=lambda *a, **kw: MagicMock()),
+            ):
+                source = observe.Observer("lan", router=router, buffered=True)
+                self.addCleanup(source.close)
+                for sock, ring in source._rings.items():
+                    sock.getsockopt.return_value = bytes(8)
+                    ring.limit_ingress.assert_not_called()
+                source.poll((), 0)
+                source.poll((), 0)
+                for sock, ring in source._rings.items():
+                    if router and sock is source._sockets[0]:
+                        ring.limit_ingress.assert_called_once_with(sock)
+                    else:
+                        ring.limit_ingress.assert_not_called()
+
+    def test_only_a_successful_supported_lan_filter_allows_short_copies(self):
+        sock = object()
+        with patch.object(packet_ring, "lan_headers") as install:
+            for side, reader, size in (
+                ("router", object(), 160),
+                ("lan", None, 160),
+                ("lan", object(), 0),
+                ("lan", object(), 133),
+            ):
+                ring = block(side, [])
+                with (
+                    patch.object(packet_ring, "_scan", reader),
+                    patch.object(packet_ring, "_LAN_PREFIX", size),
+                ):
+                    ring.limit_ingress(sock)
+                self.assertFalse(ring.lan_headers)
+            install.assert_not_called()
+            ring = block("lan", [])
+            with (
+                patch.object(packet_ring, "_scan", object()),
+                patch.object(packet_ring, "_LAN_PREFIX", 160),
+            ):
+                install.side_effect = OSError
+                with self.assertLogs(packet_ring.__name__, "WARNING"):
+                    ring.limit_ingress(sock)
+                self.assertFalse(ring.lan_headers)
+                install.side_effect = None
+                ring.limit_ingress(sock)
+                install.assert_called_with(sock, 160)
+                self.assertTrue(ring.lan_headers)
+
+
 class NativeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.reader = staticmethod(_compiled_scan())
+
+    def test_only_opted_in_lan_ipv4_ingress_prefixes_are_accepted(self):
+        frame = packet(data=bytes(220))[0]
+        other = socket.PACKET_OTHERHOST
+        for enabled, kind, data, snap in (
+            (False, other, frame, 160),
+            (True, socket.PACKET_OUTGOING, frame, 160),
+            (True, socket.PACKET_BROADCAST, frame, 160),
+            (True, socket.PACKET_MULTICAST, frame, 160),
+            (True, other, frame, 159),
+            (True, other, frame, 161),
+            (True, other, ipv6_frame(data=bytes(220)), 160),
+            (True, other, packet(vlan=3, data=bytes(220))[0], 160),
+        ):
+            with self.subTest(enabled=enabled, kind=kind, snap=snap, ether=data[12:14]):
+                ring = records("lan", [(50, 1, data, kind, None)], snap=snap)
+                ring.lan_headers = enabled
+                with ring.borrow_block() as row:
+                    self.assertEqual(self.reader((row,), lambda *_: self.fail("truncated")), 1)
+
+        ring = records("lan", [(50, 1, frame, other, None)], snap=160)
+        ring.lan_headers = True
+        struct.pack_into("=I", ring.queue, 64 + 16, 159)  # Impossible wire length below snaplen.
+        with ring.borrow_block() as row:
+            self.assertEqual(self.reader((row,), lambda *_: self.fail("invalid length")), 1)
+
+        rows = [(50, i, frame, kind, 3) for i, kind in enumerate((other, socket.PACKET_HOST))]
+        ring = records("lan", rows, snap=160)
+        ring.lan_headers = True
+        seen = []
+
+        def visit(side, kind, prefix, vlan, sec, ns, prior, wire_size):
+            seen.append((kind, bytes(prefix), vlan, wire_size))
+
+        with ring.borrow_block() as row:
+            self.assertEqual(self.reader((row,), visit), 0)
+        self.assertEqual(seen, [(kind, frame[:160], 3, len(frame)) for _, _, _, kind, _ in rows])
+
+    def test_lan_prefix_matches_full_poll_for_attachments_portal_and_short_ip(self):
+        upload = packet(data=bytes(220))[0][:-6]  # No Ethernet padding.
+        portal = bytearray(packet(remote=PORTAL, mac=OTHER, data=bytes(220))[0])
+        # Maximum IPv4 and TCP headers with enough payload left to clip.
+        portal[34:34] = bytes(40)
+        portal[14] = 0x4F
+        portal[74 + 12] = 0xF0
+        struct.pack_into("!H", portal, 16, len(portal) - 14)
+        lan = [
+            (50, 0, upload, socket.PACKET_OTHERHOST, 7),
+            # Same 160 bytes, but too short on the wire. Never reuse a valid hint.
+            (50, 1, upload[:-1], socket.PACKET_OTHERHOST, 7),
+            (50, 2, bytes(portal), socket.PACKET_HOST, 8),
+        ]
+        router = [(50, 3, upload, socket.PACKET_OUTGOING, 7)]
+
+        def poll(headers):
+            with patch.object(observe.socket, "socket", side_effect=lambda *_: MagicMock()):
+                source = observe.Observer("lan", PORTAL, "router")
+            source.watch_macs = {MAC}
+            ingress = records("lan", lan, snap=160 if headers else None)
+            ingress.lan_headers = headers
+            for sock, ring in zip(source._sockets, (ingress, records("router", router))):
+                sock.getsockopt.return_value = bytes(8)
+                source._rings[sock] = ring
+            wake = object()
+            with (
+                patch.object(packet_ring, "_scan", self.reader),
+                patch.object(observe.time, "monotonic", return_value=10),
+                patch.object(observe.time, "time_ns", return_value=51_000_000_000),
+                patch.object(source, "_ready", side_effect=(source._sockets, [wake])),
+            ):
+                batches = source.poll_billing((), 1, wake=wake)
+                return (
+                    batches,
+                    source.attachments,
+                    source.peers(),
+                    source.unsupported_reasons,
+                    source.drops,
+                )
+
+        result = poll(True)
+        self.assertEqual(result, poll(False))
+        (batch,), watched, peers, unsupported, drops = result
+        self.assertEqual(sum(sum(pair) for pair in batch.readings.values()), len(upload) - 14)
+        self.assertEqual(watched, {(7, MAC, CLIENT)})
+        self.assertEqual(peers, {(CLIENT, 54000): (8, OTHER)})
+        self.assertEqual(unsupported, {"short_ipv4": 1})
+        self.assertEqual(drops, 0)
 
     def test_direct_views_expire_before_either_block_is_reused(self):
         held = []
@@ -190,6 +335,77 @@ class NativeTests(unittest.TestCase):
         with ring.borrow_block() as data:
             self.reader((data,), visit)
         self.assertEqual([i for i in hits if i % 2], [2 * j + 1 for j in (18, 19, 24, 25)])
+
+    def test_ipv6_reuse_checks_the_whole_header_vlan_direction_size_and_minute(self):
+        for proto, vlan, tag in ((6, None, None), (17, 7, None), (17, None, 7)):
+            frame = ipv6_frame(proto=proto, vlan=vlan)
+            header = 54 if vlan is None else 58
+            changed = bytearray(frame)
+            changed[header] ^= 1  # New transport port, same envelope.
+            out = socket.PACKET_OUTGOING
+            rows = [
+                (59, 0, frame, out, tag),
+                (59, 1, bytes(changed), out, tag),
+                (60, 2, frame, out, tag),
+                (60, 3, frame, out, tag),
+                (60, 4, frame, socket.PACKET_OTHERHOST, tag),
+                (60, 5, frame, out, 8),
+                (60, 6, frame[:-1], out, tag),
+            ]
+            for index in range(header):
+                changed = bytearray(frame)
+                changed[index] ^= 1
+                rows.append((60, len(rows), bytes(changed), out, tag))
+            hits = []
+
+            def visit(side, kind, data, aux, sec, ns, prior):
+                identity = kind, aux, sec // 60, len(data), bytes(data[:header])
+                if prior is not None:
+                    self.assertEqual(prior, identity)
+                    hits.append(ns)
+                return identity
+
+            with records("lan", rows).borrow_block() as data:
+                self.assertEqual(self.reader((data,), visit), 0)
+            self.assertEqual(hits, [1, 3])
+
+    def test_ipv6_extensions_control_traffic_and_short_headers_are_never_reused(self):
+        frames = [ipv6_frame(proto=n) for n in (0, 43, 44, 50, 51, 58, 59, 60)]
+        malformed = bytearray(ipv6_frame())
+        malformed[14] = 0x40
+        frames.extend([bytes(malformed), ipv6_frame()[:53], ipv6_frame(vlan=1)[:57]])
+        rows = [(10, i, frame) for i, frame in enumerate(frames) for _ in range(2)]
+
+        def visit(side, kind, data, aux, sec, ns, prior):
+            self.assertIsNone(prior)
+            return True
+
+        with block("lan", rows).borrow_block() as data:
+            self.assertEqual(self.reader((data,), visit), 0)
+
+    def test_ipv6_every_egress_payload_and_malformed_copy_matches_portable(self):
+        lan, router = [], []
+        for down in (True, False):
+            rows = lan if down else router
+            for i in range(20):
+                data = bytearray(ipv6_frame(proto=17, reply=down, data=bytes(4)))
+                ports = (18000, 16000 + i % 2) if down else (16000 + i % 2, 18000)
+                struct.pack_into("!HHHH", data, 54, *ports, 24, 0)
+                data[62:78] = bytes(16)
+                if i % 2:
+                    struct.pack_into("!BBHII", data, 62, 128, 96, i // 2, i * 160, 1)
+                if not down:
+                    lan.append((50, 3 * i, bytes(data), socket.PACKET_OTHERHOST, None))
+                rows.append((50, 3 * i + 1 + down, bytes(data), socket.PACKET_OUTGOING, None))
+            for i in range(2):
+                rows.append((51, i, bytes(data[:77]), socket.PACKET_OUTGOING, None))
+        seen = observe_blocks(self.reader, lan, router)
+        self.assertEqual(seen, observe_blocks(None, lan, router))
+        self.assertEqual(seen[1:4], (40, 0, {"short_ipv6": 4}))
+        self.assertEqual(
+            {key[-1]: counts for key, counts in seen[0].items()},
+            {"proto_rtp": [640, 640], "unknown_udp": [640, 640]},
+        )
 
     def test_interleaved_clients_and_collisions_preserve_every_egress_identity(self):
         first = packet()[0]

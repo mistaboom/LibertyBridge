@@ -3,6 +3,7 @@
 import ipaddress
 import os
 
+PEER_HINT_SECONDS = 4
 LAN_NETWORKS = tuple(
     ipaddress.IPv4Network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")
 )
