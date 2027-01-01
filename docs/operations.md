@@ -254,7 +254,7 @@ Under **Network → Infrastructure bypass list**, enter a descriptive name and t
 
 Search saved bypasses by name or MAC address. Select **Name** or **MAC address** to sort, then select the same heading again to reverse the order. **Unmetered networks** has its own search and sort controls for names and CIDR ranges. Choose **Edit** in either table to change or remove an entry. Saving keeps the current search and sort order. If a changed entry no longer matches, select **Show all**. Without JavaScript, the edit and removal forms appear below each entry.
 
-Saved entries affect live accounting and restrictive policies on a commissioned bridge. They leave the management IP and DNS unchanged.
+Changing a bypass changes which devices get infrastructure access. Changing an unmetered range changes which traffic the bridge excludes from billing and quota checks. Both rules take effect on the running bridge. A replacement bridge adapter needs neither change. Keep the existing rules if the onboard networks and server MACs stay the same.
 
 A trusted server skips personal approval and quota checks. Both directions of its internet traffic count toward the provider total. Local services use the separate **Unmetered networks** list. A container that shares the host MAC shares its bypass. Give separately visible addresses their own entries. Do not add a shared gateway, access point, or proxy that forwards arbitrary crew traffic. A MAC alone cannot establish trust. Verify the physical attachment and addressing before going inline. External IPv6 remains blocked in the lab. A failed accounting lease stops external access, including infrastructure, while configured local networks remain available.
 
@@ -266,13 +266,18 @@ This helper supports a single ifupdown management stanza with ordinary resolver 
 
 ### Changing network interfaces
 
-1. Install the new NIC with the appliance powered off. Keep the existing management connection and a local console available. For an inline bridge, label both cables and plan the outage before moving either one.
+Replacing a physical adapter preserves the ledger, account balances, device links and quota settings. Plan a brief interruption and keep a verified backup and local console available. If the new hardware requires a different driver, make sure Debian recognizes it before relying on it.
+
+1. Label the router and crew cables. Install the new NIC with the appliance powered off. If possible, leave the old adapter installed and connected for the first startup. For example, leave a USB adapter connected while you select its replacement in the portal.
 2. Open **Administration → Network → [Network interfaces](interfaces-preview.png)**. Match each wired port by name and MAC address. **Down** can mean that Debian has not brought the adapter up yet. The page excludes virtual and wireless adapters and disables ports already in use elsewhere.
 3. On a portal-only appliance, choose **Management**. The existing address settings and any HTTPS binding move together. LAN sign-in permissions stay the same. On a configured bridge choose **Router (upstream)** and **Crew LAN (downstream)**. Management stays on `br-lb`. The bridge uses the router port’s MAC. Check any DHCP reservation before changing it.
 4. Confirm cabling and console access, enter the current administrator password and select **Save for next restart**. Review the pending pair. **Cancel interface change** requires the current password. Saving leaves the running services and ports in place.
-5. Shut down cleanly. Move the cables while powered off and start the appliance. Never attach both ports to the same LAN. Verify management, certificate trust, port assignments, the confirmed internet mode and both worker heartbeats before returning to service.
+5. Shut down cleanly with the old pair still connected so the controller can save the [final counter reading](monitoring.md#reading-the-dashboard). Move the labeled cables and remove the old adapter while powered off. Never attach both ports to the same LAN.
+6. Start the appliance. Check management, certificate trust and both port assignments. Run `sudo /usr/local/sbin/libertybridge status` to verify the confirmed internet mode and both worker heartbeats. Check for new counter warnings and confirm a small upload and download from a linked device appear under the correct account.
 
-The boot service checks the reviewed files, names and MACs before Debian brings up the interfaces. It backs up the originals under `/var/lib/libertybridge-network/before-*`. Changes preserve the existing arming state. Initial [bridge commissioning](inline.md#commissioning-the-bridge) and arming a disconnected crew port remain separate console operations.
+The boot service checks the reviewed files and allows up to 15 seconds for the exact port names and MACs to appear before Debian brings up the interfaces. It backs up the originals under `/var/lib/libertybridge-network/before-*`. Changes preserve the existing arming state. Initial [bridge commissioning](inline.md#commissioning-the-bridge) and arming a disconnected crew port remain separate console operations.
+
+**If the GUI is unreachable**, for example because the original adapter had to come out first, run `sudo /usr/local/sbin/libertybridge repair-interfaces` at the local console. Match the printed port names and MACs to the cables. Enter the names for the router and crew ports, or just Management on a portal-only installation. Review the proposed pair and type `SAVE` to schedule it. Press Enter to leave everything unchanged. To replace an existing pending assignment, type `CANCEL` and run the command again. Follow steps 5 and 6. The console uses the same checks and next-boot activation as the GUI.
 
 If the change fails, check `sudo journalctl -b -u libertybridge-interfaces.service` at the console. A failed or unapplied profile leaves the downstream port detached. Restore management through the installed upstream port or console. Recheck the hardware and confirm the intended assignments in **Network interfaces**, even when keeping the previous pair. Then restart. Check the backup files before repairing a partially written configuration. Customized network layouts require local review.
 
@@ -319,6 +324,8 @@ Schema 16 preserves verified links, existing usage, signatures, and settings. In
 **Schema 27** adds [outage credit settings](monitoring.md#choosing-an-outage-credit-mode) and a separate record of applied credits. An upgrade starts in **Observation only**. Earlier comparisons lack the unassigned download check and cannot change balances. Upgrade the portal, controller and observer together. Check the confirmed internet mode and the credit setting after the update.
 
 **Schema 28** restores the most recent unreviewed rapid-use alert per active account when it matches the current patrol, billing cycle, threshold, window and history retention limits. Earlier history contains only the trigger total and time. The upgrade preserves earlier reviews and allowance settings. Upgrade the portal and workers together.
+
+**Schema 29** records a verified final counter reading for one boot. Existing checkpoints keep their original totals. Upgrading cannot certify an earlier shutdown or erase existing counter warnings. Update the portal and workers together.
 
 For a portal-only update on a configured workstation, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 

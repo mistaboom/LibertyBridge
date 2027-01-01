@@ -29,6 +29,7 @@ _LIMIT = 4096  # per direction, address family and native/tagged group
 _GRACE = 300  # seconds for the ledger to collect the final, inactive snapshot
 _MAX_GROUPS = 8
 _PROTOCOLS = {4: "ip", 6: "ip6"}
+_INVALID_SNAPSHOT = (AttributeError, IndexError, KeyError, OverflowError, TypeError, ValueError)
 _SKIP = {
     4: ("0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/3"),
     6: ("::/96", "::ffff:0:0/96", "fe80::/10", "ff00::/8"),
@@ -249,6 +250,21 @@ def _read():
     return forward["comment"], groups, retired
 
 
+def _visible(groups, end):
+    """Skip only unused future counters. The kernel can cross a cutoff during a read."""
+    visible = (g for g in groups.values() if g.start != end or g.readings or g.overflow)
+    return tuple(sorted(visible, key=lambda g: (g.start, g.generation)))
+
+
+def final_sample(end):
+    """Read existing banks after isolation. Never install, rotate or retire rules here."""
+    try:
+        _, groups, _ = _read()
+        return _visible(groups, end)
+    except _INVALID_SNAPSHOT:
+        raise RuntimeError("Invalid accounting counter snapshot") from None
+
+
 def sample(ports, networks, start, end):
     """Install or refresh passive accounting and return cumulative counters.
 
@@ -304,7 +320,6 @@ def sample(ports, networks, start, end):
                 key not in groups or key in retired for key in selected
             ):
                 raise RuntimeError("Could not verify installed accounting counters")
-        visible = (g for key, g in groups.items() if key != selected[1] or g.readings or g.overflow)
-        return tuple(sorted(visible, key=lambda g: (g.start, g.generation)))
-    except (AttributeError, IndexError, KeyError, OverflowError, TypeError, ValueError):
+        return _visible(groups, end)
+    except _INVALID_SNAPSHOT:
         raise RuntimeError("Invalid accounting counter snapshot") from None

@@ -1,5 +1,4 @@
 {% if interfaces or interface_unavailable %}
-  {% set roles = {'management': 'Management', 'router': 'Router (upstream)', 'lan': 'Crew LAN (downstream)'} %}
   {% set pending = interfaces and interfaces.pending %}
   {% set failed = interfaces and not pending and interfaces.failed %}
   {% set meta = 'Unavailable' if not interfaces else 'Restart required' if pending else 'Check ports' if failed else 'Bridge' if 'router' in interfaces.current else 'Management' %}
@@ -22,7 +21,7 @@
         {% if pending %}
           <h3>At the next restart</h3>
           {% for key, port in pending.items() %}
-            <div class="line">{{roles[key]}} <strong>{{port.name}} · {{port.mac}}</strong></div>
+            <div class="line">{{interface_roles[key]}} <strong>{{port.name}} · {{port.mac}}</strong></div>
           {% endfor %}
           <p>Current connections stay in place until shutdown. Power off before moving the labeled cables. Check management access and the internet mode after startup.</p>
         {% else %}
@@ -41,7 +40,7 @@
           {% endfor %}
           <div class="grid">
             {% for key, current in interfaces.current.items() %}
-              <label>{{roles[key]}}
+              <label>{{interface_roles[key]}}
                 <select name="{{key}}" required>
                   <option value="">Choose a port</option>
                   {% for port in interfaces.ports %}

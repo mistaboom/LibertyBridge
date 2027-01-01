@@ -7,14 +7,36 @@ from pathlib import Path
 _BRIDGE = Path("/sys/class/net/br-lb")
 
 
+def boot_id(root=Path("/")):
+    """Identify the lifetime of this kernel's network devices and counters."""
+    value = (root / "proc/sys/kernel/random/boot_id").read_text().strip()
+    if not value:
+        raise ValueError("Cannot identify the current boot")
+    return value
+
+
+def _managed(bridge):
+    return (bridge / "bridge").is_dir() and (
+        bridge / "ifalias"
+    ).read_text().strip() == "LibertyBridge"
+
+
+def detached(ports):
+    """Require the original managed bridge with at least one forwarding side removed."""
+    if not ports.indices or not ports.bridge:
+        return False
+    bridge = _BRIDGE.parent / ports.bridge
+    if not _managed(bridge) or int((bridge / "ifindex").read_text()) != ports.indices[-1]:
+        return False
+    members = {p.name for p in (bridge / "brif").iterdir()}
+    return members < {ports.lan, ports.router}
+
+
 def shutdown():
     """Break the forwarding path before either worker stops, even in Monitor only."""
     if not _BRIDGE.exists():
         return
-    if (
-        not (_BRIDGE / "bridge").is_dir()
-        or (_BRIDGE / "ifalias").read_text().strip() != "LibertyBridge"
-    ):
+    if not _managed(_BRIDGE):
         raise RuntimeError("Unmanaged bridge")
     members = _BRIDGE / "brif"
 

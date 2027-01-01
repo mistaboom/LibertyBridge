@@ -43,6 +43,7 @@ from . import (
     guides,
     identity,
     inbox,
+    interfaces,
     manual_devices,
     outage_credits,
     pace,
@@ -997,22 +998,16 @@ def interface_action(db, req, ctx, form):
     op = ctx["session"]["operator"]
     check(os.environ.get("LB_ENABLE_NETWORK") == "1", "Network changes unavailable.", 403)
     action = form.get("action")
-    roles = {key: form[key][:16] for key in ("management", "router", "lan") if key in form}
+    roles = {key: form[key][:16] for key in interfaces.ROLE_LABELS if key in form}
     try:
         verify_operator(db, op, form.get("current_password", ""))
         check(action in ("schedule", "cancel"), "Choose an interface action.")
-        check(
-            not traffic.worker_update_active(),
-            "Wait for the software update to finish.",
-            409,
-        )
-        message = dict(interfaces=action, revision=form.get("revision", ""))
         if action == "schedule":
             check(form.get("confirm") == "yes", "Confirm the cabling and console access.")
-            message["roles"] = roles
         try:
-            result = appliance.exchange(message)
-            check(result.get("changed") is True, "Check the interface settings again.", 409)
+            appliance.change_interfaces(
+                db, op, form.get("revision", ""), roles=roles if action == "schedule" else None
+            )
         except ValueError as exc:
             raise Problem(str(exc), 409) from exc
     except Problem as exc:
@@ -1026,11 +1021,6 @@ def interface_action(db, req, ctx, form):
             interface_fields=roles,
             interface_revision=form.get("revision", ""),
         )
-    if action == "schedule":
-        assignments = ", ".join(f"{key} {value}" for key, value in roles.items())
-        state.audit(db, op, f"Scheduled interface change at next boot · {assignments}")
-    else:
-        state.audit(db, op, "Canceled scheduled interface change")
     return redirect("/admin/network?interfaces=1&saved=1#interfaces")
 
 

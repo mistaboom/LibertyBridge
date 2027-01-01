@@ -362,6 +362,12 @@ CREATE TABLE IF NOT EXISTS kernel_meter (
     id INTEGER PRIMARY KEY CHECK(id=1), patrol INTEGER NOT NULL, stamp TEXT NOT NULL,
     secret BLOB NOT NULL, owners TEXT NOT NULL, generations TEXT NOT NULL
 );
+-- A verified final reading belongs to exactly one checkpoint. Replacing the
+-- checkpoint (even from an older worker during upgrade) invalidates it.
+CREATE TABLE IF NOT EXISTS kernel_shutdown (
+    id INTEGER PRIMARY KEY CHECK(id=1) REFERENCES kernel_meter(id) ON DELETE CASCADE,
+    boot TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS kernel_checkpoints (
     generation TEXT NOT NULL, attachment BLOB NOT NULL,
     uploaded INTEGER NOT NULL CHECK(uploaded>=0), downloaded INTEGER NOT NULL CHECK(downloaded>=0),

@@ -773,6 +773,82 @@ class AccountingTests(unittest.TestCase):
             self.assertFalse(kernel_meter.commit(db, cfg, (replacement,), *self.policy))
             self.assertEqual(traffic.status(db, cfg, totals=True)["observed"], 74)
 
+    def test_verified_final_read_and_new_boot_preserve_usage_and_owners(self):
+        from datetime import datetime
+
+        from libertybridge import boot_guard, cli, kernel_counters, kernel_meter
+        from libertybridge.kernel_counters import Snapshot
+
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            start = datetime.fromisoformat(cfg["start"])
+            kernel_meter.commit(db, cfg, (Snapshot("old", start, {}),), *self.policy)
+            db.execute("DROP TABLE kernel_shutdown")
+            db.execute("PRAGMA user_version=28")
+        state.init()
+        state.init()
+        tail = Snapshot("old", start, {DEVICE: (9, 14), SERVER: (3, 5)})
+        with (
+            patch.object(boot_guard, "detached", return_value=True),
+            patch.object(boot_guard, "boot_id", return_value="old-boot"),
+            patch.object(kernel_counters, "final_sample", return_value=(tail,)),
+        ):
+            kernel_meter.drain(PORTS)
+            kernel_meter.drain(PORTS)
+        import sqlite3
+        from contextlib import closing
+
+        with closing(sqlite3.connect(cli.backup())) as copy:
+            self.assertFalse(copy.execute("SELECT * FROM kernel_shutdown").fetchall())
+            self.assertFalse(copy.execute("PRAGMA foreign_key_check").fetchall())
+        with state.database(write=True) as db:
+            self.assertEqual(state.totals(db, cfg, 1), {"up": 9, "down": 14})
+            self.assertEqual(
+                db.execute("SELECT boot FROM kernel_shutdown").fetchone()[0], "old-boot"
+            )
+            replacement = Snapshot("new", start, {DEVICE: (2, 3)})
+            with patch.object(boot_guard, "boot_id", return_value="new-boot"):
+                for _ in range(2):
+                    self.assertTrue(
+                        kernel_meter.commit(db, state.config(db), (replacement,), *self.policy)
+                    )
+            self.assertEqual(state.totals(db, cfg, 1), {"up": 11, "down": 17})
+            self.assertEqual(traffic.status(db, cfg, totals=True)["observed"], 36)
+            self.assertIsNone(db.execute("SELECT 1 FROM kernel_shutdown").fetchone())
+            self.assertEqual(list(traffic.allowed(db, cfg, *self.policy)), [DEVICE])
+            # A later unexpected replacement must still raise the gap warning.
+            lost = Snapshot("lost", start, {})
+            self.assertFalse(kernel_meter.commit(db, state.config(db), (lost,), *self.policy))
+
+    def test_shutdown_proof_requires_isolation_and_a_different_boot(self):
+        from datetime import datetime
+
+        from libertybridge import boot_guard, kernel_counters, kernel_meter
+        from libertybridge.kernel_counters import Snapshot
+
+        with state.database(write=True) as db:
+            cfg = state.config(db)
+            start = datetime.fromisoformat(cfg["start"])
+            kernel_meter.commit(db, cfg, (Snapshot("active", start, {}),), *self.policy)
+        tail = Snapshot("active", start, {DEVICE: (7, 2)})
+        with (
+            patch.object(boot_guard, "detached", return_value=False) as detached,
+            patch.object(boot_guard, "boot_id", return_value="same-boot"),
+            patch.object(kernel_counters, "final_sample", return_value=(tail,)) as read,
+        ):
+            kernel_meter.drain(PORTS)
+            read.assert_not_called()
+            detached.side_effect = [True, False, True, True]
+            kernel_meter.drain(PORTS)
+            with state.database() as db:
+                self.assertIsNone(db.execute("SELECT 1 FROM kernel_shutdown").fetchone())
+                self.assertEqual(state.totals(db, cfg, 1), {"up": 7, "down": 2})
+            kernel_meter.drain(PORTS)
+            with state.database(write=True) as db:
+                lost = Snapshot("lost", start, {})
+                self.assertFalse(kernel_meter.commit(db, state.config(db), (lost,), *self.policy))
+                self.assertEqual(traffic.status(db, cfg, totals=True)["counter_gaps"], 1)
+
     def test_failed_counters_remove_all_grants_without_changing_monitor_policy(self):
         gate = self.enterContext(patch.object(runtime, "traffic_rules"))
         gate.current.return_value = "monitor"

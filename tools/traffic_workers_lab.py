@@ -12,7 +12,7 @@ from pathlib import Path
 from libertybridge import boot_guard, kernel_counters, state, traffic, traffic_rules
 from libertybridge.capture_pool import MAX_READERS
 from tools.bridge_lab import PYTHON, Lab, run
-from tools.traffic_rules_lab import addr, configure, probe
+from tools.traffic_rules_lab import addr, configure, connect_endpoint, probe
 
 # The shared lab's default ICMPv4 echo and reply are each 20 + 8 + 56 bytes.
 IP_BYTES = 84
@@ -20,6 +20,12 @@ CLIENT_MAC = "00:00:5e:00:53:01"
 MANAGEMENT = ip_network("10.0.0.0/24")
 PORTAL = str(MANAGEMENT[1])
 BRIDGE = "br-test"
+
+
+def _assign(role, name):
+    mac = json.loads(run("ip", "-j", "link", "show", name).stdout)[0]["address"]
+    (Path(os.environ["CREDENTIALS_DIRECTORY"]) / role).write_text(f"{name} {mac}\n")
+    return mac
 
 
 def setup(lab):
@@ -40,11 +46,8 @@ def setup(lab):
     lab.ip("lan", "link", "set", "edge", "address", CLIENT_MAC)
     lab.ip("meter", "link", "set", BRIDGE, "alias", "LibertyBridge")
     lab.ip("meter", "addr", "add", PORTAL + "/24", "dev", BRIDGE)
-    for name in ("lan", "router"):
-        mac = json.loads(run("ip", "-j", "link", "show", name).stdout)[0]["address"]
-        (credentials / name).write_text(f"{name} {mac}\n")
-        if name == "router":
-            lab.ip("meter", "link", "set", BRIDGE, "address", mac)
+    _assign("lan", "lan")
+    lab.ip("meter", "link", "set", BRIDGE, "address", _assign("router", "router"))
 
     state.init()
     with state.database(write=True) as db:
@@ -214,18 +217,38 @@ def test(lab, *, classifier=False):
     stop("controller")
     probe(lab, 2, 4, 3, True)
     start("controller", "net_admin")
-    counted = verify(1, 3)
+    verify(1, 3)
     print("PASS  Controller restart recovers unpolled bytes without replay", flush=True)
 
+    # Leave an unpolled charge, detach as the shutdown guard does, and
+    # replace the virtual adapter including its name, MAC and kernel index.
+    probe(lab, 0, 4, 3, True)
+    lab.ip("meter", "link", "set", "lan", "nomaster")
+    stop("controller")
+    counted = verify(2, 4)
+    with state.database() as db:
+        if not db.execute("SELECT 1 FROM kernel_shutdown").fetchone():
+            raise RuntimeError("Detached bridge did not commit its final reading")
+    lab.ip("meter", "link", "del", "lan")
+    boot_guard.guard("replacement", "router", fresh=True)
+    connect_endpoint(lab, "lan", "replacement", CLIENT_MAC)
+    _assign("lan", "replacement")
+    start("controller", "net_admin")
+    probe(lab, 0, 4, 3, False)
     start("monitor", "net_raw")
     wait(
         "restarted observer",
-        lambda r: r["capture"] > before["capture"] and r["controller"] > counted["controller"],
+        lambda r: (
+            r["capture"] > before["capture"]
+            and r["controller"] > counted["controller"]
+            and r["mode"] == "monitor"
+        ),
     )
-    probe(lab, 0, 4, 3, True)
-    verify(2, 4)
+    probe(lab, 2, 4, 3, True)
+    verify(2, 5)
     print(
-        "PASS  Observer restart and concurrent capture keep each direction counted once", flush=True
+        "PASS  Final reading, replacement port and observer restart preserve exact totals",
+        flush=True,
     )
 
     with state.database(write=True) as db:
@@ -238,14 +261,14 @@ def test(lab, *, classifier=False):
     )
     probe(lab, 2, 4, 3, False)
     probe(lab, 0, 4, 3, True)
-    verify(3, 5)
+    verify(3, 6)
     wait("quota exhaustion", lambda r: r["mode"] == "quota" and r["grant_state"] == "empty")
     probe(lab, 0, 4, 3, False)
     probe(lab, 0, 4, 2, True)
     probe(lab, 2, 4, 2, True)
     after = snapshot()
     wait("another poll", lambda r: r["controller"] > after["controller"])
-    verify(3, 5)
+    verify(3, 6)
     print(
         "PASS  One grant, tagged denial, shared cap cutoff, local access and no denied bytes",
         flush=True,

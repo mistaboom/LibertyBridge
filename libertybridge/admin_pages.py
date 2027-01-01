@@ -12,6 +12,7 @@ from . import (
     charts,
     health,
     inbox,
+    interfaces,
     pace,
     patrols,
     policies,
@@ -213,7 +214,10 @@ def _network(db, query, ctx, portal_host):
     host = None
     unavailable = "This portal cannot change Debian network files."
     ctx.update(
-        interfaces=None, interface_unavailable="", show_interfaces=query.get("interfaces") == "1"
+        interfaces=None,
+        interface_roles=interfaces.ROLE_LABELS,
+        interface_unavailable="",
+        show_interfaces=query.get("interfaces") == "1",
     )
     if os.environ.get("LB_ENABLE_NETWORK") == "1":
         try:

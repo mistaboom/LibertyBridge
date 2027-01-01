@@ -10,10 +10,15 @@ import tempfile
 import time
 from contextlib import contextmanager
 
-from . import appliance, ethernet
+from . import appliance, boot_guard, ethernet
 from .appliance import _require
 from .network import canonical_mac
 
+ROLE_LABELS = {
+    "management": "Management",
+    "router": "Router (upstream)",
+    "lan": "Crew LAN (downstream)",
+}
 BRIDGE = "br-lb"
 MANAGEMENT = appliance._FILES[0]
 PORTAL = "etc/libertybridge-crew/lan.env"
@@ -30,7 +35,7 @@ def _digest(value):
 
 
 def _boot():
-    return (appliance._ROOT / "proc/sys/kernel/random/boot_id").read_text().strip()
+    return boot_guard.boot_id(appliance._ROOT)
 
 
 @contextmanager
@@ -143,7 +148,8 @@ def _options(ports, current, *, boot=False):
     return choices
 
 
-def _selected(choices, roles, form):
+def select_ports(choices, roles, form):
+    """Resolve the reviewed role names to distinct eligible adapters."""
     _require(isinstance(form, dict) and form.keys() == roles.keys(), _INVALID)
     _require(all(ethernet.valid_name(name) for name in form.values()), _INVALID)
     selected = {}
@@ -207,7 +213,7 @@ def request(message):
                     failed=failed,
                 )
             _require(message["revision"] == revision, _CHANGED)
-            selected = _selected(choices, roles, message["roles"])
+            selected = select_ports(choices, roles, message["roles"])
             _require(selected != roles or failed, "Choose a different interface before saving.")
             appliance._check_current(files, list(raw.values()), list(raw))
             _require(_paths() == list(raw), _CHANGED)
@@ -234,6 +240,23 @@ def _render(raw, roles):
     return list(updated.values())
 
 
+def _wait_for_ports(roles, selected):
+    """Allow discovery to settle without substituting an unreviewed adapter."""
+    names = {role: port["name"] for role, port in selected.items()}
+    deadline = time.monotonic() + 15
+    while True:
+        try:
+            # Netlink and sysfs can briefly disagree while udev renames a NIC.
+            choices = _options(ethernet.inventory(), roles, boot=True)
+            _require(select_ports(choices, roles, names) == selected, _CHANGED)
+            return
+        except ValueError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(0.5, remaining))
+
+
 def activate():
     """One attempt on a later boot, before ifupdown or the TLS service starts."""
     with _store() as directory:
@@ -246,13 +269,7 @@ def activate():
         with _profile(writing=True) as (files, raw, fingerprint, roles, config):
             _require(fingerprint == record["profile"], _CHANGED)
             selected = record["roles"]
-            names = {key: pair["name"] for key, pair in selected.items()}
-            for attempt in range(16):
-                choices = _options(ethernet.inventory(), roles, boot=True)
-                if all(name in choices for name in names.values()) or attempt == 15:
-                    break
-                time.sleep(0.5)
-            _require(_selected(choices, roles, names) == selected, _CHANGED)
+            _wait_for_ports(roles, selected)
             before = list(raw.values())
             after = _render(raw, selected)
             appliance._backup(before, list(raw))

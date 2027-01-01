@@ -106,6 +106,5 @@
   {% endcall %}
 {% endmacro %}
 
-{% if monitoring %}<small>Changes to bypasses and unmetered networks affect live accounting.</small>{% endif %}
 {{rule_list('infrastructure', 'bypass', 'Infrastructure bypass list')}}
 {{rule_list('network', 'local-networks', 'Unmetered networks')}}

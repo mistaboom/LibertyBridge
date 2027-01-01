@@ -15,7 +15,7 @@ from ipaddress import ip_address
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import __version__, attribution, health, portal, state, traffic, upstream
+from . import __version__, appliance, attribution, health, portal, state, traffic, upstream
 
 
 def backup():
@@ -69,6 +69,7 @@ def backup():
                 "usage_reviews",
                 "rapid_inbox",
                 "usage_events",
+                "kernel_shutdown",
                 "password_requests",
             ):
                 if copy.execute("SELECT 1 FROM sqlite_master WHERE name=?", (table,)).fetchone():
@@ -172,6 +173,73 @@ def repair_management():
             dict(action="network", label="Management recovery", address=prefix),
         )
     print("Saved the host prefix. Verify both workers, internet mode and routed local networks.")
+
+
+def repair_interfaces():
+    """Review installed or pending Ethernet roles from the local console."""
+    from . import interfaces
+
+    if not sys.stdin.isatty():
+        raise ValueError("Run interface recovery at an interactive terminal.")
+    labels = interfaces.ROLE_LABELS
+
+    def show(ports):
+        for role, label in labels.items():
+            if role in ports:
+                port = ports[role]
+                print(f"  {label} · {port['name']} · {port['mac'] or 'Not detected'}")
+
+    def prompt(message):
+        try:
+            return input(message + " > ").strip()
+        except EOFError:
+            return ""
+
+    profile = appliance.exchange({"interfaces": "inspect"})
+    print("Press Enter at any prompt to exit without changes.")
+    if profile["pending"]:
+        print("Scheduled for the next restart")
+        show(profile["pending"])
+        if prompt("Type CANCEL to cancel this change") != "CANCEL":
+            return
+        roles = None
+    else:
+        if profile["failed"]:
+            print("The previous change failed at startup. Verify the cabling before retrying.")
+        current = profile["current"]
+        print("Installed assignments")
+        show(current)
+        choices = {port["name"]: port for port in profile["ports"]}
+        print("Detected wired ports")
+        for name, port in choices.items():
+            print(f"  {name} · {port['mac']} · {port['reason'] or port['link']}")
+        if sum(not port["reason"] for port in choices.values()) < len(current):
+            raise ValueError("Too few available ports. Check the installed adapters.")
+        roles = {}
+        for role in current:
+            name = prompt(f"{labels[role]} port name")
+            if not name:
+                return
+            roles[role] = name
+        proposed = interfaces.select_ports(choices, current, roles)
+        print("Proposed assignments for the next restart")
+        show(proposed)
+        if "lan" in current:
+            print("Verify both cable labels. Never connect both ports to the same network.")
+            if not profile["armed"]:
+                print("Crew LAN will stay disconnected until armed at the console.")
+        if profile["dhcp"]:
+            print("Check the DHCP reservation. A different MAC can change the management IP.")
+        if prompt("Type SAVE to schedule these assignments") != "SAVE":
+            return
+
+    # The helper checks the review again. Never wait for input under a database lock.
+    with state.database(write=True) as db:
+        appliance.change_interfaces(db, "Local console", profile["revision"], roles=roles)
+    if roles is None:
+        print("Canceled the scheduled interface change.")
+    else:
+        print("Saved for next restart. Power off before moving cables.")
 
 
 def status():
@@ -278,6 +346,7 @@ def main():
             "coverage",
             "backup",
             "repair-management",
+            "repair-interfaces",
             "bootstrap-admin",
             "export-agreements",
             "add-test-crew",
@@ -296,9 +365,12 @@ def main():
             parser.error(str(exc))
     elif args.command == "backup":
         print(backup())
-    elif args.command == "repair-management":
+    elif args.command in ("repair-management", "repair-interfaces"):
         try:
-            repair_management()
+            if args.command == "repair-interfaces":
+                repair_interfaces()
+            else:
+                repair_management()
         except (ValueError, sqlite3.Error) as exc:
             parser.error(str(exc))
     elif args.command == "bootstrap-admin":

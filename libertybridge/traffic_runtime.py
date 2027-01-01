@@ -32,6 +32,7 @@ from .portal import portal_address
 LOG = logging.getLogger("libertybridge.traffic")
 _COUNTER_PERIOD = 3
 _ESTIMATE_LEAD = 0.15  # Leave time for the observer's SQLite commit.
+_COUNTER_ERRORS = (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError)
 
 
 def _poll_delay(now, end, checkpoint):
@@ -372,6 +373,19 @@ def reconcile(ports, *, started=None, counters_ok=True):
         )
 
 
+def _revoke_leases(ports):
+    """End active grants before waiting for any final accounting work."""
+    if traffic_rules.current() != "quota":
+        return
+    with state.database() as db:
+        networks, _ = traffic.policy(db)
+    ports.validate(networks)
+    traffic_rules.apply("block", ports.lan, ports.router, networks, (), ())
+    with state.database(write=True) as db:
+        db.execute("""UPDATE traffic_state SET controller=0,mode='block',grant_state='block',
+                      granted_devices=0,granted_infrastructure=0 WHERE id=1""")
+
+
 def control(ports, stop):
     # A clock correction can move the next heartbeat behind the controller's
     # startup time. Require a new committed sample, independent of wall time.
@@ -390,28 +404,21 @@ def control(ports, stop):
             # or honor a deliberate return to nonblocking monitoring.
             try:
                 counters_ok = kernel_meter.poll(ports)
-            except (
-                OSError,
-                RuntimeError,
-                ValueError,
-                sqlite3.Error,
-                subprocess.SubprocessError,
-            ) as error:
+            except _COUNTER_ERRORS as error:
                 LOG.error("Forwarding counter sample failed (%s)", type(error).__name__)
                 counters_ok = False
             reconcile(ports, started=started, counters_ok=counters_ok)
             stop.wait(_COUNTER_PERIOD)
     finally:
-        # Normal stops revoke leases immediately. A hard kill or hung
-        # service still cannot renew the kernel timeout.
-        if traffic_rules.current() == "quota":
-            with state.database() as db:
-                networks, _ = traffic.policy(db)
-            ports.validate(networks)
-            traffic_rules.apply("block", ports.lan, ports.router, networks, (), ())
-            with state.database(write=True) as db:
-                db.execute("""UPDATE traffic_state SET controller=0,mode='block',grant_state='block',
-                              granted_devices=0,granted_infrastructure=0 WHERE id=1""")
+        try:
+            _revoke_leases(ports)
+        finally:
+            # The shutdown guard can detach a port before SIGTERM or the next
+            # Ports.load(). Only the controller has access to both counters and ledger.
+            try:
+                kernel_meter.drain(ports)
+            except _COUNTER_ERRORS as error:
+                LOG.error("Final forwarding counter read failed (%s)", type(error).__name__)
 
 
 def main():

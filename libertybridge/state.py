@@ -19,7 +19,7 @@ from .ipconfig import IPConfig
 from .terms import DEFAULT_TERMS
 
 HERE = Path(__file__).resolve().parent
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 
 
 def now():
@@ -301,6 +301,9 @@ def init():
             if db.execute("SELECT 1 FROM usage_events WHERE kind='rapid' LIMIT 1").fetchone():
                 usage_events.restore_rapid(db, config(db))
             db.execute("PRAGMA user_version=28")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 29:
+            # Existing checkpoints predate verified shutdown readings.
+            db.execute("PRAGMA user_version=29")
         if legacy:
             from .patrols import migrate_archives
 

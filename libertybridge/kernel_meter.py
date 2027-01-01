@@ -10,6 +10,7 @@ from itertools import chain
 from types import MappingProxyType
 
 from . import (
+    boot_guard,
     live_meter,
     outage_credits,
     outage_usage,
@@ -116,6 +117,17 @@ def _record_window(db, cfg, start, window, readings, bypass, owners):
             db.execute("RELEASE classify")
 
 
+def _clean_restart(db):
+    """A same-boot table replacement always needs investigation."""
+    last = db.execute("SELECT boot FROM kernel_shutdown WHERE id=1").fetchone()
+    if last is None:
+        return False
+    try:
+        return last[0] != boot_guard.boot_id()
+    except (OSError, ValueError):
+        return False
+
+
 def commit(db, cfg, snapshots, networks, bypass, *, sampled=None):
     """Apply each increment once, including a previous cycle's final increment.
 
@@ -171,7 +183,8 @@ def commit(db, cfg, snapshots, networks, bypass, *, sampled=None):
 
     for gen in prior.keys() - generations.keys():
         db.execute("DELETE FROM kernel_checkpoints WHERE generation=?", (gen,))
-    if prior and prior.keys().isdisjoint(generations):
+    replaced = bool(prior) and prior.keys().isdisjoint(generations)
+    if replaced and not _clean_restart(db):
         # An external table flush or reboot may have discarded the unpolled tail.
         gap = True
     for start, readings in sorted(cycles.items()):
@@ -206,7 +219,7 @@ def commit(db, cfg, snapshots, networks, bypass, *, sampled=None):
         cfg,
         sampled or stamp,
         datetime.fromisoformat(previous["stamp"])
-        if stable and not gap and not any(generations.values())
+        if stable and not replaced and not gap and not any(generations.values())
         else None,
         charged,
         owners,
@@ -237,14 +250,42 @@ def commit(db, cfg, snapshots, networks, bypass, *, sampled=None):
     return not gap
 
 
-def poll(ports):
-    """Only the controller reads nftables. Do not hold SQLite while it runs."""
-    from . import kernel_counters
-
+def _policy(ports):
     with state.database() as db:
         cfg = state.config(db)
         networks, bypass = traffic.policy(db)
         ports.validate(networks)
+    return cfg, networks, bypass
+
+
+def drain(ports):
+    """Checkpoint an isolated bridge without changing the kernel or granting access."""
+    from . import kernel_counters
+
+    if not boot_guard.detached(ports):
+        return
+    cfg, networks, bypass = _policy(ports)
+    snapshots = kernel_counters.final_sample(datetime.fromisoformat(cfg["end"]))
+    if not snapshots:
+        raise RuntimeError("No accounting counters available at shutdown")
+    # Failure to confirm isolation must not discard bytes we already read.
+    try:
+        boot = boot_guard.boot_id() if boot_guard.detached(ports) else None
+    except (OSError, ValueError):
+        boot = None
+    with state.database(write=True) as db:
+        if not db.execute("SELECT 1 FROM kernel_meter").fetchone():
+            return
+        ok = commit(db, state.config(db), snapshots, networks, bypass, sampled=cfg["as_of"])
+        if ok and boot and not any(s.overflow for s in snapshots):
+            db.execute("INSERT INTO kernel_shutdown VALUES(1,?)", (boot,))
+
+
+def poll(ports):
+    """Only the controller reads nftables. Do not hold SQLite while it runs."""
+    from . import kernel_counters
+
+    cfg, networks, bypass = _policy(ports)
     snapshots = kernel_counters.sample(
         ports, networks, datetime.fromisoformat(cfg["start"]), datetime.fromisoformat(cfg["end"])
     )

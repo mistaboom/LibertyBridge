@@ -76,7 +76,8 @@ class Profile:
     def restart(self, ports=PORTS):
         self.boot.return_value = "second"
         self.inventory.return_value = tuple(replace(p, master="") for p in ports)
-        with patch.object(interfaces.time, "sleep"):
+        with patch.object(interfaces, "time") as clock:
+            clock.monotonic.side_effect = lambda: sum(c.args[0] for c in clock.sleep.call_args_list)
             interfaces.activate()
 
 
@@ -95,7 +96,9 @@ class AssignmentTests(unittest.TestCase):
         original = h.installed()
         self.assertEqual(rpc(VIEW)["current"]["lan"]["mac"], CREW.mac)
         self.assertEqual(self.schedule(), {"changed": True})
+        h.inventory.reset_mock()
         interfaces.activate()
+        h.inventory.assert_not_called()
         self.assertEqual(h.installed(), original)
         self.assertEqual(rpc(VIEW)["pending"]["lan"]["mac"], NEW.mac)
         self.assertEqual((h.store / interfaces.NEXT).stat().st_mode & 0o777, 0o600)
@@ -126,6 +129,50 @@ class AssignmentTests(unittest.TestCase):
         self.schedule(dict(router=WAN.name, lan=CREW.name))
         h.restart((WAN, new))
         self.assertIn(new.mac, h.lan.read_text())
+
+    def test_boot_waits_for_reviewed_ports_to_settle_before_writing(self):
+        h = self.host
+        self.schedule()
+        router = replace(WAN, master="")
+        h.inventory.side_effect = [
+            ValueError("Ethernet ports changed during discovery."),
+            *[(router,)] * 16,
+            (router, replace(NEW, name="eth2")),
+            (router, replace(NEW, mac=CREW.mac)),
+            (router, replace(NEW, addressed=True)),
+            (router, NEW),
+        ]
+        h.restart()
+        self.assertEqual(h.lan.read_text(), f"{NEW.name} {NEW.mac}\n")
+        self.assertEqual(h.arm.read_bytes(), h.router.read_bytes() + h.lan.read_bytes())
+        self.assertFalse((h.store / interfaces.FAILED).exists())
+        self.assertEqual(len(list(h.store.glob("before-*"))), 1)
+
+    def test_boot_does_not_adopt_a_renamed_port_by_mac(self):
+        h = self.host
+        original = h.installed()
+        self.schedule()
+        with self.assertRaises(ValueError):
+            h.restart((WAN, replace(NEW, name="eth2")))
+        self.assertEqual(h.installed(), original)
+        self.assertTrue(rpc(VIEW)["failed"])
+        self.assertFalse(list(h.store.glob("before-*")))
+
+    def test_repeated_discovery_failure_is_bounded_and_not_retried_next_boot(self):
+        h = self.host
+        original = h.installed()
+        self.schedule()
+        h.inventory.reset_mock()
+        h.inventory.side_effect = ValueError("Cannot verify Ethernet ports.")
+        with self.assertRaisesRegex(ValueError, "Cannot verify"):
+            h.restart()
+        self.assertEqual(h.inventory.call_count, 31)
+        self.assertTrue((h.store / interfaces.FAILED).exists())
+        h.inventory.side_effect = None
+        h.inventory.reset_mock()
+        h.restart()
+        h.inventory.assert_not_called()
+        self.assertEqual(h.installed(), original)
 
     def test_standalone_move_keeps_address_resolver_and_https_permissions(self):
         h = self.host

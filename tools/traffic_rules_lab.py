@@ -28,30 +28,35 @@ def configure(lab):
     lab.bridge("meter", "br-test")
     for name, number in (("lan", 1), ("router", 2)):
         lab.node(name)
-        lab.connect("meter", name, name, "edge")
-        lab.attach("meter", name, "br-test")
-        lab.ip(name, "link", "set", "edge", "address", f"02:00:00:00:10:0{number}", "up")
-        for tag in TAGS:
-            port = "edge"
-            if tag:
-                port = f"tag{tag}"
-                lab.ip(
-                    name,
-                    "link",
-                    "add",
-                    "link",
-                    "edge",
-                    "name",
-                    port,
-                    "type",
-                    "vlan",
-                    "id",
-                    str(tag),
-                )
-                lab.ip(name, "link", "set", port, "up")
-            for ident in [1] if name == "lan" else [2, 3]:
-                lab.ip(name, "addr", "add", addr(tag, 4, ident) + "/24", "dev", port)
-                lab.ip(name, "addr", "add", addr(tag, 6, ident) + "/64", "dev", port, "nodad")
+        connect_endpoint(lab, name, name, f"02:00:00:00:10:0{number}")
+
+
+def connect_endpoint(lab, name, interface, mac):
+    """Wire a new bridge port while preserving the endpoint's network identity."""
+    lab.connect("meter", interface, name, "edge")
+    lab.attach("meter", interface, "br-test")
+    lab.ip(name, "link", "set", "edge", "address", mac, "up")
+    for tag in TAGS:
+        port = "edge"
+        if tag:
+            port = f"tag{tag}"
+            lab.ip(
+                name,
+                "link",
+                "add",
+                "link",
+                "edge",
+                "name",
+                port,
+                "type",
+                "vlan",
+                "id",
+                str(tag),
+            )
+            lab.ip(name, "link", "set", port, "up")
+        for ident in [1] if name == "lan" else [2, 3]:
+            lab.ip(name, "addr", "add", addr(tag, 4, ident) + "/24", "dev", port)
+            lab.ip(name, "addr", "add", addr(tag, 6, ident) + "/64", "dev", port, "nodad")
 
 
 def probe(lab, tag, version, ident, expected, *, payload=56):

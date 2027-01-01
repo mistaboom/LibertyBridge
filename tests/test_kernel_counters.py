@@ -21,6 +21,13 @@ class CounterTests(unittest.TestCase):
     def setUp(self):
         self.nft = self.enterContext(patch.object(counters.traffic_rules, "_nft"))
 
+    def dispatch_update(self):
+        self.nft.assert_called_once()
+        commands = self.nft.call_args.kwargs["data"]
+        for forbidden in ("delete table", "delete set", "create set", "flush", " drop"):
+            self.assertNotIn(forbidden, commands)
+        return commands
+
     def test_never_changes_foreign_table_or_unreadable_inventory(self):
         table = {"family": "bridge", "name": counters.TABLE, "handle": 10}
         for response in ("", "{}", '{"nftables":[]}', json.dumps({"nftables": [{"table": table}]})):
@@ -30,6 +37,18 @@ class CounterTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     counters.sample(PORTS, (), NOW, LATER)
                 self.nft.assert_called_once_with("-j", "list", "tables")
+
+    def test_shutdown_only_reads_existing_banks_and_keeps_late_rollover_bytes(self):
+        empty = counters.Snapshot(NEXT, LATER, {})
+        current = counters.Snapshot(CURRENT, NOW, {KEY: (20, 40)})
+        groups = {NEXT: empty, CURRENT: current}
+        with patch.object(counters, "_read", return_value=("installed", groups, {})):
+            self.assertEqual(counters.final_sample(LATER), (current,))
+            groups[NEXT] = counters.Snapshot(NEXT, LATER, {KEY: (3, 4)})
+            self.assertEqual(counters.final_sample(LATER), (current, groups[NEXT]))
+        with patch.object(counters, "_read", return_value=(None, {}, {})):
+            self.assertEqual(counters.final_sample(LATER), ())
+        self.nft.assert_not_called()
 
     def test_invalid_billing_boundaries_rejected_before_inspection(self):
         for start in (NOW.replace(tzinfo=None), NOW.replace(microsecond=1), LATER):
@@ -54,10 +73,34 @@ class CounterTests(unittest.TestCase):
         updated, _ = counters._dispatch(PORTS, local, CURRENT, NEXT, int(LATER.timestamp()))
         read.side_effect = [(fingerprint, groups, {}), (updated, groups, {})]
         self.assertEqual(counters.sample(PORTS, local, NOW, LATER), (current,))
-        commands = self.nft.call_args.kwargs["data"]
-        self.assertIn("192.0.2.0/24", commands)
-        for forbidden in ("delete table", "delete set", "create set", "flush", " drop"):
-            self.assertNotIn(forbidden, commands)
+        self.assertIn("192.0.2.0/24", self.dispatch_update())
+
+    def test_replacing_bridge_ports_preserves_counters_and_rebinds_both_directions(self):
+        def ports(lan, router, macs):
+            return SimpleNamespace(
+                lan=lan, router=router, macs=macs, bridge_mac=macs[1], address=PORTS.address
+            )
+
+        old = ports("inside", "outside", ("02:00:00:00:00:10", "02:00:00:00:00:11"))
+        new = ports("nic2", "nic3", ("02:00:00:00:00:20", "02:00:00:00:00:21"))
+        groups = {
+            CURRENT: counters.Snapshot(CURRENT, NOW, {KEY: (20, 40)}),
+            NEXT: counters.Snapshot(NEXT, LATER, {}),
+        }
+        reads = [
+            (counters._dispatch(pair, (), CURRENT, NEXT, int(LATER.timestamp()))[0], groups, {})
+            for pair in (old, new)
+        ]
+        with patch.object(counters, "_read", side_effect=reads):
+            self.assertEqual(counters.sample(new, (), NOW, LATER), (groups[CURRENT],))
+        commands = self.dispatch_update()
+        for generation in (CURRENT, NEXT):
+            self.assertIn(f'"nic2" . "nic3" : goto u_{generation}', commands)
+            self.assertIn(f'"nic3" . "nic2" : goto d_{generation}', commands)
+        for mac in new.macs:
+            self.assertIn(mac, commands)
+        for stale in (old.lan, old.router, *old.macs):
+            self.assertNotIn(stale, commands)
 
     def test_each_frame_dispatches_after_its_own_exclusions_in_cutoff_order(self):
         cutoff = int(LATER.timestamp())

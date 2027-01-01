@@ -42,6 +42,31 @@ class BootGuardTests(unittest.TestCase):
             boot_guard.guard("lan", "router")
             self.assertEqual(apply.call_count, 2)
 
+    def test_detachment_requires_the_original_managed_bridge_and_known_ports(self):
+        from types import SimpleNamespace
+
+        bridge = Path(self.enterContext(tempfile.TemporaryDirectory())) / "br-test"
+        self.enterContext(patch.object(boot_guard, "_BRIDGE", bridge))
+        (bridge / "bridge").mkdir(parents=True)
+        (bridge / "ifalias").write_text("LibertyBridge")
+        (bridge / "ifindex").write_text("15")
+        members = bridge / "brif"
+        members.mkdir()
+        ports = SimpleNamespace(
+            bridge=bridge.name, indices=(1, 2, 15), lan="inside", router="outside"
+        )
+        (members / "inside").mkdir()
+        (members / "outside").mkdir()
+        self.assertFalse(boot_guard.detached(ports))
+        (members / "inside").rmdir()
+        self.assertTrue(boot_guard.detached(ports))
+        (members / "outside").rename(members / "other")
+        self.assertFalse(boot_guard.detached(ports))
+        (members / "other").rename(members / "inside")
+        self.assertTrue(boot_guard.detached(ports))
+        (bridge / "ifindex").write_text("20")
+        self.assertFalse(boot_guard.detached(ports))
+
     def test_shutdown_rechecks_members_and_falls_back_to_router(self):
         bridge = Path(self.enterContext(tempfile.TemporaryDirectory())) / "br-lb"
         self.enterContext(patch.object(boot_guard, "_BRIDGE", bridge))

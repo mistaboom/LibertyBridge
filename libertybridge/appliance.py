@@ -408,6 +408,22 @@ def apply_saved(ipconfig: IPConfig, revision: str) -> bool:
     return response["changed"]
 
 
+def change_interfaces(db, operator, revision, *, roles):
+    """Submit reviewed names to the network helper, or explicitly cancel with None."""
+    from . import state, traffic
+
+    _require(not traffic.worker_update_active(), "Wait for the software update to finish.")
+    if roles is None:
+        message = dict(interfaces="cancel", revision=revision)
+        event = "Canceled scheduled interface change"
+    else:
+        message = dict(interfaces="schedule", revision=revision, roles=roles)
+        assignments = ", ".join(f"{key} {value}" for key, value in roles.items())
+        event = f"Scheduled interface change at next boot · {assignments}"
+    _require(exchange(message).get("changed") is True, "Check the interface settings again.")
+    state.audit(db, operator, event)
+
+
 if __name__ == "__main__":
     if os.geteuid() != 0:
         raise SystemExit("This helper requires a privileged systemd socket activation.")
