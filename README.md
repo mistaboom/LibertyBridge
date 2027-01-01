@@ -1,10 +1,10 @@
 # LibertyBridge
 
-LibertyBridge 0.30.0 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
+LibertyBridge 0.30.1 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
 
 [Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Domain alerts preview](docs/policy-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Stress tests](docs/performance.md) · [Architecture review](docs/architecture-review.md) · [Inline deployment plan](docs/inline.md)
 
-See the [0.30.0 release notes](docs/releases/v0.30.0.md) for automatic portal updates, bridge adapter replacement and upgrade guidance.
+See the [0.30.1 release notes](docs/releases/v0.30.1.md) for live indicator fixes, account balance refreshes and upgrade guidance.
 
 ## Install and update
 
@@ -36,7 +36,7 @@ For SSH recovery, pass `user@host` to `bash tools/open-preview.sh` or save the d
 
 ### Understanding usage
 
-The [automatic update indicator](docs/operations.md#automatic-updates) turns slowly while a reading is live and makes a quick turn when it changes. Close an expandable card to pause its detail checks. Your visible balances keep updating.
+The [automatic update indicator](docs/operations.md#automatic-updates) turns slowly while a reading is live and makes a quick turn after each successful check, even when the reading stays the same. Close an expandable card to pause its detail checks. Your visible balances keep updating.
 
 - **My usage** shows your balance, uploads, downloads and next reset. Expand **Usage stats** for your own billing graph and one ranked list for the cycle. [Internet traffic estimates](docs/monitoring.md#how-service-and-site-estimates-work) show separate shares for apps and sites, network owners, protocols and unclassified traffic. Local traffic stays out of usage. Expand **Onboard services** to see links your administrator has configured.
 - Under **Usage controls**, set an optional [daily budget](docs/operations.md#daily-budgeting) across all your devices. Choose a resume time and time zone. In **Enforce quotas**, reaching the daily budget pauses internet access until the next reset. To pause or rename just one device, open **Your devices → Manage**.

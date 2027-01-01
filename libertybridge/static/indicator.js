@@ -1,13 +1,17 @@
 "use strict";
 
-// Attach to an existing heading after scripting starts. The scheduler reports
-// successful checks separately from changes that actually reached the page.
+// Attach to an existing heading. A quick turn confirms a successful check,
+// including when the current reading or queue is unchanged.
 const liveIndicator = (() => {
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     function describe(icon, message) {
         icon.title = message;
         icon.setAttribute("aria-label", message);
+    }
+
+    function stopTurn(icon) {
+        for (const turn of icon.querySelector("path").getAnimations?.() || []) turn.cancel();
     }
 
     function watch(target) {
@@ -25,15 +29,16 @@ const liveIndicator = (() => {
         return icon;
     }
 
-    function checked(target, changed = false) {
+    function checked(target) {
         const icon = watch(target);
         if (!icon) return;
         icon.classList.remove("stale");
+        stopTurn(icon);
         icon.dataset.checked = new Date().toLocaleTimeString();
         describe(icon, "Last checked " + icon.dataset.checked);
         // A short turn on the path adds to the SVG's uninterrupted
         // rotation. Neither animation needs a JavaScript timer.
-        if (changed && !motion.matches && !icon.closest("details:not([open])")) {
+        if (!document.hidden && !motion.matches && !icon.closest("details:not([open])")) {
             icon.querySelector("path").animate?.([{transform: "rotate(0)"}, {transform: "rotate(1turn)"}],
                 {duration: 650, easing: "ease-in-out"});
         }
@@ -42,6 +47,7 @@ const liveIndicator = (() => {
     function failed(target) {
         const icon = watch(target);
         if (!icon) return;
+        stopTurn(icon);
         icon.classList.add("stale");
         const last = icon.dataset.checked;
         describe(icon, "Updates delayed" + (last ? " · Last checked " + last : ""));

@@ -47,26 +47,26 @@ def live_part(url, part):
 
 
 def check_live_indicator(page):
+    assert not page.locator(".page-heading .live-indicator").count()
     marker = page.locator("#cycle-title > .live-indicator")
     assert marker.is_visible()
     assert marker.evaluate("""icon => {
         const title = icon.parentElement;
         const arrow = icon.querySelector("path");
-        for (const turn of arrow.getAnimations()) turn.finish();
-        liveIndicator.checked(title);
+        for (const turn of arrow.getAnimations()) turn.cancel();
         const idle = icon.querySelector("svg").getAnimations().length === 1 &&
             arrow.getAnimations().length === 0;
-        liveIndicator.checked(title, true);
+        liveIndicator.checked(title);
         const turns = arrow.getAnimations();
-        for (const turn of turns) turn.finish();
         liveIndicator.failed(title);
-        const stale = icon.title.includes("delayed") && icon.classList.contains("stale");
+        const stale = icon.title.includes("delayed") && icon.classList.contains("stale") &&
+            !arrow.getAnimations().length;
         liveIndicator.checked(title);
         return idle && turns.length === 1 && stale && !icon.classList.contains("stale");
     }""")
     page.emulate_media(reduced_motion="reduce")
     assert marker.evaluate("""icon => {
-        liveIndicator.checked(icon.parentElement, true);
+        liveIndicator.checked(icon.parentElement);
         return !icon.getAnimations({subtree: true}).length;
     }""")
     page.emulate_media(reduced_motion="no-preference")
@@ -101,6 +101,7 @@ def check_usage_polling(page):
         with view.expect_response(lambda r: live_part(r.url, "daily")):
             view.clock.fast_forward(12000)
         view.locator("#usage-notice").filter(has_text="Internet access is off").wait_for()
+        assert not view.locator("#usage-controls .live-indicator").count()
         assert draft.input_value() == "23:58" and draft.evaluate(
             "el => el === document.activeElement"
         )
@@ -381,6 +382,7 @@ def exercise_updates(page, password):
             db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),) * 2)
         page.locator(".admin-nav").get_by_role("link", name="Status").click()
         page.wait_for_url("**/admin/status")
+        assert not page.locator(".page-heading .live-indicator").count()
         assert page.locator(".admin-page h2").all_text_contents() == [
             "Software updates",
             "Appliance health",
@@ -763,6 +765,7 @@ def exercise_inbox(page):
     settings.set_default_timeout(6000)
     settings.set_viewport_size({"width": 320, "height": 740})
     settings.goto(page.url.replace("/inbox", "/alerts/usage"))
+    assert not settings.locator(".live-indicator").count()
     panel = settings.locator("#warning-settings")
     assert panel.locator(":scope > .panel form").count() == 2
     assert settings.locator(".page-heading h1").inner_text() == "Usage alerts"
@@ -881,6 +884,8 @@ def exercise_alert_history(page):
     page.locator(".admin-nav").get_by_role("link", name="Alert history").click()
     page.wait_for_url("**/admin/alerts/history")
     history = page.locator("#alert-history")
+    assert history.locator("h2 > .live-indicator").is_visible()
+    assert not page.locator(".page-heading .live-indicator").count()
     usage = history.get_by_text("135.00 MB used", exact=True)
     note = history.get_by_text("Checked in the lab", exact=True)
     assert usage.is_visible() and note.is_visible()
@@ -1202,6 +1207,29 @@ def check_phone_approval(page):
     assert not page.locator("#directory-region [role=alert]").count()
 
 
+def check_pending_indicator(page, *, deferred):
+    """A checked, unchanged queue turns. A skipped read must stay idle."""
+    marker = page.locator(".page-heading h1 > .live-indicator")
+    marker.evaluate("""icon => {
+        for (const turn of icon.querySelector("path").getAnimations()) turn.cancel();
+        delete icon.dataset.checked;
+    }""")
+    with page.expect_response(lambda r: live_part(r.url, "accounts")) as poll:
+        page.clock.fast_forward(11000)
+    response = poll.value
+    response.finished()
+    headers = response.request.headers
+    assert "x-balance-revision" not in headers
+    assert ("x-directory-busy" in headers) == deferred
+    assert response.status == 204 or (response.status == 200 and "accounts" not in response.json())
+    if not deferred:
+        page.locator(".page-heading .live-indicator[data-checked]").wait_for()
+    assert marker.evaluate(
+        'icon => Boolean(icon.querySelector("path").getAnimations().length)'
+    ) == (not deferred)
+    return response.status
+
+
 def exercise_accounts(page, password):
     badge = page.locator('.admin-nav a[href="/admin/people"] .pending-count')
     banner = page.locator("a.pending-banner")
@@ -1246,6 +1274,7 @@ def exercise_accounts(page, password):
     manage.locator("[name=mode]").select_option("custom")
     manage.locator("[name=amount]").fill("3")
     queue.select_option("select[name=status]", "pending")
+    check_pending_indicator(queue, deferred=True)
     queue.locator("[data-discard]").click()
     assert manage.locator("[name=mode]").input_value() == "unlimited"
     assert not queue.locator("[data-drafts]").is_visible()
@@ -1254,11 +1283,11 @@ def exercise_accounts(page, password):
     queue.select_option("select[name=quota]", "standard")
     queue.locator("select[name=quota]").focus()
     assert not queue.locator("tbody[data-row]:visible").count()
-    with queue.expect_response(lambda r: live_part(r.url, "accounts")) as idle:
-        queue.clock.fast_forward(11000)
-    assert idle.value.status == 204 or (
-        idle.value.status == 200 and "accounts" not in idle.value.json()
-    )
+    if check_pending_indicator(queue, deferred=False) != 204:
+        # Shared badge or connectivity updates can yield 200 even while the
+        # roster is unchanged. Exercise an empty acknowledgement as well.
+        queue.route("**/live?*", lambda route: route.fulfill(status=204), times=1)
+        assert check_pending_indicator(queue, deferred=False) == 204
     with state.database(write=True) as db:
         samples.create(db, state.config(db), "Local console")
     queue.clock.fast_forward(11000)
@@ -1283,8 +1312,6 @@ def exercise_accounts(page, password):
     confirmed.check()
     # Simulate a stale displayed value with a sibling review in progress.
     # The balance refresh must patch the cell without detaching the review.
-    queue.select_option("select[name=status]", "")
-    queue.locator("[data-query]").focus()
     standard = queue.locator("tbody[data-username=test_standard]")
     used = standard.get_attribute("data-used")
     review = confirmed.element_handle()
@@ -1293,7 +1320,12 @@ def exercise_accounts(page, password):
         row.querySelector(".used").textContent = "";
         row.closest("[data-balance-revision]").dataset.balanceRevision = "0";
     }""")
-    queue.clock.fast_forward(11000)
+    # Leaving Pending should not make visible balances wait a full cycle.
+    with queue.expect_response(lambda r: live_part(r.url, "accounts")) as balances:
+        queue.select_option("select[name=status]", "")
+        queue.locator("[data-query]").focus()
+        queue.clock.fast_forward(500)
+    assert "x-balance-revision" in balances.value.request.headers
     queue.locator(f'tbody[data-username=test_standard][data-used="{used}"]').wait_for()
     assert standard.locator(".used").text_content() == state.volume(int(used))
     assert review.evaluate("el => el.isConnected && el.checked")
@@ -1772,6 +1804,10 @@ def exercise(browser, url):
                     inbox.observe(db, {(0, mac, str(LAB_NETWORK[i])) for i in (5, 6)}, {mac}, ())
         result = admin.goto(url + "/admin/" + section)
         assert result.status == 200
+        if section in ("inbox", "people"):
+            assert admin.locator(".page-heading h1 > .live-indicator").is_visible()
+        else:
+            assert not admin.locator(".live-indicator").count(), section
         if section == "agreement":
             admin.locator("#receipts > summary").click()
             query = admin.locator("#receipts [data-query]")
@@ -1859,12 +1895,14 @@ def exercise(browser, url):
     check_manual_device_form(mobile)
     controls = mobile.locator("#usage-controls > summary")
     controls.tap()
+    assert not controls.locator(".live-indicator").count()
     budget = mobile.locator("#daily-budget")
     budget.get_by_label("Use a daily budget").check()
     budget.locator("[name=reset_time]").fill("17:35")
     budget.locator("[name=zone]").select_option("America/Anchorage")
     budget.get_by_role("button", name="Save daily budget").click()
     controls.get_by_text("left today", exact=False).wait_for()
+    controls.locator(".live-indicator").wait_for()
     assert mobile.get_by_label("Daily budget used").is_visible()
     assert budget.locator("[name=reset_time]").input_value() == "17:35"
     assert budget.locator("[name=zone]").input_value() == "America/Anchorage"
@@ -1872,6 +1910,7 @@ def exercise(browser, url):
     check_layout(mobile)
     controls.tap()
     assert budget.is_hidden() and "17:35" in controls.inner_text()
+    assert not controls.locator(".live-indicator").is_visible()
     mobile.locator("#devices > summary").tap()
     mobile.locator("#devices details[data-device] > summary").first.tap()
     mobile.get_by_text("Pause internet", exact=True).click()

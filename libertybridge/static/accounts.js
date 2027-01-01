@@ -43,6 +43,19 @@ const liveAccounts = (() => {
     const directory = () => document.getElementById("directory-region");
     let lastBalances = Date.now();
     let pendingSort = false;
+    const hasBalances = region => Boolean(region.querySelector('[data-row]:not([hidden]):not([data-status="pending"])'));
+    let hiddenRegion;
+    document.addEventListener("lb:filtered", event => {
+        const region = directory();
+        if (!region?.contains(event.target)) return;
+        const revealed = hiddenRegion === region;
+        hiddenRegion = hasBalances(region) ? null : region;
+        // Pending skips ledger reads. Recheck a stale balance as soon as
+        // the filter exposes it, even if the roster revision is unchanged.
+        if (revealed && !hiddenRegion && Date.now() - lastBalances >= Number(region.dataset.poll)) {
+            document.dispatchEvent(new CustomEvent("lb:balances-visible"));
+        }
+    });
 
     function resort(region) {
         if (!pendingSort || formViews.busy(region)) return;
@@ -61,11 +74,14 @@ const liveAccounts = (() => {
         resort(region);
         headers["X-Directory-Revision"] = region.dataset.directoryRevision || "";
         if (formViews.busy(region)) headers["X-Directory-Busy"] = "1";
-        if (Date.now() - lastBalances >= Number(region.dataset.poll) &&
-            region.querySelector('[data-row]:not([hidden]):not([data-status="pending"])')) {
+        if (Date.now() - lastBalances >= Number(region.dataset.poll) && hasBalances(region)) {
             headers["X-Balance-Revision"] = region.dataset.balanceRevision;
-            lastBalances = Date.now();
         }
+    }
+
+    function checked(headers, started) {
+        // Aborted requests and transient failures must not postpone a retry.
+        if (headers["X-Balance-Revision"]) lastBalances = started;
     }
 
     function apply(update) {
@@ -89,8 +105,8 @@ const liveAccounts = (() => {
             pendingSort = true;
             resort(region);
         }
-        return changed;
+        return changed || null;
     }
 
-    return {prepare, apply};
+    return {prepare, checked, apply};
 })();

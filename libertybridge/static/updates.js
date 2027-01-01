@@ -21,10 +21,10 @@
             const next = doc?.getElementById(previous.id);
             if (!next) throw Error("Missing update panel");
             next.open = previous.open;
-            const changed = previous.querySelector(".stack").textContent !== next.querySelector(".stack").textContent ||
-                pending().dataset.updateProgress !== next.querySelector("[data-update-progress]")?.dataset.updateProgress;
-            refreshViews.replace(previous, next, "summary");
-            liveIndicator.checked(title, next.isConnected && changed);
+            if (previous.isConnected && pending()) {
+                refreshViews.replace(previous, next, "summary");
+                liveIndicator.checked(title);
+            }
         }
         watching = Boolean(pending());
         return watching;

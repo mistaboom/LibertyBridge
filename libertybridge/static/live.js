@@ -11,12 +11,23 @@
     const pageTitle = ".page-heading h1";
     const headings = {
         usage: "#balance-title", stats: "#usage-stats > summary h2",
-        daily: "#usage-controls > summary h2", overview: pageTitle,
+        daily: "#usage-controls > summary h2",
         pace: "#cycle-title", ranking: "#usage-ranking > summary h2", totals: "#traffic-heading",
-        inbox: pageTitle, accounts: pageTitle, history: pageTitle, review: pageTitle,
+        inbox: pageTitle, accounts: pageTitle, history: "#alert-history > .line h2",
         updates: "#software-updates > summary h2", logs: "#logs > summary h2",
         upstream: "#upstream > summary h2", health: "#appliance-health > summary h2"
     };
+    // Keep shared badges and review banners current without marking a
+    // settings page as live. A saved budget can activate or retire a reading.
+    function indicate(key, report = liveIndicator.watch) {
+        const heading = headings[key] && query(headings[key]);
+        if (!heading) return;
+        if (key === "daily" && !query("#usage-controls .daily-usage")) {
+            heading.querySelector(".live-indicator")?.remove();
+            return;
+        }
+        report(heading);
+    }
     function groups() {
         if (section === "overview") {
             const open = [];
@@ -141,9 +152,7 @@
         controller?.abort();
         const jobs = schedule();
         visible = view();
-        for (const key of Object.keys(headings)) {
-            if (key in jobs) liveIndicator.watch(headings[key]);
-        }
+        for (const key of Object.keys(jobs)) indicate(key);
         for (const key of Object.keys(due)) {
             if (reset || !(key in jobs) || key === "inbox") {
                 delete due[key];
@@ -188,22 +197,23 @@
             for (const key of keys) {
                 if (!(key in current)) continue;
                 const value = data[key];
-                let changed = false;
-                if (value) {
-                    changed = apply(key, value);
-                    if (changed !== false && value.v) versions[key] = value.v;
-                }
+                // An unchanged response confirms the current reading, including
+                // an empty Pending queue. A deferred edit still needs a retry.
+                const accepted = !value || apply(key, value) !== false;
+                if (accepted && value?.v) versions[key] = value.v;
+                const deferred = key === "accounts" && headers["X-Directory-Busy"] && !value;
                 due[key] = now + jobs[key] * 1000;
-                if (headings[key]) liveIndicator.checked(headings[key], changed);
+                if (accepted && !deferred) {
+                    if (key === "accounts") liveAccounts.checked(headers, now);
+                    indicate(key, liveIndicator.checked);
+                }
             }
             failures = 0;
             visible = view();
         } catch {
             if (id !== revision || document.hidden) return;
             failures++;
-            for (const key of keys) {
-                if (headings[key]) liveIndicator.failed(headings[key]);
-            }
+            for (const key of keys) indicate(key, liveIndicator.failed);
             if (keys.includes("traffic")) {
                 liveTraffic.stale();
                 delete versions.traffic;
@@ -230,10 +240,9 @@
     document.addEventListener("visibilitychange", () => restart(false, 80 + Math.random() * 700));
     window.addEventListener("pageshow", e => { if (e.persisted) restart(true); });
     document.addEventListener("lb:saved", () => restart(true));
+    document.addEventListener("lb:balances-visible", () => restart());
     visible = view();
-    for (const key of Object.keys(schedule())) {
-        if (headings[key]) liveIndicator.watch(headings[key]);
-    }
+    for (const key of Object.keys(schedule())) indicate(key);
     // Spread synchronized page loads over a full interval.
     arm(700 + Math.random() * 4000);
 })();

@@ -185,6 +185,7 @@ function setupTable(root, update = {}) {
             } else link.removeAttribute("aria-current");
         }
         checkDrafts();
+        root.dispatchEvent(new CustomEvent("lb:filtered", {bubbles:true}));
     }
 
     function sortRows(button, direction) {

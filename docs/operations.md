@@ -17,7 +17,7 @@ Administrators can open **Administration** from the top bar and return with **My
 
 ### Automatic updates
 
-With JavaScript enabled, a small arrow beside a page or card title turns slowly while automatic checks are active. A quick turn marks a change. Hover over the arrow to see the last successful check. An amber exclamation mark means updates are delayed. If it persists, reload the page and sign in again if prompted. Your browser’s reduced motion setting stops the animation.
+With JavaScript enabled, a small arrow beside a page or card title turns slowly while automatic checks are active. A quick turn confirms a successful check, even when the values are unchanged or the Pending queue is empty. Accounts and Inbox use a page indicator. Other live readings use the card title. Configuration pages can still update badges and review notices without a page indicator. Hover over the arrow to see the last successful check. An amber exclamation mark means updates are delayed. If it persists, reload the page and sign in again if prompted. Your browser’s reduced motion setting stops the animation.
 
 Expandable cards start closed unless you follow a link to a specific item or need to see an error, an active update or a health warning. Opening a card requests fresh details. Closing it stops those detail requests. Visible summaries, such as the daily balance and Inbox count, keep updating. Background tabs pause checks until you return. With scripting disabled, expand cards normally and reload to see newer readings.
 
