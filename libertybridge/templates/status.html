@@ -2,8 +2,33 @@
 {% include "updates.html" %}
 {% include "health.html" %}
 {% if connectivity is defined %}
-{% call disclosure("Upstream connectivity", id="upstream", meta="Observation only", opened=show_upstream) %}
+{% from "traffic_panels.html" import credit_status with context %}
+{% from "fields.html" import select_field %}
+{% from "identity.html" import confirm_operator %}
+{% from "feedback.html" import feedback %}
+{% call disclosure("Upstream connectivity", id="upstream", meta=credit_status(), opened=show_upstream or credit_error is defined, refresh="upstream") %}
   {% include "upstream.html" %}
+  <details id="credit-settings" class="connection-group" data-remember-open{% if credit_error is defined %} open{% endif %}>
+    <summary class="chevron"><span>Credit settings</span></summary>
+    <div class="stack">
+      <form class="stack" method="post" action="/admin/outage-credits#credit-settings" data-saved="Outage credit settings saved">
+        {{csrf()}}
+        <input type="hidden" name="previous" value="{{outage_mode}}"{% if credit_stale|default(false) %} disabled{% endif %}>
+        {{select_field('Outage credit mode', 'mode', outage_modes.items(), credit_choice|default(outage_mode), required=true, help='credit-help')}}
+        <small id="credit-help">Disabled stops new estimates. Observation only shows projected credits. Automatic outage credits restore eligible uploads to crew allowances. Changes apply to future readings only. Connectivity checks and raw usage totals stay active in every mode.</small>
+        {% if credit_stale|default(false) %}
+          <a href="/admin/status?upstream=1#credit-settings">Reload saved settings</a>
+        {% else %}
+          {{confirm_operator("password")}}
+          <button>Save credit settings</button>
+        {% endif %}
+      </form>
+      {% if credit_error is defined %}
+        {% call feedback('Check outage credit settings', 'credit-error') %}{{credit_error}}{% endcall %}
+      {% endif %}
+      <a href="/admin/outage-credits.csv">Download applied credits this cycle (CSV)</a>
+    </div>
+  </details>
 {% endcall %}
 {% endif %}
 {% call disclosure("Logs", id="logs") %}

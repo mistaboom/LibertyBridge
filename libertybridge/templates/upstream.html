@@ -1,34 +1,175 @@
-{% macro span(first, last) -%}
-  {{first}} – {{last[11:] if first[:10] == last[:10] else last}}
+{% from "sections.html" import reading %}
+{% macro amount(bytes) -%}
+  {{bytes|volume if bytes else '0 bytes'}}
 {%- endmacro %}
-<div id="upstream-report" class="stack">
-  <div class="line"><strong>Bridge connection</strong><b data-state="{{upstream.state}}">{{upstream.label}}</b></div>
-  {% if connectivity.checked %}
-    <small>Last check · {{connectivity.checked}} UTC · {{upstream.reason}}</small>
-    <small>Last success · {{connectivity.last_ok ~ ' UTC' if connectivity.last_ok else 'None since checks started'}} · Checking every {{upstream.interval}} seconds</small>
-  {% else %}
-    <small class="warning">No recent checks. Verify the upstream service and appliance clock.</small>
-  {% endif %}
-  <p>Public HTTPS checks show what the bridge can reach. Crew access, usage and quotas stay unchanged.</p>
-  <div>
-    <h3>Failed checks · UTC</h3>
-    <small>Each entry spans the first through last failure in a run of at least three. Congestion or filtering can also cause failures.</small>
-    {% for item in connectivity.history %}
-      <div class="row">
-        <b>{{span(item.first, item.last)}}</b>
-        <small>{{item.label}} · {{item.failures}} failed checks · {{item.reason}}</small>
-        {% if item.usage %}
-          <div>{{item.usage.uploaded|volume}} up · {{item.usage.downloaded|volume}} down · {{item.usage.people}} crew account{{'s' if item.usage.people != 1 else ''}}</div>
-          <small>Compared {{span(item.usage.start, item.usage.end)}} UTC</small>
-        {% else %}
-          <small>No complete minute with recent crew readings available.</small>
-        {% endif %}
+
+{% macro timeline(plot, key) %}
+{% if plot %}
+  <figure class="connection-plot" data-range="{{key}}">
+    <figcaption class="line">
+      <span>Crew traffic <small>MB/s · UTC</small></span>
+      <span class="connection-key"><span>Down</span><span>Up</span>{% if plot.bands %}<span>Incident</span>{% endif %}</span>
+    </figcaption>
+    <div class="connection-grid">
+    {% if plot.checks %}
+      <small>Checks</small>
+      <svg class="connection-checks" role="img" aria-label="{{plot.checks|length}} checks, {{plot.failed}} failed">
+        {% for check in plot.checks %}
+          {% if check.ok %}
+            <circle cx="{{check.x}}%" cy="9" r="2.6"><title>{{check.time}} UTC · Passed</title></circle>
+          {% else %}
+            <text x="{{check.x}}%" y="14" text-anchor="middle">×<title>{{check.time}} UTC · {{check.reason}}</title></text>
+          {% endif %}
+        {% endfor %}
+      </svg>
+    {% endif %}
+    {% if plot.bars or key == 'day' %}
+      <div class="connection-scale" aria-hidden="true">{% if plot.bars %}{% for tick in plot.scale %}<span>{{tick}}</span>{% endfor %}{% endif %}</div>
+      <div class="connection-rates" data-poll-focus="rates-{{key}}" role="img" aria-label="Assigned crew uploads and downloads in MB/s, {{'last 24 hours ending' if key == 'day' and not plot.since else plot.ticks[0] ~ ' to'}} {{plot.ticks[-1]}} UTC{% if plot.bands %}, {{plot.bands|length}} recorded incidents{% endif %}">
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          {% for x, width in plot.bands %}<rect class="connection-band" x="{{x}}" width="{{width}}" height="100"/>{% endfor %}
+          <path class="connection-guides" d="M0 0H100M0 50H100M0 100H100"/>
+          {% for bar in plot.bars -%}
+            <rect x="{{bar.x}}" width="{{bar.width}}" y="{{100-bar.height}}" height="{{bar.height}}" data-time="{{bar.time}}" data-up="{{bar.up}}" data-down="{{bar.down}}"/>
+          {%- endfor %}
+          <path class="connection-upload" d="{{plot.line}}"/>
+          {% if key == 'day' %}
+            {% for x, width in plot.bands %}<line class="connection-marker" x1="{{x}}" x2="{{x}}" y1="0" y2="100"/>{% endfor %}
+          {% endif %}
+          <line class="connection-cursor" y1="0" y2="100" visibility="hidden"/>
+        </svg>
+        <div class="connection-tip" hidden aria-hidden="true"></div>
       </div>
-    {% else %}
-      <p>No repeated failures recorded.</p>
-    {% endfor %}
+    {% endif %}
+      <div class="connection-times">{% for tick in plot.ticks %}<span>{{tick}}</span>{% endfor %}</div>
+    </div>
+    {% if not plot.bars %}<small>No recent crew readings.</small>
+    {% elif plot.since %}<small>Crew readings from {{plot.since}} UTC</small>{% endif %}
+  </figure>
+{% endif %}
+{% endmacro %}
+
+{% macro accounts(data, scope, incident=None) %}
+  <div class="line">
+    <strong>{{amount(data.potential)}} projected · {{amount(data.applied)}} applied</strong>
+    <small>{{amount(data.uploaded)}} up · {{amount(data.downloaded)}} down</small>
   </div>
-  {% if connectivity.history %}
-    <small>Only full minutes inside each interval are compared, using available crew readings from this patrol and cycle within the last 24 hours. These totals cannot establish whether traffic reached the internet or what the provider billed.</small>
+  <small>{{data.seconds}} seconds covered · {{data.polls}} complete meter interval{{'s' if data.polls != 1 else ''}}</small>
+  {% if data.rows %}
+    {% if incident %}
+      <details class="connection-group" id="crew-{{incident}}" data-remember-open>
+        <summary class="chevron" data-poll-focus="crew-{{incident}}">
+          <span>By crew account</span><span class="tag muted">{{data.rows|length}}</span>
+        </summary>
+    {% endif %}
+    <table class="data-table figures" aria-label="By crew account · {{scope}}">
+      {% set columns = [('Projected', 'potential'), ('Applied', 'applied'), ('Uploads', 'uploaded'), ('Downloads', 'downloaded')] %}
+      <thead><tr>
+        <th scope="col">Crew account</th>
+        {% for label, field in columns %}<th scope="col">{{label}}</th>{% endfor %}
+      </tr></thead>
+      <tbody>
+        {% for account in data.rows %}
+          <tr>
+            <th scope="row">{{account.full_name|admin_name}}{% if account.username %}<small>{{account.username}}</small>{% endif %}</th>
+            {% for label, field in columns %}
+              <td data-label="{{label}}" title="{{'{:,}'.format(account[field])}} bytes">{{amount(account[field])}}</td>
+            {% endfor %}
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% if incident %}</details>{% endif %}
+  {% else %}
+    <small>No assigned crew traffic in these intervals.</small>
   {% endif %}
+{% endmacro %}
+
+<div id="upstream-report">
+  <small class="warning" data-connection-stale hidden>Refresh failed. Showing previous readings.</small>
+  <details id="connection-details" data-remember-open>
+    <summary class="chevron" data-poll-focus="connection-details">
+      <span class="connection-now">
+        <span class="tag {{'muted' if upstream.state in ('unknown','checking') else 'warning' if upstream.state != 'online'}}" data-state="{{upstream.state}}">{{upstream.label}}</span>
+        {% if connectivity.checked %}<small>{{connectivity.checked[11:]}} UTC</small>{% endif %}
+      </span>
+      <span>{% if connectivity.availability %}{{connectivity.availability}} online · 24 h{% elif connectivity.checked %}Measuring time online{% else %}Check details{% endif %}</span>
+    </summary>
+    {% if connectivity.checked %}
+      <div class="grid readings">
+        {{reading('Latest result', upstream.reason)}}
+        {{reading('Check interval', upstream.interval ~ ' seconds')}}
+        {{reading('Observed time · 24 h', connectivity.observed)}}
+        {{reading('Estimated downtime', connectivity.offline if connectivity.availability else 'Unknown')}}
+        {{reading('Last full success', connectivity.last_ok ~ ' UTC' if connectivity.last_ok else 'None')}}
+      </div>
+      <small>Time online uses verified HTTPS replies and repeated connection failures. Gaps and inconclusive checks are excluded.</small>
+    {% else %}
+      <small>Verify the upstream service and appliance clock.</small>
+    {% endif %}
+  </details>
+  {% if not connectivity.checked %}
+    <small class="warning">No recent checks.</small>
+  {% elif upstream.state == 'partial' %}
+    <small class="warning">One destination keeps failing while another responds.</small>
+  {% elif upstream.state == 'dns' %}
+    <small class="warning">DNS lookups failed. HTTPS still works at a saved address.</small>
+  {% elif upstream.state in ('unknown','suspected','unreachable') %}
+    <small class="warning">{{upstream.reason}}</small>
+  {% endif %}
+  {% if connectivity.day or connectivity.plot %}
+    <div class="connection-view">
+      {% if connectivity.day and connectivity.plot %}
+        <div class="connection-range" role="group" aria-label="Time range">
+          {% for value, label in [('day', '24 h'), ('live', '3 min')] %}
+            <label><input type="radio" name="connection-range" value="{{value}}" data-poll-focus="range-{{value}}"{{' checked' if loop.first}}><span>{{label}}</span></label>
+          {% endfor %}
+        </div>
+      {% endif %}
+      {{timeline(connectivity.day, 'day')}}
+      {{timeline(connectivity.plot, 'live')}}
+    </div>
+  {% endif %}
+  {% set total = connectivity.exposure %}
+  <details class="connection-group" id="exposure-total" data-remember-open>
+    <summary class="chevron" data-poll-focus="exposure-total">
+      <span>{{'Applied credits' if outage_mode == 'auto' else 'Projected credits'}}</span>
+      {% if total %}<b>{{amount(total.applied if outage_mode == 'auto' else total.potential)}}</b>{% else %}<small>No estimate</small>{% endif %}
+    </summary>
+    <div class="connection-body">
+      <small>Last 24 hours · Current patrol and billing cycle</small>
+      <small>Projected credits cover uploads during repeated connection failures with no crew or unassigned downloads. Only applied credits change balances. Provider billing is unknown.</small>
+      {% if total %}
+        {{accounts(total, 'all covered intervals')}}
+      {% else %}
+        <small>No complete meter intervals available for an estimate.</small>
+      {% endif %}
+    </div>
+  </details>
+  <details class="connection-group" id="connection-history" data-remember-open>
+    <summary class="chevron" data-poll-focus="connection-history"><span>Incident history</span><span class="tag muted">{{connectivity.history|length}}</span></summary>
+    {% for item in connectivity.history %}
+      <details class="connection-incident" id="incident-{{item.key}}" data-remember-open>
+        <summary class="chevron" data-poll-focus="incident-{{item.key}}">
+          <span>{{item.first[5:]}} UTC</span>
+          <small>{{item.label}} · {{item.seconds}} s</small>
+        </summary>
+        <div class="connection-body">
+          <small>{{item.first}} – {{item.last[11:] if item.first[:10] == item.last[:10] else item.last}} UTC · {{item.failures}} failed checks</small>
+          <small>{{item.reason}}</small>
+          {{timeline(item.plot, item.key)}}
+          {% if item.exposure %}
+            {{accounts(item.exposure, 'incident starting ' ~ item.first ~ ' UTC', item.key)}}
+          {% else %}
+            <small>{{'No complete meter intervals available for this incident.' if item.outage else 'Excluded from the estimate. Insufficient evidence of a connection outage.'}}</small>
+            {% if item.usage %}
+              <small>Full minutes only · {{item.usage.start}} – {{item.usage.end}} UTC · {{amount(item.usage.uploaded)}} up · {{amount(item.usage.downloaded)}} down · {{item.usage.people}} crew account{{'s' if item.usage.people != 1 else ''}}</small>
+            {% endif %}
+          {% endif %}
+        </div>
+      </details>
+    {% else %}
+      <small>No repeated failures recorded.</small>
+    {% endfor %}
+  </details>
 </div>

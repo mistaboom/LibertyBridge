@@ -13,6 +13,10 @@
   <div>
     {{reading('Downloads', balance.down|volume)}}
     {{reading('Uploads', balance.up|volume)}}
+    {% if balance.credited is defined %}
+      {{reading('Outage credits', '−' ~ (balance.credited|volume))}}
+      <small>Usage includes these credits. Device and service totals show traffic before credits.</small>
+    {% endif %}
     <small>Resets {{cfg.end|date(plan.zone)}}</small>
   </div>
 </section>

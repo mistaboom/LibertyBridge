@@ -65,6 +65,7 @@ def backup():
                 "device_signouts",
                 "device_conflicts",
                 "recent_usage",
+                "outage_polls",
                 "usage_reviews",
                 "usage_events",
                 "password_requests",

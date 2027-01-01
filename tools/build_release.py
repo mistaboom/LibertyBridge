@@ -130,6 +130,8 @@ def build(output, tag, *, cross_root=None, key_stdin=False):
             "deploy/libertybridge-upstream.service",
             "libertybridge/upstream_probe.py",
             "libertybridge/upstream.py",
+            "libertybridge/outage_usage.py",
+            "libertybridge/outage_credits.py",
             "libertybridge/boot_guard.py",
             "libertybridge/ethernet.py",
             "libertybridge/interfaces.py",

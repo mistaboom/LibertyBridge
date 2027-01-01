@@ -1,5 +1,9 @@
-{% from "traffic_panels.html" import control, totals, portal_status with context %}
+{% from "traffic_panels.html" import control, totals, portal_status, upstream_link, credit_status with context %}
+{{upstream_link()}}
 {{control()}}
 {% if scope == 'overview' %}{{totals()}}{% endif %}
 {% if scope == 'network' %}{{portal_status()}}{% endif %}
-{% if scope == 'status' and connectivity is defined %}{% include "upstream.html" %}{% endif %}
+{% if scope == 'status' and connectivity is defined %}
+  {{credit_status()}}
+  {% include "upstream.html" %}
+{% endif %}

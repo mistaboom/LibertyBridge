@@ -127,10 +127,7 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
     // Reading an expanded group doesn't pause polling. Only carry an unsent
     // note across a sibling action if the exact observation is still pending.
     function restoreGroups(previous, current) {
-        for (const group of previous.querySelectorAll("details[data-remember-open][open]")) {
-            const next = current.querySelector(`details[data-remember-open]#${CSS.escape(group.id)}`);
-            if (next) next.open = true;
-        }
+        refreshViews.restoreDetails(previous, current);
         for (const note of previous.querySelectorAll("textarea[data-review-note]")) {
             if (!note.value || note.form.hasAttribute("aria-busy")) continue;
             const next = current.querySelector(`textarea[data-review-note="${CSS.escape(note.dataset.reviewNote)}"]`);

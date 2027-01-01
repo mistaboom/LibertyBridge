@@ -201,19 +201,69 @@ def exercise_overview(page):
     print("PASS  Administration navigation, recorded totals, keyboard and touch chart")
 
 
+def check_upstream_header(page):
+    """The connection belongs with the brand on both header layouts."""
+    for width in (320, 355, 390, 768, 1024, 1340):
+        page.set_viewport_size({"width": width, "height": 844})
+        assert page.locator("header .ship").is_visible() == (width > 1000)
+        assert page.locator("#traffic-control .upstream-link").count() == 0
+        assert page.locator("header").evaluate("""header => {
+            const box = name => header.querySelector(name).getBoundingClientRect();
+            const brand = box(".brand"), ship = box(".ship"), label = box("#upstream-label");
+            const center = box => (box.top + box.bottom) / 2;
+            const picker = box(".mode-picker"), button = box(".admin-controls .button");
+            return (ship.width ? ship : brand).right <= label.left &&
+                Math.abs(center(brand) - center(label)) < 2 &&
+                (picker.right > button.left || Math.abs(center(picker) - center(button)) < 2) &&
+                getComputedStyle(header.querySelector("#upstream-label")).borderLeftWidth !== "0px";
+        }"""), width
+
+
 def exercise_updates(page, password):
     # This test never contacts a release server or queues real maintenance.
     now = int(time.time())
-    outage = upstream.Incident(now - 150, now, 31, "unreachable", "network")
+    outage = upstream.Incident(now - 150, now, 31, "unreachable", "network", {"network": 31})
+    report = dict(
+        uploaded=11_510_010,
+        downloaded=981_504,
+        potential=8_000_000,
+        applied=3_000_000,
+        seconds=24,
+        polls=8,
+    )
+    report["rows"] = [dict(full_name="Robin Example", username="robin-test", **report)]
     with (
         patch.object(updates, "status", return_value=updates.snapshot("idle")) as status,
         patch.object(updates, "request") as request,
         # Keep the synthetic meter healthy while two independent refresh timers run.
         patch.object(web.traffic, "STALE", 120),
+        patch("libertybridge.outage_usage.compare", return_value=(report, {outage.first: report})),
+        patch(
+            "libertybridge.recent_usage.rates",
+            return_value=[(now - i - 300, now - i, 0.2, 1.2) for i in range(86100, -1, -300)],
+        ),
+        patch(
+            "libertybridge.outage_usage.rates",
+            return_value=[
+                (now - i - 3, now - i, 0.1, 0 if i < 150 else 1.5) for i in range(174, 0, -3)
+            ],
+        ),
         patch.object(
             upstream,
             "read",
-            return_value=upstream.Report(now, now - 155, 5, "unreachable", "network", (outage,)),
+            return_value=upstream.Report(
+                now,
+                now - 155,
+                5,
+                "unreachable",
+                "network",
+                (outage,),
+                now - 170,
+                {"network": 31, "ok": 4},
+                tuple((now - i, "network" if i <= 150 else "ok") for i in range(170, -1, -5)),
+                online_seconds=15,
+                offline_seconds=150,
+            ),
         ) as checks,
     ):
         with state.database(write=True) as db:
@@ -226,10 +276,46 @@ def exercise_updates(page, password):
             "Upstream connectivity",
             "Logs",
         ]
+        check_upstream_header(page)
         page.set_viewport_size({"width": 390, "height": 844})
         page.locator(".upstream-link").click()
         page.locator("#upstream-report").wait_for()
-        assert "31 failed checks" in page.locator("#upstream-report").inner_text()
+        assert "9.09% online · 24 h" in page.locator("#connection-details summary").inner_text()
+        assert not page.locator("#connection-history").evaluate("el => el.open")
+        day = page.locator('[data-range="day"]')
+        assert day.is_visible()
+        assert day.locator("rect[data-time]").count() == 288
+        assert day.locator(".connection-marker").count() == 1
+        assert not page.locator(".connection-checks").is_visible()
+        daily = day.locator(".connection-rates")
+        daily.tap()
+        assert "1.200 MB/s" in daily.get_attribute("aria-valuetext")
+        page.get_by_role("radio", name="3 min").check()
+        assert not day.is_visible()
+        assert page.locator(".connection-checks text").count() == 31
+        chart = page.locator('[data-range="live"] .connection-rates')
+        assert chart.is_visible()
+        chart.press("Home")
+        assert "1.500 MB/s" in chart.get_attribute("aria-valuetext")
+        chart.press("End")
+        assert "0.000 MB/s" in chart.get_attribute("aria-valuetext")
+        chart.press("Escape")
+        assert not chart.locator(".connection-tip").is_visible()
+        page.locator("#exposure-total summary").click()
+        assert "8.00 MB projected · 3.00 MB applied" in page.locator("#exposure-total").inner_text()
+        settings = page.locator("#credit-settings")
+        settings.locator("summary").click()
+        selection = settings.get_by_role("combobox")
+        assert selection.input_value() == "observe"
+        selection.select_option("auto")
+        draft = selection.element_handle()
+        page.locator("#connection-history > summary").click()
+        incident = page.locator("#connection-history .connection-incident")
+        incident.locator(":scope > summary").click()
+        assert "31 failed checks" in incident.inner_text()
+        assert not incident.get_by_role("rowheader").is_visible()
+        incident.get_by_text("By crew account", exact=True).click()
+        assert incident.get_by_role("rowheader").is_visible()
         check_layout(page)
         # A changing advisory label must keep the mode control and disclosure intact.
         picker = page.locator(".mode-picker").element_handle()
@@ -240,6 +326,31 @@ def exercise_updates(page, password):
         assert page.locator("header").bounding_box() == top
         assert picker.evaluate("el => el.isConnected")
         assert page.locator("#upstream[open] [data-state=online]").is_visible()
+        assert page.locator("#upstream-report details[open] table:visible").count() == 2
+        assert incident.locator("summary:focus").count() == 1
+        assert draft.evaluate("el => el.isConnected") and selection.input_value() == "auto"
+        password_field = settings.locator("[name=password]")
+        submit = settings.get_by_role("button", name="Save credit settings")
+        password_field.fill(secrets.token_urlsafe())
+        submit.click()
+        check_feedback(settings.locator("[role=alert]"))
+        assert selection.input_value() == "auto" and not password_field.input_value()
+        assert page.locator("#credit-mode").inner_text() == "Observation only"
+        password_field.fill(password)
+        submit.click()
+        page.locator("#credit-mode", has_text="Automatic outage credits").wait_for()
+        assert selection.input_value() == "auto" and not password_field.input_value()
+        assert "3.00 MB" in page.locator("#exposure-total summary").inner_text()
+        assert incident.get_by_role("rowheader").is_visible()
+        assert chart.is_visible()
+        chart.press("Home")
+        assert "1.500 MB/s" in chart.get_attribute("aria-valuetext")
+        selection.select_option("observe")
+        password_field.fill(password)
+        submit.click()
+        page.locator("#credit-mode", has_text="Observation only").wait_for()
+        page.get_by_role("radio", name="24 h").check()
+        assert day.is_visible()
         page.set_viewport_size({"width": 1340, "height": 880})
         page.locator(".admin-nav").get_by_role("link", name="Status").click()
         page.wait_for_url("**/admin/status")
@@ -297,6 +408,7 @@ def exercise_updates(page, password):
         restarting.wait_for()
         header = page.locator("#traffic-control [data-stale]")
         header.get_by_text("Portal restarting…").wait_for()
+        assert page.locator("header #upstream-label").inner_text() == "Unknown"
         assert "Internet mode unconfirmed" not in header.inner_text()
         assert "Update failed" not in page.locator("body").inner_text()
         request.assert_called_with("install", "1.2.3", "monitor")

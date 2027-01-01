@@ -1,10 +1,10 @@
 # LibertyBridge
 
-LibertyBridge 0.28.2 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
+LibertyBridge 0.29.0 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
 
 [Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Domain alerts preview](docs/policy-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Stress tests](docs/performance.md) · [Architecture review](docs/architecture-review.md) · [Inline deployment plan](docs/inline.md)
 
-See the [0.28.2 release notes](docs/releases/v0.28.2.md) for [onboard DNS shortcuts](docs/tls.md#optional-onboard-dns-names) and [phone connection checks](docs/operations.md#if-a-phone-cannot-open-the-portal).
+See the [0.29.0 release notes](docs/releases/v0.29.0.md) for daily budgets, more reliable approvals on phones, upstream connectivity graphs and optional outage credits.
 
 ## Install and update
 
@@ -36,13 +36,16 @@ For SSH recovery, pass `user@host` to `bash tools/open-preview.sh` or save the d
 
 ### Understanding usage
 
-- **My usage** shows your balance, uploads, downloads and next reset. Expand **Usage stats** for your own billing graph and one ranked list for the cycle. [Internet traffic estimates](docs/monitoring.md#how-service-and-site-estimates-work) show separate shares for apps and sites, network owners, protocols and unclassified traffic. Local traffic stays out of usage. **Your devices** contains device controls. **Onboard services** opens by default when links are configured.
+- **My usage** shows your balance, uploads, downloads and next reset. Expand **Usage stats** for your own billing graph and one ranked list for the cycle. [Internet traffic estimates](docs/monitoring.md#how-service-and-site-estimates-work) show separate shares for apps and sites, network owners, protocols and unclassified traffic. Local traffic stays out of usage. **Onboard services** opens by default when links are configured.
+- Under **Usage controls**, set an optional [daily budget](docs/operations.md#daily-budgeting) across all your devices. Choose a resume time and time zone. In **Enforce quotas**, reaching the daily budget pauses internet access until the next reset. To pause or rename just one device, open **Your devices → Manage**.
 - **Overview** compares recorded vessel usage with even pace across the ISP plan. Hover, tap, use the arrow keys or expand **Daily figures**. **Live traffic this cycle** includes aggregate estimates and an hourly CSV. See [how attribution works](docs/monitoring.md#reading-the-dashboard).
 - The bridge [automatically assigns earlier usage](docs/operations.md#assigning-earlier-usage) when an eligible device matches the same VLAN and apparent hardware MAC. Earlier traffic from private MACs or devices with conflicting owners stays **Unassigned**. The vessel total stays the same.
 - **[Inbox](docs/operations.md#administrator-inbox)** groups pending applications, crew password reset requests, policy alerts, device conflicts, traffic worker issues and allowance warnings. For a device handoff, compare the owners and keep the registration or remove the device from one or all current registrations.
 - Open **Alerts → Domain alerts** to [manage policies](docs/operations.md#policy-alerts), edit blocklist URLs, set a per-connection download threshold or test a domain. Adult, Gambling and Piracy start enabled. VPN / Proxy starts disabled. Use [Usage alerts](docs/operations.md#usage-warning-settings) to adjust rapid-use and allowance warnings. [Alert history](docs/operations.md#alert-history) combines them with domain matches. Review [matching downloads](docs/monitoring.md#policy-alerts) in **Inbox**. The appliance refreshes [domain lists](docs/domain-sources.md) automatically.
 - **Network → Infrastructure bypass list** maintains labeled server and container MACs. Use **Appliance IP and DNS** to review and apply address changes. [Network interfaces](docs/operations.md#changing-network-interfaces) lets you reassign wired ports for the next startup.
 - Open **System → Status** for software updates, appliance health and logs. **Appliance health** shows the provider clock, synchronization status, latest snapshot, disk space and database usage.
+- Select the administrator header’s connection status to open [Upstream connectivity](docs/monitoring.md#upstream-connectivity). Compare crew traffic with failed checks over **24 h** or **3 min**. The rolling percentage online covers only measured time since the observer last started, up to 24 hours. By default a commissioned bridge checks HTTPS every five seconds. These [configurable checks](docs/monitoring.md#configuring-checks-on-a-metered-connection) use provider data and stay out of crew totals.
+- Outage credits start in **Observation only**. Review projections by account before enabling **Automatic outage credits** under **Credit settings**. Only applied credits restore allowance. Gross traffic records stay intact. Administrators can download a CSV of credits applied this billing cycle.
 
 ## Data plan
 

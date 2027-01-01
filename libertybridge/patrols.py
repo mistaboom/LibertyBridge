@@ -123,6 +123,7 @@ def close(db, cfg, operator, form):
         db.execute("DELETE FROM device_owners")
         db.execute("DELETE FROM device_signins")
         db.execute("DELETE FROM recent_usage")
+        db.execute("DELETE FROM outage_polls")
         db.execute("DELETE FROM usage_reviews")
         db.execute("DELETE FROM usage_events")
         # Preserve only the anonymous counter positions across a patrol

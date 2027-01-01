@@ -44,6 +44,7 @@ from . import (
     identity,
     inbox,
     manual_devices,
+    outage_credits,
     pace,
     patrols,
     policies,
@@ -220,7 +221,11 @@ def upstream_status(db, context, scope):
         report = upstream.read()
         context["upstream"] = report
         if scope == "status":
-            context["connectivity"] = report.details(db, context["cfg"])
+            context.update(
+                connectivity=report.details(db, context["cfg"]),
+                outage_mode=outage_credits.mode(db),
+                outage_modes=outage_credits.MODES,
+            )
 
 
 def portal_page(db, template, **context):
@@ -792,6 +797,14 @@ def admin_view(db, req, ctx, path, *, readonly):
             media_type="text/csv",
             headers={"Content-Disposition": 'attachment; filename="libertybridge-traffic.csv"'},
         )
+    if path == "admin/outage-credits.csv":
+        return Response(
+            outage_credits.export(db, cfg),
+            media_type="text/csv",
+            headers={
+                "Content-Disposition": 'attachment; filename="libertybridge-outage-credits.csv"'
+            },
+        )
     if match := re.fullmatch(r"admin/archives/([a-f0-9]{64})\.zip", path):
         source, size, name = patrols.download(db, match[1])
         return StreamingResponse(
@@ -863,6 +876,30 @@ def admin_submit(db, req, ctx, path, form):
         except Problem as exc:
             return admin_retry(db, req, ctx, "status", exc, update_error=exc.message)
         return redirect("/admin/status?updates=1#software-updates")
+    if path == "admin/outage-credits":
+        check(ctx["traffic"]["enabled"], "A commissioned bridge is required.", 409)
+        choice = form.get("mode")
+        try:
+            verify_operator(db, op, form.get("password", ""))
+            check(choice in outage_credits.MODES, "Choose an outage credit mode.")
+            check(
+                form.get("previous") == outage_credits.mode(db),
+                "The outage credit mode changed. Review the saved setting first.",
+                409,
+            )
+            outage_credits.configure(db, cfg, choice, op)
+        except Problem as exc:
+            return admin_retry(
+                db,
+                req,
+                ctx,
+                "status",
+                exc,
+                credit_error=exc.message,
+                credit_stale=exc.status == 409,
+                credit_choice=choice if choice in outage_credits.MODES else outage_credits.mode(db),
+            )
+        return redirect("/admin/status?saved=1&upstream=1#upstream")
     if path == "admin/captive-portal":
         try:
             verify_operator(db, op, form.get("password", ""))

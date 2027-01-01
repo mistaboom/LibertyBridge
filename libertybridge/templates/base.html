@@ -23,12 +23,12 @@
   <a href="/" class="brand"><img width="36" height="36" src="{{asset_urls['mark.svg']}}" alt="">LibertyBridge</a>
   {% if user or operator %}<span class="ship">{{cfg.vessel}}</span>{% endif %}
   {% if operator %}
-  <div class="admin-controls">
     {% if monitoring %}
-      {% with scope=scope|default(mode_page|default('dashboard')) %}
-        {% from "traffic_panels.html" import control with context %}{{control()}}
-      {% endwith %}
+      {% from "traffic_panels.html" import control, upstream_link with context %}
+      {{upstream_link()}}
     {% endif %}
+  <div class="admin-controls">
+    {% if monitoring %}{{control()}}{% endif %}
     {% if scope is defined %}<a class="button secondary" href="/dashboard">My usage</a>
     {% else %}<a class="button secondary" href="/admin">Administration{{pending_count(inbox_count|default(0), repeated=true)}}</a>{% endif %}
   </div>

@@ -154,16 +154,25 @@ def personal_summary(db, cfg, account, *, now: datetime) -> PersonalSummary:
     # the graph stops at now. Balances continue to reflect the full cycle.
     if ranges[-1][2] < cfg["end"]:
         ranges.append((None, ranges[-1][2], cfg["end"]))
-    readings = [[0, 0, 0] for _ in window.checkpoints]
+    periods = [[0, 0, 0] for _ in window.checkpoints]
     devices = {}
-    uploaded = downloaded = 0
-    for index, device, up, down in state.device_periods(db, account["person"], ranges):
+    uploaded = downloaded = credited = 0
+    for index, device, up, down in state.device_periods(
+        db, account["person"], ranges, include_credits=True
+    ):
+        if device is None:
+            credited += up
+            if index is not None:
+                periods[index][2] += up
+            continue
         if index is not None:
-            readings[index][0] += up + down
+            periods[index][0] += up
+            periods[index][1] += down
         uploaded += up
         downloaded += down
         devices[device] = devices.get(device, 0) + up + down
-    balance = state.balance_from_totals(cfg, account, uploaded, downloaded)
+    balance = state.balance_from_totals(cfg, account, uploaded, downloaded, credited)
+    readings = [(state.charged_bytes(*period), 0, 0) for period in periods]
     cycle = _report(cfg, window, balance["limit"], readings)
     return PersonalSummary(cycle, balance, devices)
 

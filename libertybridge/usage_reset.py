@@ -20,6 +20,8 @@ def clear(db):
         policy_events.clear(db)
         db.execute("DELETE FROM device_conflicts")
         db.execute("DELETE FROM recent_usage")
+        db.execute("DELETE FROM outage_polls")
+        db.execute("DELETE FROM outage_credits")
         db.execute("DELETE FROM usage_reviews")
         db.execute("DELETE FROM usage_events")
         from . import kernel_meter

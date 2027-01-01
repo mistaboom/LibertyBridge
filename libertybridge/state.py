@@ -19,7 +19,7 @@ from .ipconfig import IPConfig
 from .terms import DEFAULT_TERMS
 
 HERE = Path(__file__).resolve().parent
-SCHEMA_VERSION = 26
+SCHEMA_VERSION = 27
 
 
 def now():
@@ -278,9 +278,23 @@ def init():
 
             usage_totals.rebuild(db)
             db.execute("PRAGMA user_version=24")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 25:
+            # The new diagnostic table starts empty. Minutes cannot reconstruct polls.
+            db.execute("PRAGMA user_version=25")
         if db.execute("PRAGMA user_version").fetchone()[0] < 26:
             # schema.sql creates optional schedules. No existing account opts in.
             db.execute("PRAGMA user_version=26")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 27:
+            # New and existing installations only project outage credits by default.
+            # Older polls still describe rates, but can't rule out unassigned replies.
+            if "unassigned_down" not in {
+                r[1] for r in db.execute("PRAGMA table_info(outage_polls)")
+            }:
+                db.execute(
+                    "ALTER TABLE outage_polls ADD COLUMN unassigned_down INTEGER "
+                    "CHECK(unassigned_down IN (0,1))"
+                )
+            db.execute("PRAGMA user_version=27")
         if legacy:
             from .patrols import migrate_archives
 
@@ -342,14 +356,28 @@ def allowance(cfg, account):
 
 
 def balance(db, cfg, account):
+    from . import outage_credits
+
     t = totals(db, cfg, account["person"]) if account["person"] else {"up": 0, "down": 0}
-    return balance_from_totals(cfg, account, t["up"], t["down"])
+    credited = outage_credits.applied(db, cfg, account["person"]) if t["up"] else 0
+    return balance_from_totals(cfg, account, t["up"], t["down"], credited)
 
 
-def balance_from_totals(cfg, account, up, down):
-    """Apply the same allowance to a ledger query or an existing cycle summary."""
+def charged_bytes(up, down, credited):
+    """Outage credits may reduce uploads only, even after a change of plan dates."""
+    return max(0, up - credited) + down
+
+
+def balance_from_totals(cfg, account, up, down, credited=0):
+    """Keep both raw directions for service attribution. Only the allowance changes."""
     limit = allowance(cfg, account)
-    return dict(up=up, down=down, used=up + down, limit=limit, left=remaining(limit, up, down))
+    used = charged_bytes(up, down, credited)
+    result = dict(
+        up=up, down=down, used=used, limit=limit, left=remaining(limit, used - down, down)
+    )
+    if used < up + down:
+        result["credited"] = up + down - used
+    return result
 
 
 def gigabytes(amount):
@@ -387,16 +415,18 @@ def daily_query(db, cfg, sql, *params):
     return _period_query(db, day_ranges(cfg["plan"].zone, cfg["start"], cfg["end"]), sql, *params)
 
 
-def device_periods(db, person, ranges):
-    """Aggregate each [lo, hi) UTC interval across current and historical devices."""
-    return _period_query(
-        db,
-        ranges,
-        """SELECT day, device, sum(uploaded), sum(downloaded)
-           FROM days CROSS JOIN usage
-           WHERE person=? AND stamp>=lo AND stamp<hi GROUP BY day,device""",
-        person,
-    )
+def device_periods(db, person, ranges, *, include_credits=False):
+    """Aggregate [lo, hi) UTC ranges. A null device marks an account-wide credit."""
+    query = """SELECT day, device, sum(uploaded), sum(downloaded)
+               FROM days CROSS JOIN usage
+               WHERE person=? AND stamp>=lo AND stamp<hi GROUP BY day,device"""
+    params = [person]
+    if include_credits:
+        query += """ UNION ALL SELECT day, NULL, sum(uploaded), 0
+                     FROM days CROSS JOIN outage_credits
+                     WHERE person=? AND stamp>=lo AND stamp<hi GROUP BY day"""
+        params.append(person)
+    return _period_query(db, ranges, query, *params)
 
 
 def device_totals(db, cfg, person):

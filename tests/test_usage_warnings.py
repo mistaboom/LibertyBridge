@@ -292,7 +292,7 @@ class WarningTests(unittest.TestCase):
 class WarningUpgradeTests(unittest.TestCase):
     def test_upgrade_and_snapshot_keep_settings_without_short_lived_activity(self):
         fresh_state(self)
-        transient = ("recent_usage", "usage_reviews", "usage_events")
+        transient = ("recent_usage", "usage_reviews", "usage_events", "outage_polls")
         with state.database(write=True) as db:
             for table in (*transient, "usage_warning_settings"):
                 db.execute(f"DROP TABLE {table}")
@@ -319,6 +319,10 @@ class WarningUpgradeTests(unittest.TestCase):
                 (state.now(),),
             )
             recent_usage.record(db, state.config(db), {1: (GB, GB)})
+            from libertybridge import outage_usage
+
+            cfg = state.config(db)
+            outage_usage.record(db, cfg, cfg["as_of"], None, {}, {})
             usage_events.observe(db, state.config(db))
             db.execute("INSERT INTO usage_reviews VALUES(1,'rapid','example',123)")
         state.init()

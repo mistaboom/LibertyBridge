@@ -9,6 +9,7 @@ from . import (
     attribution,
     daily_budget,
     meter,
+    outage_credits,
     policy_events,
     recent_usage,
     service_estimates,
@@ -48,12 +49,20 @@ def _credit(db, cfg, window, stamp, devices):
     # A personal reset can fall inside an otherwise reusable UTC hour.
     # Split only that person's ledger rows, keeping fleet totals unchanged.
     schedules = daily_budget.periods(db, cfg)
+    # Administrators can move a cycle boundary to any minute, even retroactively.
+    # Keep a potentially credited upload in the same minute as its offset.
+    split_minute = (
+        not any(down for labels in devices.values() for _, down in labels.values())
+        and outage_credits.mode(db) == "auto"
+    )
+    minute = stamp.isoformat()[:16]
     anchors = {
         (person, device): first
         for person, device, first in db.execute(
             "SELECT person,device,stamp FROM traffic_anchors WHERE window=?", (window,)
         )
-        if person not in schedules or schedules[person].includes(first)
+        if (not split_minute or first[:16] == minute)
+        and (person not in schedules or schedules[person].includes(first))
     }
     samples, estimates, updates, services = [], [], [], []
     charged = defaultdict(lambda: [0, 0])
@@ -247,7 +256,7 @@ def record_verified(
         # from a retired kernel bank still reach the main ledger above.
         unassigned.record(db, cfg, window, stamp, unmatched)
         recent_usage.record(db, cfg, charged)
-    return charged.keys()
+    return charged
 
 
 def diagnostics(db, cfg, counts):

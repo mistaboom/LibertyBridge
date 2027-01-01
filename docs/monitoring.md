@@ -12,7 +12,7 @@ The local network list determines what remains local. The router and switches en
 
 ## Upstream connectivity
 
-Select **Upstream** in the administrator header to open **System → Status → Upstream connectivity**. The header and open report refresh about every ten seconds. Reload the page if JavaScript is off. The local `libertybridge status` command also shows the latest result.
+Select the connection status, such as **Online**, beside the vessel name in the administrator header to open **System → Status → Upstream connectivity**. On narrow screens it appears beside **LibertyBridge**. The header and open report refresh about every ten seconds. Reload the page if JavaScript is off. The local `libertybridge status` command also shows the latest result.
 
 The observer checks the appliance’s own connection through the configured bridge. It needs no router login, API, address or model information. The appliance can have different routing, DNS or access rights from crew devices. It may reach the internet even in **Block all internet**. A failed check cannot distinguish an ISP shutdown from congestion, local filtering or an unreachable test service.
 
@@ -20,19 +20,55 @@ The observer checks the appliance’s own connection through the configured brid
 | --- | --- |
 | Checking | Waiting for two consecutive successes after startup, an interruption or repeated failures. |
 | Online | Two successive targets returned the expected HTTPS response. One or two isolated failures leave the previous reading in place. |
+| DNS issue | Lookups failed but HTTPS still worked at a previously verified address. This appeared on three consecutive checks or three times on one host while another kept passing. Check the onboard resolver. |
+| Partial | One destination failed its last three checks while another answered all three. Check whether one service is unavailable or filtered. |
 | Possible outage (Unstable in the header) | At least three consecutive connection failures or timeouts across different hosts. |
 | Unreachable (No reply in the header) | Six consecutive connection failures or timeouts. Verify service from a crew device and check the provider. |
 | Unknown | Missing or stale observations, or inconclusive checks such as DNS errors, rejected destinations, certificate problems or unexpected responses. |
 
-**Observation only** applies in every internet mode. No check changes the firewall, grants, meter, usage assignment, balance or reset schedule. Uploads forwarded to the router still count when the ISP drops them. Check the provider’s records before drawing conclusions about billable data.
+Outage credits start in **Observation only**, independent of the internet mode. The bridge continues to record forwarded traffic even if the provider drops it. A failed check never switches internet mode, stops the meter or changes traffic ownership. Only [automatic credits](#choosing-an-outage-credit-mode) can adjust allowances.
 
 ### Comparing failed checks with usage
 
-The observer keeps the 20 most recent runs of at least three consecutive failures. Times are the first and last failed checks in UTC. A success ends the run. A restart or gap in checks breaks continuity. The independent service saves this history locally on transitions and about once per minute during a prolonged failure. An abrupt stop can lose the most recent observations. The history contains no crew identities, device addresses or packet contents.
+The **% online · 24 h** reading estimates internet availability over the last day. Expand the status row for the observed time, estimated downtime, latest result, interval and last full success. The percentage divides online seconds by total observed seconds. It uses elapsed time so a long timeout and a quick response can have different weights.
 
-The portal reads existing crew totals only for **complete UTC minutes** inside a run. For example, failures from 00:00:12 to 00:05:07 show readings for 00:01 through 00:04, ending just before 00:05. Minutes use the time the controller recorded the bytes. The account count treats multiple devices belonging to the same person as one. Review downloads alongside uploads for evidence of return traffic. Either direction can include retries or other background traffic.
+A verified HTTPS reply counts the time since the previous continuous check as online, including a reply at a saved address when DNS failed. Three consecutive connection failures establish downtime from the first timed connection attempt through the last failure. The estimate excludes isolated failures, uncertain results and gaps longer than the check interval plus four seconds. A restart or backward clock step starts a new measurement. With no measured time the display waits for evidence. Changing chart ranges leaves the percentage unchanged.
 
-The comparison covers available readings within the current patrol, current billing cycle and last 24 hours. A reset can shorten the comparison or leave only the failure times. Crew totals exclude infrastructure, unassigned traffic and later reassignment of older bytes. Missing readings and intervals without a complete minute give no estimate. A blank comparison does not establish zero usage.
+The **24 h** chart shows up to a day of assigned crew traffic in MB/s. Times are in UTC. Bars show downloads and the line shows uploads. Early in a billing cycle the chart fits the available history and shows when readings began. Each rate averages one to five consecutive, complete minutes with readings from the current patrol and billing cycle. Gaps mean readings are unavailable. Thin vertical markers flag recorded incidents, including brief runs of failed checks. A marker alone cannot confirm an outage.
+
+Select **3 min** to compare recent meter intervals with individual checks. Dots show passes and crosses show failures. Tap or hover over the chart, or use the arrow keys, to read the rates at a particular time.
+
+Fresh connections use the boat’s configured DNS resolver. After a verified HTTPS 204, the observer remembers the successful public address in memory for up to 30 minutes. It renews long-lived connections after ten minutes. A temporary lookup failure can trigger one HTTPS attempt at that address within the original four-second check. The same bridge interface, hostname and TLS checks apply. No public DNS exception is needed. A negative name response, a private address or an invalid certificate does not authorize a retry.
+
+The report separates a successful saved-address check from a failed connection. A failed lookup without a usable saved address remains inconclusive. **Previous DNS lookup still pending** means the prior lookup had not finished. Multiple entries can come from one stalled request. An open HTTPS connection can keep working between lookups, so the observer can miss brief DNS problems.
+
+The observer keeps the 20 most recent runs of at least three consecutive failures. Times are the first and last failed checks in UTC. The report counts each type of failure separately. Older records show only the last error, labeled **Last failure**. A success ends the run. A restart or gap in checks breaks continuity. The independent service saves this history locally on transitions and about once per minute during a prolonged failure. An abrupt stop can lose the most recent observations. The history contains no crew identities, device addresses or packet contents.
+
+### Reviewing uploads by crew account
+
+Open **Projected credits** for estimates by crew account. In automatic mode the summary shows **Applied credits** instead. Both views show projected and applied amounts side by side. Open **Incident history** and select an event for its checks and, where available, a three-minute view of crew traffic. Expand **By crew account** for the breakdown across each account's devices.
+
+1. A comparison requires three or more consecutive connection failures across rotating targets. A failed HTTPS connection to a saved address counts. DNS errors alone, filtering responses, certificate failures and older records without a complete breakdown do not qualify.
+2. Only complete meter intervals, normally about three seconds, can qualify. The window starts at the first failed connection attempt after DNS, rounded up to a whole second. It ends at the last failed check, rounded down. Shading includes the measured connection time before the first failure was reported. A recovery check never extends the window. Exclude counter gaps, overflows, clock changes, missing samples and intervals exceeding six seconds including database delays.
+3. **Uploads** and **Downloads** show directly assigned crew bytes. A single download to any crew account or unassigned device disqualifies the entire interval. Only directly assigned uploads can be credited. The comparison excludes infrastructure traffic and later reassignments. A covered idle interval can show zero. Missing evidence gives no estimate.
+
+An upload can reach its destination without a reply. Retries may count against the provider plan. Projections can overstate or understate losses. Compare them with independent provider records before drawing billing conclusions.
+
+The comparison covers up to 24 hours in the current patrol and billing cycle, limited to the 20 most recent incidents. The meter retains interval times, account numbers, byte counts and whether any unassigned downloads occurred. It stores no device or destination identifiers in this history. A 64 MiB budget can shorten coverage. Snapshots omit these diagnostics. Earlier intervals without the unassigned download check remain available for traffic graphs only. Where no estimate exists, the report may show complete UTC minutes of recent activity for context.
+
+### Choosing an outage credit mode
+
+Open **System → Status → Upstream connectivity → Credit settings**, select a mode and confirm with your current administrator password. The setting applies across internet modes. Changing it does not reverse earlier credits.
+
+| Mode | Behavior |
+| --- | --- |
+| Observation only | Projects credits for review without changing allowances. This is the default. |
+| Automatic outage credits | Applies eligible uploads from new incidents after activation. Projections from before activation never post. |
+| Disabled | Stops new meter comparisons and credits. Earlier diagnostics expire normally. Connectivity checks continue. |
+
+The controller can apply each account's uploads once per interval. It requires fresh, continuous checks from the current observer, timed connection evidence and complete meter data. Older incidents with a complete transport breakdown but no timing can support conservative estimates starting a second after the first failed check. They cannot authorize automatic credits.
+
+Applied credits reduce usage against personal allowances and daily budgets. **My usage** shows them separately. Device totals, upload and download readings, service estimates and vessel traffic retain the original byte counts. **Download applied credits this cycle (CSV)** lists credited upload bytes by incident, patrol and account number. These entries survive diagnostic expiry, patrol changes and backups. A usage reset clears them with the original usage.
 
 ### Configuring checks on a metered connection
 

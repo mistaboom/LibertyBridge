@@ -89,9 +89,6 @@
 }
 .pace-foot details[open] { width: 100%; }
 .pace-foot p { font-size: var(--text-small); margin: 4px 0 12px; }
-.figures { font-variant-numeric: tabular-nums; font-size: var(--text-caption); }
-.figures :is(th, td) { padding: 9px 7px; text-align: right; }
-.figures th:first-child { text-align: left; }
 @container pace (max-width: 570px) {
   .pace-key { gap: 8px; font-size: var(--text-label); }
   .pace-key > div { column-gap: 15px; }
@@ -145,31 +142,4 @@
 @container pace (max-width: 300px) {
   .pace-dates span:nth-child(3), .pace-dates span:nth-child(5) { display: none; }
   .pace .pace-tip { font-size: 11px; padding-inline: 6px; }
-}
-
-/* Keep each day's readings paired with its date on narrow screens. */
-@container pace (max-width: 430px) {
-  .figures, .figures tbody, .figures tr, .figures th { display: block; }
-  .figures thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    clip-path: inset(50%);
-    overflow: hidden;
-  }
-  .figures tbody > tr > th {
-    background: var(--mist);
-    border-radius: 8px;
-    margin-top: 10px;
-    padding-inline: 7px;
-  }
-  .figures tbody > tr > td {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 10px;
-    border: 0;
-    padding: 3px 7px;
-  }
-  .figures td::before { content: attr(data-label); color: var(--muted); flex-shrink: 0; }
 }

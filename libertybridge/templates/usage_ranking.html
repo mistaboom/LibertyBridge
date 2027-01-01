@@ -12,7 +12,7 @@
     <small>As of {{cfg.as_of.isoformat()|date(plan.zone)}}</small>
   </div>
   {% if rank.rows %}
-    <small>Active and suspended crew on this patrol, ranked by uploads and downloads across the full billing cycle. This includes earlier patrols.{% if rank.used %} Bars compare each account with the highest usage shown.{% endif %}</small>
+    <small>Active and suspended crew on this patrol, ranked by usage after any outage credits. This includes earlier patrols in the same billing cycle.{% if rank.used %} Bars compare each account with the highest usage shown.{% endif %}</small>
     <ol class="ranking crew-ranking" aria-label="Crew usage this billing cycle">
     {% for m in rank.rows %}
       <li>

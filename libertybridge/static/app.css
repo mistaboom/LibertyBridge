@@ -81,7 +81,7 @@ header { background: var(--surface); border-bottom: 1px solid var(--line); }
   align-items: center;
   gap: 16px;
 }
-.bar { min-height: 78px; gap: 24px; }
+.bar { --bar-gap: 24px; min-height: 78px; gap: 0 var(--bar-gap); }
 .bar nav > a, .bar nav .link, footer a, .back {
   display: inline-flex;
   align-items: center;
@@ -101,7 +101,9 @@ header { background: var(--surface); border-bottom: 1px solid var(--line); }
   color: var(--muted);
   min-width: 0;
   margin-block: 12px;
-  padding-left: 22px;
+}
+.ship, #upstream-label {
+  padding-left: var(--bar-gap);
   border-left: 1px solid var(--line);
 }
 .bar nav, .admin-controls { margin-left: auto; font-size: var(--text-small); gap: 20px; flex: none; }
@@ -435,6 +437,36 @@ summary { display: list-item; cursor: pointer; color: var(--sea); padding: 6px 0
 .data-table thead th:first-child { border-radius: 8px 0 0 8px; }
 .data-table thead th:last-child { border-radius: 0 8px 8px 0; }
 .data-table tbody > tr > :is(th, td) { border-bottom: 1px solid var(--line); }
+.figures { font-variant-numeric: tabular-nums; font-size: var(--text-caption); }
+.figures :is(th, td) { padding: 9px 7px; text-align: right; }
+.figures th:first-child { text-align: left; }
+
+/* Keep readings paired with the row heading on narrow screens. */
+@container (max-width: 430px) {
+  .figures, .figures tbody, .figures tr, .figures th { display: block; }
+  .figures thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+    overflow: hidden;
+  }
+  .figures tbody > tr > th {
+    background: var(--mist);
+    border-radius: 8px;
+    margin-top: 10px;
+    padding-inline: 7px;
+  }
+  .figures tbody > tr > td {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    border: 0;
+    padding: 3px 7px;
+  }
+  .figures td::before { content: attr(data-label); color: var(--muted); flex-shrink: 0; }
+}
 
 /* Results stay adjacent to the button that requested them. */
 .form-result {
@@ -550,16 +582,14 @@ details[open] > .chevron::after,
 }
 @media (max-width: 1000px) {
   .bar .ship { display: none; }
-}
-@media (max-width: 850px) {
-  .bar { flex-wrap: wrap; gap: 0 8px; min-height: 60px; }
+  .bar { flex-wrap: wrap; --bar-gap: 8px; min-height: 60px; }
   .brand { min-height: 60px; }
   .admin-controls { order: 1; width: 100%; padding-bottom: 12px; }
   .admin-controls .button { flex: 1; padding-inline: 8px; }
   .admin-controls + nav { margin-left: auto; }
 }
 /* A single dashboard link still fits beside the brand on a landscape phone. */
-@media (620px <= width <= 850px) {
+@media (620px <= width <= 1000px) {
   .admin-controls:has(> :only-child) { order: 0; width: auto; padding-bottom: 0; }
   .admin-controls:has(> :only-child) + nav { margin-left: 12px; }
 }

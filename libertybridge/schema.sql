@@ -198,6 +198,32 @@ CREATE TABLE IF NOT EXISTS recent_usage (
     downloaded INTEGER NOT NULL CHECK(typeof(downloaded)='integer' AND downloaded>=0),
     PRIMARY KEY(patrol,cycle,minute,person)
 ) WITHOUT ROWID;
+-- Bounded per-account intervals shared by projections and opt-in credits.
+CREATE TABLE IF NOT EXISTS outage_polls (
+    ended INTEGER PRIMARY KEY, sampled INTEGER NOT NULL, previous INTEGER,
+    patrol INTEGER NOT NULL, cycle TEXT NOT NULL, position INTEGER NOT NULL UNIQUE,
+    deltas TEXT NOT NULL, unassigned_down INTEGER CHECK(unassigned_down IN (0,1))
+);
+-- Wall-clock cutoffs in microseconds. Never post earlier observations when
+-- an administrator opts in, or replay a window after a clock correction.
+CREATE TABLE IF NOT EXISTS outage_settings (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    mode TEXT NOT NULL DEFAULT 'observe' CHECK(mode IN ('disabled','observe','auto')),
+    since INTEGER NOT NULL DEFAULT 0, through INTEGER NOT NULL DEFAULT 0
+);
+INSERT OR IGNORE INTO outage_settings(id) VALUES(1);
+-- Immutable offset to a person's allowance, independent of diagnostic retention.
+-- Each account's uploads in a controller interval can be credited only once.
+CREATE TABLE IF NOT EXISTS outage_credits (
+    patrol INTEGER NOT NULL, cycle TEXT NOT NULL, account INTEGER NOT NULL,
+    person INTEGER NOT NULL REFERENCES people(id), ended INTEGER NOT NULL,
+    stamp TEXT NOT NULL, uploaded INTEGER NOT NULL CHECK(typeof(uploaded)='integer' AND uploaded>0),
+    incident INTEGER NOT NULL, recorded TEXT NOT NULL,
+    PRIMARY KEY(account,ended)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS outage_person ON outage_credits(person,stamp,uploaded);
+CREATE INDEX IF NOT EXISTS outage_timeline ON outage_credits(stamp,person,uploaded);
+CREATE INDEX IF NOT EXISTS outage_incident ON outage_credits(incident,ended);
 CREATE TABLE IF NOT EXISTS traffic_requests (
     device INTEGER PRIMARY KEY REFERENCES devices ON DELETE CASCADE,
     address TEXT NOT NULL, port INTEGER NOT NULL, created INTEGER NOT NULL,

@@ -7,6 +7,7 @@
 } %}
 {% set changing = traffic.requested != traffic.mode %}
 {% set online = traffic.available and traffic.enabled %}
+{% set section = scope|default(mode_page|default('dashboard')) %}
 {% macro label(key, selected=false) %}
   <span class="mode-label">
     <b>{{modes[key][0]}}</b>
@@ -17,10 +18,20 @@
 {% macro portal_status() %}
   <span id="portal-status">{{portal_modes[portal.mode]}}{% if portal.mode != 'off' %} · {{'Active' if portal.active(traffic) else 'Inactive'}}{% endif %}</span>
 {% endmacro %}
+{% macro credit_status() %}
+  <span id="credit-mode" class="tag{{' muted' if outage_mode != 'auto'}}">{{'Credits disabled' if outage_mode == 'disabled' else outage_modes[outage_mode]}}</span>
+{% endmacro %}
+{% macro upstream_link() %}
+  {% if upstream is defined %}
+    <a class="upstream-link" href="/admin/status?upstream=1#upstream" title="Upstream connectivity">
+      <span id="upstream-label" data-state="{{upstream.state}}" title="Upstream · {{upstream.label}}">{{upstream.short_label}}</span>
+    </a>
+  {% endif %}
+{% endmacro %}
 {% macro change(key) %}
   <form method="post" action="/admin/traffic-mode" data-saved="Internet mode requested">
     <input type="hidden" name="csrf" value="{{session.csrf}}">
-    <input type="hidden" name="section" value="{{scope}}">
+    <input type="hidden" name="section" value="{{section}}">
     <input type="hidden" name="previous" value="{{traffic.requested}}">
     <input type="hidden" name="mode" value="{{key}}">
     {% if key == 'quota' %}<p class="notice warning">Quotas apply to every downstream network, even with sign-in prompts off.</p>{% endif %}
@@ -29,7 +40,7 @@
   </form>
 {% endmacro %}
 {% macro control() %}
-<div id="traffic-control" data-section="{{scope}}" data-refresh="traffic-control{{' traffic-totals' if scope == 'overview' else ''}}">
+<div id="traffic-control" data-section="{{section}}" data-refresh="traffic-control{{' traffic-totals' if section == 'overview' else ''}}{{' upstream-label' if upstream is defined else ''}}">
   <details class="mode-picker" data-mode="{{traffic.mode}}">
     <summary class="mode-switch chevron">
       <svg viewBox="0 0 24 24" aria-hidden="true" width="27" height="27" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.1"><path d="M12 2v10m-5-7a9 9 0 1 0 10 0"/></svg>
@@ -48,9 +59,6 @@
       <small>Local services stay available in every mode.{% if not traffic.ready or not online %} Blocking controls are unavailable until the bridge is ready.{% endif %}</small>
     </div>
   </details>
-  {% if upstream is defined %}
-    <a class="upstream-link" href="/admin/status?upstream=1#upstream">Upstream · <span id="upstream-label" data-state="{{upstream.state}}" title="{{upstream.label}}">{{upstream.short_label}}</span></a>
-  {% endif %}
   {% if traffic.error %}
     {% call feedback('Check bridge status', 'traffic-error') %}{{traffic.error}}{% endcall %}
   {% elif not online %}

@@ -54,13 +54,16 @@ class PublicHTTPS(HTTPSConnection):
         super().__init__(host, **options)
         self.interface = interface
         self.resolver = resolver
+        self.endpoint = None
 
     def connect(self):
+        self.endpoint = None
         resolve = self.resolver or socket.getaddrinfo
         endpoints = resolve(self.host + ".", 443, type=socket.SOCK_STREAM)
         if not endpoints or not all(_public(item[4][0]) for item in endpoints):
             raise ValueError("HTTPS destination must be public")
-        for family, kind, proto, _, address in endpoints[:4]:
+        for endpoint in endpoints[:4]:
+            family, kind, proto, _, address = endpoint
             with socket.socket(family, kind, proto) as sock:
                 if self.interface:
                     try:
@@ -75,5 +78,7 @@ class PublicHTTPS(HTTPSConnection):
                 except OSError:
                     continue
                 self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+                # Retain the one endpoint that actually completed verified TLS.
+                self.endpoint = endpoint
                 return
         raise OSError("Unable to connect to destination")

@@ -22,11 +22,18 @@ class Period:
         """Only extend a UTC ledger row opened within this budget period."""
         return self.start <= stamp < self.reset.isoformat()
 
-    def amounts(self, db, person, balance):
+    def amounts(self, db, cfg, person, balance):
+        from . import outage_credits
+
         # Reconstruct the opening balance rather than divide a shrinking
         # balance after every poll. Late credits retain their ledger timestamp.
         bounds = {"start": self.start, "end": self.reset.isoformat()}
-        used = sum(state.totals(db, bounds, person).values())
+        raw = state.totals(db, bounds, person)
+        # A late credit belongs to the day of the original meter interval.
+        credited = (
+            outage_credits.applied(db, cfg, person, **bounds) if balance.get("credited") else 0
+        )
+        used = state.charged_bytes(raw["up"], raw["down"], credited)
         opening = max(0, balance["limit"] - (balance["used"] - used))
         limit = opening // self.days
         return used, limit, min(balance["left"], max(0, limit - used))
@@ -56,7 +63,7 @@ def remaining(db, cfg, account, schedules):
     person = account["person"]
     if not balance["left"] or person not in schedules:
         return balance["left"]
-    return schedules[person].amounts(db, person, balance)[2]
+    return schedules[person].amounts(db, cfg, person, balance)[2]
 
 
 def draft(form):
@@ -117,7 +124,7 @@ def status(db, cfg, account, balance):
     )
     if row and balance["limit"] is not None:
         current = _period(cfg, row)
-        used, limit, left = current.amounts(db, account["person"], balance)
+        used, limit, left = current.amounts(db, cfg, account["person"], balance)
         result.update(
             used=used,
             limit=limit,

@@ -98,18 +98,58 @@ def totals(db, cfg, minutes):
     return {person: entry.used for person, entry in activity(db, cfg, minutes).items()}
 
 
+def _complete_minutes(cfg, first, last):
+    """Clip epoch seconds to retained whole UTC minutes, exclusive end."""
+    now = _minute(cfg)
+    start = max(
+        (first + 59) // 60,
+        now - MAX_MINUTES + 1,
+        int(datetime.fromisoformat(cfg["start"]).timestamp()) // 60,
+    )
+    return start, min(last // 60, now)
+
+
+def rates(db, cfg, first, last):
+    """Average recorded crew MB/s in UTC bins of one to five complete minutes."""
+    try:
+        start, end = _complete_minutes(cfg, first, last)
+        if start >= end:
+            return []
+        rows = db.execute(
+            """SELECT minute,SUM(uploaded),SUM(downloaded) FROM recent_usage
+               WHERE patrol=? AND cycle=? AND minute>=? AND minute<?
+               GROUP BY minute ORDER BY minute""",
+            (cfg["patrol"], cfg["start"], start, end),
+        )
+        bins = []
+        for minute, up, down in rows:
+            if not bins:
+                # Aim for a thin bar per five minutes at full coverage. Use
+                # finer readings early in a billing cycle or after a reset.
+                width = (end - minute + 287) // 288
+            # No idle markers. Missing minutes must break the run even inside a bin.
+            if bins and minute % width and bins[-1][1] == minute:
+                begin, _, old_up, old_down = bins[-1]
+                bins[-1] = (begin, minute + 1, old_up + up, old_down + down)
+            else:
+                bins.append((minute, minute + 1, up, down))
+        values = []
+        for begin, stop, up, down in bins:
+            duration = (stop - begin) * 60 * 1_000_000  # bytes per microsecond = decimal MB/s
+            values.append((begin * 60, stop * 60, up / duration, down / duration))
+        return values
+    except (sqlite3.Error, ArithmeticError, LookupError, TypeError, ValueError):
+        LOG.warning("Recent usage chart unavailable")
+        return []
+
+
 def comparison(db, cfg, first, last):
     """Read only complete UTC minutes inside a failed-check window.
 
     There are no idle rows or coverage markers. An empty result cannot prove
     there were zero bytes. Never fill gaps with the whole hourly ledger.
     """
-    start = max(
-        (first + 59) // 60,
-        _minute(cfg) - MAX_MINUTES + 1,
-        int(datetime.fromisoformat(cfg["start"]).timestamp()) // 60,
-    )
-    end = min(last // 60, _minute(cfg))
+    start, end = _complete_minutes(cfg, first, last)
     if start >= end:
         return None
     try:

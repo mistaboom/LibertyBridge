@@ -1948,20 +1948,139 @@ class PortalTests(PortalCase):
             self.assertNotIn("upstream-label", self.get(self.member, "/dashboard").text)
             self.get(self.member, "/admin/traffic-status?section=status", 403)
             health = self.get(self.member, "/health").json()
-        incident = upstream.Incident(now - 75, now, 16, "unreachable", "network")
-        outage = upstream.Report(now, now - 80, 5, "unreachable", "network", (incident,))
+        incident = upstream.Incident(
+            now - 75, now, 16, "unreachable", "network", {"dns": 3, "network": 13}
+        )
+        old = upstream.Incident(now - 143, now - 125, 5, "unknown", "dns")
+        outage = upstream.Report(
+            now,
+            now - 80,
+            5,
+            "unreachable",
+            "network",
+            (incident, old),
+            now - 100,
+            {"ok": 5, "dns": 3, "network": 13},
+            online_seconds=20,
+            offline_seconds=60,
+        )
         with patch.object(upstream, "read", return_value=outage):
             dashboard = self.get(self.admin, "/dashboard").text
             self.assertIn('href="/admin/status?upstream=1#upstream"', dashboard)
             self.assertIn("No reply", dashboard)
+            self.assertLess(dashboard.index('class="brand"'), dashboard.index('class="ship"'))
+            self.assertLess(dashboard.index('class="ship"'), dashboard.index('id="upstream-label"'))
+            self.assertLess(
+                dashboard.index('id="upstream-label"'), dashboard.index('id="traffic-control"')
+            )
+            self.assertEqual(dashboard.count('id="upstream-label"'), 1)
             self.assertNotIn("16 failed checks", dashboard)
             page = self.get(self.admin, "/admin/status?upstream=1").text
-            self.assertRegex(page, r'id="upstream"\s+open')
+            self.assertRegex(page, r'id="upstream"[^>]*\sopen[ >]')
             self.assertIn("Observation only", page)
             self.assertIn("16 failed checks", page)
+            self.assertIn("25.00% online · 24 h", page)
+            self.assertIn("1 min 20 s", page)
+            self.assertNotIn("checks passed", page)
+            self.assertIn("Last failure · DNS lookup failed", page)
+            self.assertIn("No complete meter intervals available for an estimate.", page)
+            self.assertIn("Excluded from the estimate.", page)
+            self.assertNotIn("projected ·", page)
+            self.assertIn("DNS lookup failed × 3", page)
             fragment = self.get(self.admin, "/admin/traffic-status?section=status").text
             self.assertIn("16 failed checks", fragment)
+            self.assertIn('id="upstream-label"', fragment)
             self.assertEqual(health, self.get(self.member, "/health").json())
+
+    def test_outage_credit_settings_are_protected_and_keep_internet_mode(self):
+        url = "/admin/outage-credits"
+        csv = url + ".csv"
+        saved = "/admin/status?saved=1&upstream=1#upstream"
+        poll = "/admin/traffic-status?section=status"
+        fields = dict(previous="observe", mode="auto", password=PASSWORD)
+        self.approve(self.join(self.member))
+        self.post(self.member, url, 403, **fields)
+        self.get(self.member, csv, 403)
+        self.post(self.admin, url, 409, **fields)
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),) * 2)
+        page = self.get(self.admin, "/admin/status").text
+        self.assertIn('value="observe" selected', page)
+        self.assertIn(f'href="{csv}"', page)
+        self.assertNotIn('id="credit-settings"', self.get(self.admin, poll).text)
+        self.post(self.admin, url, 403, **fields, csrf="")
+        failed = self.post(self.admin, url, 401, **dict(fields, password="incorrect"))
+        self.assertIn('id="credit-error"', failed.text)
+        self.assertIn('value="auto" selected', failed.text)
+        self.assertRegex(failed.text, r'id="credit-settings"[^>]*\sopen[ >]')
+        self.assertNotIn('value="incorrect"', failed.text)
+        invalid = dict(fields, mode="other")
+        html = self.post(self.admin, url, 400, **invalid)
+        self.assertNotIn(PASSWORD, html.text)
+        inline = self.admin.post(
+            url,
+            data=dict(invalid, csrf=self.session(self.admin)["csrf"]),
+            headers={"Accept": "application/json"},
+        )
+        self.assertEqual(inline.status_code, 400)
+        self.assertIn(inline.json()["message"], html.text)
+        self.assertEqual(self.row("SELECT mode FROM outage_settings")[0], "observe")
+        self.post(self.admin, url, saved, **fields)
+        self.assertIn("Applied credits", self.get(self.admin, saved).text)
+        self.assertIn("Automatic outage credits", self.get(self.admin, poll).text)
+        stale = self.post(self.admin, url, 409, **dict(fields, mode="disabled"))
+        self.assertIn("Reload saved settings", stale.text)
+        self.assertEqual(self.row("SELECT mode FROM outage_settings")[0], "auto")
+        self.post(self.admin, url, saved, previous="auto", mode="disabled", password=PASSWORD)
+        self.assertIn("Credits disabled", self.get(self.admin, poll).text)
+        self.post(self.admin, url, saved, previous="disabled", mode="observe", password=PASSWORD)
+        self.assertEqual(self.row("SELECT mode FROM outage_settings")[0], "observe")
+        self.assertEqual(
+            tuple(self.row("SELECT mode,requested FROM traffic_state")), ("monitor", "monitor")
+        )
+        self.assertEqual(self.row("SELECT count(*) FROM outage_credits")[0], 0)
+        audit = self.get(self.admin, csv)
+        self.assertIn("text/csv", audit.headers["content-type"])
+        self.assertIn("Credited upload bytes", audit.text)
+
+    def test_outage_estimates_are_visible_only_in_administrator_status_reports(self):
+        self.approve(self.join(self.member))
+        now = int(time.time())
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=?,controller=?", (now, now))
+        incident = upstream.Incident(now - 25, now, 6, "unreachable", "network", {"network": 6})
+        report = upstream.Report(now, now - 30, 5, "unreachable", "network", (incident,))
+        account = dict(
+            full_name="Sam Example",
+            username="sam-test",
+            uploaded=3_140_000,
+            downloaded=520_025,
+            potential=1_260_000,
+            applied=440_000,
+        )
+        data = dict(**account, rows=[account], seconds=18, polls=6)
+        with (
+            patch.object(upstream, "read", return_value=report),
+            patch(
+                "libertybridge.outage_usage.compare", return_value=(data, {incident.first: data})
+            ) as compare,
+        ):
+            for client in (self.admin, self.member):
+                self.assertNotIn("sam-test", self.get(client, "/dashboard").text)
+            for path in ("/admin/status?upstream=1", "/admin/traffic-status?section=status"):
+                self.get(self.member, path, 403)
+            self.get(self.admin, "/admin/traffic-status?section=overview")
+            compare.assert_not_called()
+            for path in ("/admin/status?upstream=1", "/admin/traffic-status?section=status"):
+                html = self.get(self.admin, path).text
+                self.assertEqual(html.count('id="exposure-total"'), 1)
+                self.assertEqual(html.count("1.26 MB projected · 440,000 bytes applied"), 2)
+                self.assertEqual(html.count("18 seconds covered · 6 complete meter intervals"), 2)
+                self.assertEqual(html.count("SAM EXAMPLE"), 2)
+                self.assertEqual(html.count("sam-test"), 2)
+                self.assertEqual(html.count(">3.14 MB</td>"), 2)
+                self.assertEqual(html.count(">440,000 bytes</td>"), 2)
+                self.assertEqual(html.count(">520,025 bytes</td>"), 2)
 
     def test_management_header_and_shared_personal_dashboard(self):
         with state.database(write=True) as db:

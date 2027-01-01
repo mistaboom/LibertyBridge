@@ -13,6 +13,7 @@ from libertybridge import (
     billing,
     kernel_meter,
     live_meter,
+    outage_usage,
     recent_usage,
     state,
     traffic,
@@ -26,7 +27,7 @@ OTHER = (7, "00:00:00:00:00:04", "10.0.0.4")
 GUEST = (7, "00:00:00:00:00:05", "10.0.0.5")
 
 
-class RecentUsageTests(unittest.TestCase):
+class MeterCase(unittest.TestCase):
     def setUp(self):
         db = self.db = writable_database(self)
         db.execute("INSERT INTO policy VALUES(1,'network','10.0.0.0/24','Lab')")
@@ -64,6 +65,183 @@ class RecentUsageTests(unittest.TestCase):
 
     def at(self, minutes, **changes):
         return dict(self.cfg, as_of=self.start + timedelta(minutes=minutes, **changes))
+
+    def poll(self, second, readings, *, sampled=None, overflow=False):
+        cfg = self.at(0, seconds=second)
+        sample = Snapshot("current", self.start, readings, overflow=overflow)
+        before = self.at(0, seconds=sampled)["as_of"] if sampled is not None else None
+        return kernel_meter.commit(self.db, cfg, (sample,), *self.policy, sampled=before)
+
+    def incident(self, first=0, last=15):
+        start = int(self.start.timestamp())
+        return upstream.Incident(
+            start + first,
+            start + last,
+            4,
+            "suspected",
+            "dns_network",
+            {"network": 2, "dns_network": 2},
+        )
+
+
+class RecentUsageTests(MeterCase):
+    def test_outages_compare_complete_polls_per_account_and_merge_without_billing(self):
+        self.poll(0, {})
+        self.poll(3, {DEVICE: (100, 0)})  # Straddles the first check.
+        first = {
+            DEVICE: (110, 0),
+            SECOND: (5, 0),
+            OTHER: (7, 0),
+            SERVER: (1000, 0),
+            GUEST: (2000, 0),
+        }
+        self.poll(6, first)
+        # A reply to Casey also excludes Alex's uploads in this poll.
+        second = dict(first)
+        second.update({DEVICE: (118, 0), OTHER: (10, 2)})
+        self.poll(9, second)
+        self.poll(12, second)  # A covered idle interval.
+        self.poll(15.000001, {**second, DEVICE: (1118, 0)})  # Crosses the end.
+        self.poll(18, {**second, DEVICE: (1118, 0)})
+        self.poll(21, {**second, DEVICE: (1138, 0)})
+        cfg = self.at(1)
+        history = self.incident(17, 32), self.incident()
+        report = upstream.Report(history=history)
+        before = self.db.total_changes
+        charged = state.totals(self.db, cfg, 1)
+        self.db.execute("PRAGMA query_only=ON")
+        for _ in range(2):
+            details = report.details(self.db, cfg)
+            exposure = details["exposure"]
+            self.assertEqual((exposure["seconds"], exposure["polls"]), (12, 4))
+            self.assertEqual(
+                (exposure["potential"], exposure["uploaded"], exposure["downloaded"]), (42, 53, 2)
+            )
+            self.assertEqual(
+                [
+                    (r["username"], r["potential"], r["uploaded"], r["downloaded"])
+                    for r in exposure["rows"]
+                ],
+                [("alex", 35, 43, 0), ("casey", 7, 10, 2)],
+            )
+            self.assertEqual([r["exposure"]["potential"] for r in details["history"]], [20, 22])
+            self.assertTrue(all(r["usage"] is None for r in details["history"]))
+            self.assertEqual(state.totals(self.db, cfg, 1), charged)
+            self.assertEqual(self.db.total_changes, before)
+
+    def test_status_graph_aligns_real_checks_and_meter_rates_without_filling_gaps(self):
+        self.poll(0, {})
+        self.poll(3, {DEVICE: (120_000, 3_000_000), OTHER: (180_000, 3_000_000)})
+        self.poll(6, {DEVICE: (120_000, 3_000_000), OTHER: (180_000, 3_000_000)})
+        self.poll(14, {DEVICE: (800_000, 3_000_000), OTHER: (180_000, 3_000_000)})
+        self.poll(17, {DEVICE: (1_100_000, 3_000_000), OTHER: (180_000, 3_000_000)})
+        epoch = int(self.start.timestamp())
+        observations = ((epoch + 6, "network"), (epoch + 11, "dns_network"), (epoch + 17, "ok"))
+        report = upstream.Report(samples=observations, history=(self.incident(),))
+        self.db.execute("PRAGMA query_only=ON")
+        cfg = self.at(3)
+        details = report.details(self.db, cfg)
+        plot = details["plot"]
+        self.assertEqual([c["ok"] for c in plot["checks"]], [False, False, True])
+        self.assertEqual(plot["failed"], 2)
+        self.assertEqual(plot["bands"], [(0, 8.333)])
+        self.assertEqual(
+            [(b["down"], b["up"]) for b in plot["bars"]],
+            [("2.000", "0.100"), ("0.000", "0.000"), ("0.000", "0.100")],
+        )
+        self.assertEqual(plot["line"].count("M"), 2)
+        self.assertNotIn("alex", str(plot))
+        event = details["history"][0]["plot"]
+        self.assertTrue(event["bands"])
+        self.assertEqual(event["checks"], [])
+        dns = upstream.Incident(epoch, epoch + 15, 4, "dns", "dns_ok", {"dns_ok": 4})
+        detail = upstream.Report(history=(dns,)).details(self.db, cfg)["history"][0]
+        self.assertIsNone(detail["exposure"])
+        self.assertTrue(detail["plot"]["bars"])
+        self.assertIsNone(report.details(self.db, self.at(7))["plot"])
+        self.assertIsNone(upstream.Report().details(self.db, dict(cfg, patrol=2))["plot"])
+
+    def test_day_uses_recorded_minutes_and_marks_brief_incidents_without_inventing_checks(self):
+        self.poll(0, {})
+        self.poll(3, {DEVICE: (60_000, 120_000_000)})
+        self.poll(6, {DEVICE: (60_000, 180_000_000)})
+        report = upstream.Report(history=(self.incident(),))
+        cfg = self.at(360)
+        day = report.details(self.db, cfg)["day"]
+        self.assertEqual(day["ticks"][0], day["since"])
+        self.assertNotEqual(day["ticks"][0], day["ticks"][-1])
+        self.assertEqual(len(day["bars"]), 1)
+        bar = day["bars"][0]
+        self.assertEqual((bar["x"], bar["up"], bar["down"]), (0, "0.001", "3.000"))
+        self.assertEqual(day["checks"], [])
+        self.assertEqual(len(day["bands"]), 1)
+        self.assertEqual(day["bands"][0][0], 0)
+        gap = report.details(self.db, dict(cfg, patrol=2))["day"]
+        self.assertEqual(gap["bars"], [])
+        self.assertEqual(gap["bands"][0][0], 75)
+        self.assertIsNone(report.details(self.db, self.at(1441))["day"])
+
+    def test_outage_coverage_skips_uncertain_boundaries_gaps_and_unverified_incidents(self):
+        self.poll(0, {})
+        self.poll(3, {}, sampled=0.9)
+        self.poll(6, {DEVICE: (50, 0)})  # Previous snapshot may predate the failure.
+        self.poll(14, {DEVICE: (60, 0)})  # Stall
+        self.assertFalse(self.poll(17, {DEVICE: (70, 0)}, overflow=True))
+        self.poll(20, {DEVICE: (80, 0)}, overflow=True)
+        history = (self.incident(0, 21),)
+        self.assertEqual(outage_usage.compare(self.db, self.at(1), history), (None, {}))
+        self.assertEqual(state.totals(self.db, self.at(1), 1)["up"], 80)
+        self.poll(23, {DEVICE: (85, 0)})
+        outage = self.incident(1, 24)
+        for state_key, reason, causes in (
+            ("unknown", "dns", {"dns": 4}),
+            ("dns", "dns_ok", {"dns_ok": 4}),
+            ("unreachable", "network", None),
+            ("suspected", "network", {"network": 3, "dns": 1}),
+        ):
+            event = upstream.Incident(outage.first, outage.last, 4, state_key, reason, causes)
+            self.assertIsNone(
+                upstream.Report(history=(event,)).details(self.db, self.at(1))["exposure"]
+            )
+        self.assertEqual(outage_usage.compare(self.db, self.at(1), (outage,))[0]["potential"], 5)
+        for cfg in (
+            self.at(1441),
+            dict(self.at(1), patrol=2),
+            dict(self.at(1), start=self.at(1)["as_of"].isoformat()),
+        ):
+            self.assertIsNone(outage_usage.compare(self.db, cfg, (outage,))[0])
+
+    def test_failed_optional_write_cannot_affect_meter_or_create_a_fake_quiet_interval(self):
+        self.poll(0, {})
+        self.poll(3, {})
+        self.db.execute("""CREATE TEMP TRIGGER unavailable BEFORE INSERT ON outage_polls
+                        BEGIN SELECT RAISE(ABORT,'unavailable'); END""")
+        with self.assertLogs(outage_usage.LOG, "WARNING"):
+            self.assertTrue(self.poll(6, {DEVICE: (40, 0)}))
+        self.db.execute("DROP TRIGGER unavailable")
+        self.poll(9, {DEVICE: (55, 0)})
+        self.assertIsNone(outage_usage.compare(self.db, self.at(1), (self.incident(),))[0])
+        self.poll(12, {DEVICE: (55, 0)})
+        self.assertEqual(state.totals(self.db, self.at(1), 1), dict(up=55, down=0))
+        report = outage_usage.compare(self.db, self.at(1), (self.incident(),))[0]
+        self.assertEqual((report["polls"], report["potential"], report["rows"]), (1, 0, []))
+
+    def test_retention_scope_and_anonymous_account_resolution(self):
+        self.poll(0, {})
+        self.poll(3, {})
+        self.poll(6, {DEVICE: (123, 0)})
+        history = (self.incident(),)
+        self.db.execute("UPDATE accounts SET status='archived' WHERE id=1")
+        row = outage_usage.compare(self.db, self.at(1), history)[0]["rows"][0]
+        self.assertEqual((row["username"], row["full_name"]), ("", "Former member"))
+        with patch.object(outage_usage, "_BUDGET", 180):
+            self.poll(9, {DEVICE: (123, 0)})
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM outage_polls").fetchone()[0], 1)
+        self.assertIsNone(outage_usage.compare(self.db, self.at(1), history)[0])
+        self.poll(86412, {DEVICE: (123, 0)})
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM outage_polls").fetchone()[0], 1)
+        self.poll(3, {DEVICE: (123, 0)})
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM outage_polls").fetchone()[0], 1)
 
     def test_only_assigned_bytes_across_devices_labels_and_both_directions(self):
         readings = {
@@ -177,6 +355,45 @@ class RecentUsageTests(unittest.TestCase):
         self.assertEqual(recent_usage.totals(self.db, self.at(2), 5), {1: 2 * billing.GB})
         self.assertEqual(state.totals(self.db, self.cfg), dict(up=billing.GB, down=billing.GB))
         self.assertTrue(self.db.execute("SELECT 1 FROM usage_events").fetchone())
+
+    def test_day_rates_preserve_gaps_and_split_at_utc_five_minute_boundaries(self):
+        offset = -(int(self.start.timestamp()) // 60) % 5
+        epoch = int(self.at(offset)["as_of"].timestamp())
+        for minute in (0, 1, 2, 4, 5, 6, 7):
+            recent_usage.record(
+                self.db,
+                self.at(offset + minute),
+                {1: (minute * 60_000_000, 90_000_000), 2: (30_000_000, 30_000_000)},
+            )
+        cfg = self.at(offset + 7, seconds=30)
+        self.db.execute("PRAGMA query_only=ON")
+        early = recent_usage.rates(self.db, cfg, epoch + 1, epoch + 480)
+        self.assertEqual(len(early), 5)
+        self.assertEqual(early[0], (epoch + 60, epoch + 120, 1.5, 2.0))
+        self.assertEqual(early[-1], (epoch + 360, epoch + 420, 6.5, 2.0))
+        cfg = self.at(offset + 1201)
+        expected = [
+            (epoch + 60, epoch + 180, 2.0, 2.0),
+            (epoch + 240, epoch + 300, 4.5, 2.0),
+            (epoch + 300, epoch + 480, 6.5, 2.0),
+        ]
+        self.assertEqual(recent_usage.rates(self.db, cfg, epoch + 1, epoch + 86400), expected)
+        self.assertEqual(recent_usage.rates(self.db, cfg, epoch + 1, epoch + 119), [])
+        for other in (dict(cfg, patrol=2), dict(cfg, start=self.cfg["end"])):
+            self.assertEqual(recent_usage.rates(self.db, other, epoch, epoch + 450), [])
+
+    def test_day_rates_clip_expired_minutes_and_tolerate_unavailable_history(self):
+        for minute in (0, 1):
+            recent_usage.record(self.db, self.at(minute), {1: (0, 60_000_000)})
+        cfg = self.at(1440)
+        epoch = int(self.start.timestamp())
+        self.assertEqual(
+            recent_usage.rates(self.db, cfg, epoch, epoch + 86400),
+            [(epoch + 60, epoch + 120, 0.0, 1.0)],
+        )
+        self.db.execute("DROP TABLE recent_usage")
+        with self.assertLogs(recent_usage.LOG, "WARNING"):
+            self.assertEqual(recent_usage.rates(self.db, cfg, epoch, epoch + 86400), [])
 
     def test_minute_edges_idle_pruning_and_clock_correction(self):
         recent_usage.record(self.db, self.at(0, seconds=59, microseconds=999999), {1: (1, 3)})

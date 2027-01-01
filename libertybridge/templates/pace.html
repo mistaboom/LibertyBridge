@@ -18,7 +18,7 @@
 {% endif %}
   <div class="line pace-key">
     <div>
-      <span>Actual usage</span>
+      <span>{{'After credits' if personal and balance.credited is defined else 'Actual usage'}}</span>
       <span>{{'Even pace' if capped else 'Standard allowance'}}{% if personal %} · {{cycle.pace_bytes|volume}}{% endif %}</span>
     </div>
     {% if capped %}<b{% if cycle.used>cycle.target %} class="ahead"{% endif %}>{{last.delta}}</b>{% endif %}

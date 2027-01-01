@@ -7,6 +7,8 @@ Meter admission and enforcement continue to read the original ledger.
 
 from datetime import date, timedelta
 
+from . import state
+
 
 def rebuild(db):
     """Backfill existing installations without changing any ledger rows."""
@@ -38,38 +40,47 @@ def by_account(db, cfg, *, capped_only=False, people=None):
     """Sum current accounts' cycles, including earlier patrols, in bounded batches."""
     if people is None:
         return _batch(db, cfg, capped_only, ())
-    # Leave room for three disjoint ranges under SQLite's older 999-bind limit.
+    # Up to three usage ranges and one credit range under SQLite's 999-bind limit.
     people = tuple(people)
     used = {}
-    for index in range(0, len(people), 300):
-        used.update(_batch(db, cfg, capped_only, people[index : index + 300]))
+    for index in range(0, len(people), 240):
+        used.update(_batch(db, cfg, capped_only, people[index : index + 240]))
     return used
 
 
 def _batch(db, cfg, capped_only, people):
     selected = f"AND a.person IN ({','.join('?' * len(people))})" if people else ""
     parts, params = [], []
-    for table, key, lower, upper in _ranges(cfg["start"], cfg["end"]):
+    ranges = list(_ranges(cfg["start"], cfg["end"]))
+    ranges.append(("outage_credits", "stamp", cfg["start"], cfg["end"]))
+    for table, key, lower, upper in ranges:
         # Drive each covering range from the patrol's unique person index.
         # The table and key are constants from _ranges, never request data.
-        parts.append(f"""SELECT a.id,a.person,sum(u.uploaded),sum(u.downloaded)
+        # Only a credit has no download direction. Group credits by person
+        # across patrols, matching the usage a returning account inherits.
+        downloads = "NULL" if table == "outage_credits" else "sum(u.downloaded)"
+        parts.append(f"""SELECT a.id,a.person,sum(u.uploaded),{downloads}
             FROM crew_accounts a CROSS JOIN {table} u
             WHERE a.patrol=? AND u.person=a.person AND u.{key}>=? AND u.{key}<?
               AND (NOT ? OR (a.status='active' AND a.is_sample=0 AND a.quota_mode!='unlimited'))
             {selected} GROUP BY a.person""")
         params.extend((cfg["patrol"], lower, upper, capped_only, *people))
 
-    used, overflow = {}, {}
+    amounts, credits, overflow = {}, {}, {}
     for uid, person, up, down in db.execute(" UNION ALL ".join(parts), params):
-        if type(up) is int and type(down) is int:
-            used[uid] = used.get(uid, 0) + up + down
+        if down is None:
+            credits[uid] = up
+        elif type(up) is int and type(down) is int:
+            sent, received = amounts.get(uid, (0, 0))
+            amounts[uid] = (sent + up, received + down)
         else:
             # SQLite promotes an overflowing daily counter to REAL. Never
             # approximate: a later edit can bring it back into valid range.
             overflow[uid] = person
-    if overflow:
-        from .state import totals
-
-        for uid, person in overflow.items():
-            used[uid] = sum(totals(db, cfg, person).values())
-    return used
+    for uid, person in overflow.items():
+        raw = state.totals(db, cfg, person)
+        amounts[uid] = raw["up"], raw["down"]
+    return {
+        uid: state.charged_bytes(up, down, credits.get(uid, 0))
+        for uid, (up, down) in amounts.items()
+    }

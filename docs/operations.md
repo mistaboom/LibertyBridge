@@ -39,7 +39,7 @@ Your first budget starts when you enable it. The bridge divides your remaining c
 
 **Usage controls** shows today's balance and the next reset in the selected time zone even when the card is collapsed. A repeated local time uses the first occurrence. A missing time moves forward by the daylight saving gap. The billing cycle takes priority if it resets sooner.
 
-In **Enforce quotas**, reaching the budget pauses internet access across your devices. The controller checks every few seconds, so a transfer can exceed the threshold slightly. All forwarded data still counts. Onboard services and the portal remain available. At the next reset, eligible devices resume automatically. Manually paused devices, suspended accounts and exhausted monthly allowances stay blocked. **Monitor only** displays the budget without enforcing it, and **Block all internet** takes priority.
+In **Enforce quotas**, reaching the budget pauses internet access across your devices. The controller checks every few seconds, so a transfer can exceed the threshold slightly. The meter records every forwarded byte. Any applied [outage credits](monitoring.md#choosing-an-outage-credit-mode) reduce usage against both the daily budget and the cycle allowance. Onboard services and the portal remain available. At the next reset, eligible devices resume automatically. Manually paused devices, suspended accounts and exhausted monthly allowances stay blocked. **Monitor only** displays the budget without enforcing it, and **Block all internet** takes priority.
 
 ## Shared devices and signing out
 
@@ -238,7 +238,11 @@ Tap or hover on the graph, use the arrow keys, or expand **Daily figures** for t
 
 Open **System → Status** for **Software updates**, **Appliance health** and **Logs**. Logs list the ten most recent audit entries with the actor and time. Appliance health opens automatically for backup, clock or disk warnings.
 
-On a commissioned bridge, select **Upstream** below **Internet mode** or open **System → Status → Upstream connectivity**. This administrator view compares repeated HTTPS failures with recent crew uploads and downloads in UTC. The checks are [observation only](monitoring.md#upstream-connectivity). They never switch internet mode, suspend counting, assign traffic or adjust balances.
+On a commissioned bridge, select the connection status next to the vessel name or open **System → Status → Upstream connectivity**. On narrow screens the status appears beside **LibertyBridge**. The **24 h** chart shows crew traffic and marks recent incidents. Select **3 min** to [compare individual checks with traffic](monitoring.md#comparing-failed-checks-with-usage).
+
+Expand the percentage online to see how much of the last 24 hours the observer measured. Open **Projected credits** to review [estimates by crew account](monitoring.md#reviewing-uploads-by-crew-account). Select an event under **Incident history** to see its failed checks and traffic. Only administrators see these comparisons.
+
+**Credit settings** starts in **Observation only**. Leave it there to test without changing anyone's balance. To restore allowance for future qualifying uploads, select [Automatic outage credits](monitoring.md#choosing-an-outage-credit-mode) and confirm with your current administrator password. Use the CSV link to audit applied credits for this cycle. **Disabled** stops new comparisons and credits. The connectivity observer runs independently of the credit setting and internet mode.
 
 **Appliance health** shows the provider clock and the operating system’s clock synchronization status, cached for up to a minute. Unknown means the local check was unavailable. Review missing or stale snapshots, future timestamps and low free space before starting a patrol. Archive sizes are part of the database. Snapshots consume additional disk space. The status command performs the same checks.
 
@@ -305,6 +309,12 @@ Schema 16 preserves verified links, existing usage, signatures, and settings. In
 **Schema 23** adds Piracy (enabled) and VPN / Proxy (disabled) once to installations that still have exactly the original Adult and Gambling settings. Customized or empty policy sets stay unchanged. Use **+ Policy** and the [starter list addresses](domain-sources.md#starter-policies) to add either policy to a customized installation. Published agreements, signatures and previous alerts stay unchanged. Review the monitoring notice under **Settings → Agreement**.
 
 **Schema 24** builds a per-person daily summary of existing usage for the Inbox, warnings and directory. Allow time and disk space for the first build during the upgrade. Each ledger change updates its summary in the same transaction. Partial UTC days use the original time range. Reviews, limits and expiring alerts are evaluated when requested. The original readings remain authoritative for billing and enforcement. Upgrade the portal and workers together. Use the application's database connection for maintenance so replacements also update the summary.
+
+**Schema 25** adds a temporary record of meter intervals for the administrator outage report. Upgrade the portal, controller and observer together. Existing billing and incident history are preserved. Per-account comparisons start after the upgrade. No earlier meter intervals are inferred. Usage resets and patrol changes clear these diagnostic records.
+
+**Schema 26** adds [daily budgets](#daily-budgeting) shared across a crew account's devices. Existing accounts keep their current allowance with no daily cap until they opt in.
+
+**Schema 27** adds [outage credit settings](monitoring.md#choosing-an-outage-credit-mode) and a separate record of applied credits. An upgrade starts in **Observation only**. Earlier comparisons lack the unassigned download check and cannot change balances. Upgrade the portal, controller and observer together. Check the confirmed internet mode and the credit setting after the update.
 
 For a portal-only update on a configured workstation, run `bash tools/upload-portal.sh` from a tested checkout. It uses the configured SSH target, pinned host key and local HTTPS issuer. Enter SSH and sudo passwords only in the terminal. The tool checks for a compatible schema and worker files, makes a verified local backup on the appliance, runs the app-only installer and checks the HTTPS health, internet mode and stylesheet. The web listeners restart briefly. The tool leaves network settings and worker services alone.
 

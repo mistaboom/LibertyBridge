@@ -9,7 +9,16 @@ from datetime import datetime, timedelta
 from itertools import chain
 from types import MappingProxyType
 
-from . import live_meter, service_estimates, state, traffic, unassigned, usage_events
+from . import (
+    live_meter,
+    outage_credits,
+    outage_usage,
+    service_estimates,
+    state,
+    traffic,
+    unassigned,
+    usage_events,
+)
 from .billing import cycle_bounds
 
 LOG = logging.getLogger("libertybridge.traffic")
@@ -107,7 +116,7 @@ def _record_window(db, cfg, start, window, readings, bypass, owners):
             db.execute("RELEASE classify")
 
 
-def commit(db, cfg, snapshots, networks, bypass):
+def commit(db, cfg, snapshots, networks, bypass, *, sampled=None):
     """Apply each increment once, including a previous cycle's final increment.
 
     Only a link eligible at both successive checkpoints may receive personal
@@ -178,15 +187,36 @@ def commit(db, cfg, snapshots, networks, bypass):
             )
             # A late bank also requires eligibility at that cycle's closing instant.
             stable_owners = traffic.stable_bindings(db, window, networks, bypass, owners)
+        else:
+            # A reply to an unknown device also contradicts a quiet interval.
+            # Record only its presence, never a guest identifier or byte count.
+            unassigned_down = any(
+                down and (not key or (key[1] not in bypass and key not in stable_owners))
+                for key, (_, down) in readings.items()
+            )
         charged = _record_window(db, cfg, start, window, readings, bypass, stable_owners)
     # Sweep earlier matches even on idle polls, including after approval or an
     # upgrade. Defer if policy changed while the kernel snapshot was being read.
     if owners and (networks, bypass) == traffic.policy(db):
         unassigned.assign_hardware(db, cfg, owners)
+    # Only current-cycle deltas, before any reassignment, are time-local.
+    # A missing or overflowing counter bank cannot prove zero return traffic.
+    outage_usage.record(
+        db,
+        cfg,
+        sampled or stamp,
+        datetime.fromisoformat(previous["stamp"])
+        if stable and not gap and not any(generations.values())
+        else None,
+        charged,
+        owners,
+        unassigned_down=unassigned_down,
+    )
+    outage_credits.reconcile(db, cfg)
     # The active cycle always runs last. Sweep once a minute for idle accounts,
     # expired windows and earlier usage matches. Otherwise only check new charges.
     same_minute = stable and previous["stamp"][:16] == stamp.isoformat()[:16]
-    usage_events.observe(db, cfg, charged if same_minute else None)
+    usage_events.observe(db, cfg, charged.keys() if same_minute else None)
     db.execute(
         "INSERT OR REPLACE INTO kernel_meter VALUES(1,?,?,?,?,?)",
         (
@@ -219,4 +249,4 @@ def poll(ports):
         ports, networks, datetime.fromisoformat(cfg["start"]), datetime.fromisoformat(cfg["end"])
     )
     with state.database(write=True) as db:
-        return commit(db, state.config(db), snapshots, networks, bypass)
+        return commit(db, state.config(db), snapshots, networks, bypass, sampled=cfg["as_of"])
