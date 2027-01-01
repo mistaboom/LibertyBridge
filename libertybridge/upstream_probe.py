@@ -1,5 +1,6 @@
 """Observe the bridge's upstream path without credentials, packet access or a ledger."""
 
+import json
 import logging
 import math
 import os
@@ -9,7 +10,8 @@ import ssl
 import time
 from collections import Counter, deque
 from concurrent.futures import ThreadPoolExecutor
-from http.client import HTTPException, RemoteDisconnected
+from functools import partial
+from http.client import HTTPException, HTTPResponse, RemoteDisconnected
 from itertools import cycle
 from threading import Event
 from urllib.parse import urlsplit
@@ -67,12 +69,28 @@ class Resolver:
             raise LookupDeadline from None
 
 
+class _ProbeResponse(HTTPResponse):
+    """Notice even a partial HTTPS reply on a reused connection."""
+
+    def __init__(self, client, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.client = client
+
+    def begin(self):
+        # On a fresh socket the TCP handshake already proved a response. On a
+        # keepalive, look for new bytes without consuming the HTTP status line.
+        if not self.client.peer_replied and self.fp.peek(1):
+            self.client.peer_replied = True
+        super().begin()
+
+
 class Target:
     def __init__(self, url, interface, context, resolver):
         self.path = url.path
         self.client = PublicHTTPS(
             url.hostname, interface=interface, context=context, resolver=resolver, timeout=TIMEOUT
         )
+        self.client.response_class = partial(_ProbeResponse, self.client)
         self.saved = None
         self.resolved = 0
         self.attempt = None
@@ -96,7 +114,7 @@ class Target:
                 result = self._request()
             except (RemoteDisconnected, ConnectionResetError, BrokenPipeError):
                 # Some servers close idle sockets between consecutive rounds.
-                if not reused:
+                if not reused or self.client.peer_replied:
                     raise
                 self.client.close()
                 reused = False
@@ -126,6 +144,8 @@ class Target:
             return answers
 
         self.attempt = None
+        # A prior handshake says nothing about this check over a keepalive.
+        self.client.peer_replied = False
         self.client.resolver = resolve
         started = time.monotonic()
         saved_check = False
@@ -158,8 +178,11 @@ class Target:
             result = "interface"
         except ssl.SSLError:
             result = "tls"
-        except (OSError, Deadline):
-            result = "dns_network" if saved_check else "network"
+        except (OSError, Deadline) as error:
+            if self.client.peer_replied or isinstance(error, ConnectionError):
+                result = "peer_reply"
+            else:
+                result = "dns_network" if saved_check else "network"
         except HTTPException:
             result = "response"
         except ValueError:
@@ -200,6 +223,56 @@ class Availability:
         self.spans = deque()
         self.seconds = [0, 0]  # Offline, online
 
+    @classmethod
+    def restore(cls, now):
+        """Recover measured seconds only. Never carry a check or a streak across a restart."""
+        path = upstream.ARCHIVE.with_name("availability.json")
+        try:
+            # At most 86,400 disjoint, whole-second spans, usually just a few.
+            data = json.loads(worker_files.read(path, 3 * 1024 * 1024))
+            checked = data["checked"]
+            if (
+                type(data["version"]) is not int
+                or data["version"] != 1
+                or type(checked) is not int
+                or not isinstance(data["spans"], list)
+                or len(data["spans"]) > 86400
+            ):
+                raise ValueError
+            window = cls()
+            if checked > now or checked <= now - 86400:
+                return window
+            previous = max(0, checked - 86400)
+            for left, right, online in data["spans"]:
+                if not (
+                    type(left) is int
+                    and type(right) is int
+                    and type(online) is bool
+                    and previous <= left < right <= checked
+                ):
+                    raise ValueError
+                window.observe(right, left, online=online)
+                previous = right
+            window.observe(now)  # Discard time that aged out while stopped.
+            return window
+        except FileNotFoundError:
+            return cls()
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            logging.warning("Cannot restore time online. Starting a new measurement.")
+            return cls()
+
+    def save(self, checked):
+        """Keep the private rolling window separate from the public report and credit evidence."""
+        payload = dict(version=1, checked=checked, spans=list(self.spans))
+        try:
+            worker_files.publish(
+                upstream.ARCHIVE.with_name("availability.json"),
+                json.dumps(payload, separators=(",", ":")).encode("ascii"),
+                mode=0o600,
+            )
+        except OSError:
+            logging.warning("Cannot save time online. Continuing live checks.")
+
     def observe(self, now, start=None, *, online=False):
         cutoff = now - 86400
         while self.spans and self.spans[0][0] < cutoff:
@@ -225,6 +298,8 @@ class Monitor:
         self.interval = interval
         self.history = history
         self.targets = targets
+        # A fourth configured destination may still be working after three failures.
+        self.required = max(3, targets)
         self.availability = Availability()
         self._reset()
 
@@ -241,7 +316,9 @@ class Monitor:
         self.state = "checking"
 
     def observe(self, now, result, *, attempt=None):
-        if now <= self.checked:
+        if now <= self.checked or (
+            self.availability.spans and self.availability.spans[-1][1] > now
+        ):
             self.availability = Availability()
         if self.checked and not upstream.continuous(self.checked, now, self.interval):
             # Never extend a failure streak through missing samples or a clock step.
@@ -283,7 +360,7 @@ class Monitor:
                     self.attempt = None
                 self.transport += 1
             else:
-                if self.transport >= 3:
+                if self.transport >= self.required:
                     # End the review window on its last transport failure.
                     # A DNS-only or inconclusive check cannot extend it.
                     self.causes.clear()
@@ -294,19 +371,18 @@ class Monitor:
             if not self.failures:
                 self.first = now
             self.failures += 1
-            if self.transport == 3 and self.failures > 3:
-                # Split a mixed run only when the recent three checks qualify.
+            if self.transport == self.required and self.failures > self.required:
+                # Split a mixed run only once the whole rotation qualifies.
                 # Preserve any preceding inconclusive incident at its old bounds.
-                self.history = self.before_transport
-                self.first = self.recent[-3][0]
-                self.failures = 3
-                self.causes = Counter(r for _, r in list(self.recent)[-3:])
+                self.first = self.recent[-self.required][0]
+                self.failures = self.required
+                self.causes = Counter(r for _, r in list(self.recent)[-self.required :])
             if self.failures >= 3:
                 # Multiple consecutive transport failures are stronger evidence.
                 # DNS errors, redirects and certificate problems stay inconclusive.
                 if self.transport >= 6:
                     self.state = "unreachable"
-                elif self.transport >= 3:
+                elif self.transport >= self.required:
                     self.state = "suspected"
                 elif all(r == "dns_ok" for _, r in list(self.recent)[-3:]):
                     self.state = "dns"
@@ -319,9 +395,11 @@ class Monitor:
                     self.state,
                     result,
                     dict(self.causes),
-                    self.attempt if self.transport >= 3 else None,
+                    self.attempt if self.transport >= self.required else None,
                 )
                 older = self.history[1:] if self.failures > 3 else self.history
+                if self.transport == self.required:
+                    older = self.before_transport
                 self.history = (entry, *older[: upstream.LIMIT - 1])
         # With one filtered service, an alternating success and failure would
         # otherwise leave a cold start Checking or an older session Online forever.
@@ -334,7 +412,7 @@ class Monitor:
         # Isolated failures and inconclusive results don't establish downtime.
         online = result in ("ok", "dns_ok")
         start = previous if previous and online else None
-        if self.transport >= 3:
+        if self.transport >= self.required:
             start = self.attempt or self.first
         up, down = self.availability.observe(now, start, online=online)
         return upstream.Report(
@@ -360,8 +438,10 @@ def _archive(report):
 
 
 def run(stop, interval, targets):
-    # Only completed evidence survives restarts. A new run requires fresh checks.
+    # Restore the display independently of the evidence needed for automatic credits.
     monitor = Monitor(interval, upstream.read(upstream.ARCHIVE).history, targets=len(targets))
+    monitor.availability = Availability.restore(int(time.time()))
+    checkpoint = time.monotonic()
     saved = 0
     pending = None
     for target in cycle(targets):
@@ -379,9 +459,14 @@ def run(stop, interval, targets):
             _archive(pending)
             pending = None
             saved = started
+        if started - checkpoint >= 300:
+            monitor.availability.save(report.checked)
+            checkpoint = started
         stop.wait(max(0, started + interval - time.monotonic()))
     if pending:
         _archive(pending)
+    if monitor.checked:
+        monitor.availability.save(monitor.checked)
 
 
 def main():

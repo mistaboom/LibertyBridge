@@ -29,6 +29,7 @@ STATES = {
 RESULTS = {
     "ok": "Expected HTTPS response",
     "network": "Connection failed or timed out",
+    "peer_reply": "Connection answered or refused, HTTPS check incomplete",
     "dns": "DNS lookup failed",
     "dns_timeout": "DNS lookup timed out",
     "dns_pending": "Previous DNS lookup still pending",
@@ -126,6 +127,8 @@ class Report:
     samples: tuple[tuple[int, str], ...] = ()
     online_seconds: int = 0
     offline_seconds: int = 0
+    # Earlier observers included some positive replies in transport failures.
+    version: int = 4
 
     @property
     def label(self):
@@ -150,7 +153,7 @@ class Report:
             del data["samples"]
         if archive:
             del data["online_seconds"], data["offline_seconds"]
-        return json.dumps(dict(version=3, **data), separators=(",", ":")).encode("ascii")
+        return json.dumps(data, separators=(",", ":")).encode("ascii")
 
     def details(self, db, cfg):
         from . import charts, outage_usage
@@ -296,7 +299,7 @@ def read(path=None, *, now=None, archive=False):
         version = data.pop("version")
         if (
             type(version) is not int
-            or version not in (1, 2, 3)
+            or version not in (1, 2, 3, 4)
             or not isinstance(data["history"], list)
             or len(data["history"]) > LIMIT
         ):
@@ -312,7 +315,7 @@ def read(path=None, *, now=None, archive=False):
             ):
                 return Report()
             data["samples"] = tuple(map(tuple, samples))
-        report = Report(**data)
+        report = Report(version=version, **data)
         if not (
             _valid_time(report.checked, now)
             and type(report.last_ok) is int

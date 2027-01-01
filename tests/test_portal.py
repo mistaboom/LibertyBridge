@@ -2125,8 +2125,11 @@ class PortalTests(PortalCase):
             downloaded=520_025,
             potential=1_260_000,
             applied=440_000,
+            legacy_potential=750_000,
         )
-        data = dict(**account, rows=[account], seconds=18, polls=6)
+        data = dict(
+            **account, rows=[account], seconds=18, polls=6, legacy_polls=2, infrastructure_polls=1
+        )
         with (
             patch.object(upstream, "read", return_value=report),
             patch(
@@ -2144,6 +2147,11 @@ class PortalTests(PortalCase):
                 self.assertEqual(html.count('id="exposure-total"'), 1)
                 self.assertEqual(html.count("1.26 MB projected · 440,000 bytes applied"), 2)
                 self.assertEqual(html.count("18 seconds covered · 6 complete meter intervals"), 2)
+                self.assertEqual(html.count("Infrastructure downloads excluded 1 interval."), 2)
+                self.assertEqual(
+                    html.count("750,000 bytes estimated before infrastructure checks"), 2
+                )
+                self.assertEqual(html.count("750,000 bytes earlier"), 2)
                 self.assertEqual(html.count("SAM EXAMPLE"), 2)
                 self.assertEqual(html.count("sam-test"), 2)
                 self.assertEqual(html.count(">3.14 MB</td>"), 2)

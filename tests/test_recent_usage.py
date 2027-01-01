@@ -85,6 +85,38 @@ class MeterCase(unittest.TestCase):
 
 
 class RecentUsageTests(MeterCase):
+    def test_infrastructure_blocks_projection_without_changing_observed_balances(self):
+        self.poll(0, {})
+        self.poll(3, {})
+        self.poll(6, {DEVICE: (11, 0), SERVER: (8, 1)})
+        self.poll(9, {DEVICE: (13, 0), SERVER: (9, 1)})
+        self.poll(12, {DEVICE: (19, 0), SERVER: (9, 3), GUEST: (0, 1)})
+        cfg = self.at(1)
+        user = self.db.execute("SELECT * FROM accounts WHERE id=1").fetchone()
+        before = state.balance(self.db, cfg, user)
+        self.assertEqual(before["used"], 19)
+        self.db.execute("PRAGMA query_only=ON")
+        details = upstream.Report(history=(self.incident(),)).details(self.db, cfg)
+        for data in (details["exposure"], details["history"][0]["exposure"]):
+            self.assertEqual((data["infrastructure_polls"], data["polls"]), (2, 3))
+            self.assertEqual((data["uploaded"], data["downloaded"]), (19, 0))
+            self.assertEqual((data["potential"], data["applied"]), (2, 0))
+            self.assertEqual(data["legacy_potential"], 0)
+            self.assertEqual([r["username"] for r in data["rows"]], ["alex"])
+        self.assertEqual(state.balance(self.db, cfg, user), before)
+        self.assertEqual(accounts.cycle_usage(self.db, cfg), {1: 19})
+
+    def test_polls_predating_unassigned_evidence_still_only_describe_rates(self):
+        self.poll(0, {})
+        self.poll(3, {})
+        self.poll(6, {DEVICE: (11, 0)})
+        self.db.execute("UPDATE outage_polls SET unassigned_down=NULL, infrastructure_down=NULL")
+        report = upstream.Report(history=(self.incident(),))
+        details = report.details(self.db, self.at(1))
+        self.assertIsNone(details["exposure"])
+        self.assertIsNone(details["history"][0]["exposure"])
+        self.assertTrue(details["history"][0]["plot"]["bars"])
+
     def test_outages_compare_complete_polls_per_account_and_merge_without_billing(self):
         self.poll(0, {})
         self.poll(3, {DEVICE: (100, 0)})  # Straddles the first check.

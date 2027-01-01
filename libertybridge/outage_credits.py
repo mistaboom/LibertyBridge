@@ -79,7 +79,7 @@ def export(db, cfg):
 
 
 def _post(db, cfg, report, since, through):
-    if not report.checked or not report.started or not report.samples:
+    if report.version < 4 or not report.checked or not report.started or not report.samples:
         return
     recorded = cfg["as_of"].astimezone(UTC).isoformat()
     scope = cfg["patrol"], cfg["start"]
@@ -107,19 +107,17 @@ def _post(db, cfg, report, since, through):
             )
         # Long outages may outlive the sample buffer. Only process the supported tail.
         lower = item.lower if item.first >= report.samples[0][0] else report.samples[0][0]
-        for _, ended, readings, unassigned_down in outage_usage.polls(
-            db, cfg, lower, item.upper, after=position
-        ):
-            if not outage_usage.quiet(readings, unassigned_down):
+        for poll in outage_usage.polls(db, cfg, lower, item.upper, after=position):
+            if not poll.eligible:
                 continue
-            stamp = (outage_usage._EPOCH + timedelta(microseconds=ended)).isoformat()
+            stamp = (outage_usage._EPOCH + timedelta(microseconds=poll.end)).isoformat()
             db.executemany(
                 """INSERT INTO outage_credits
                    (patrol,cycle,account,person,ended,stamp,uploaded,incident,recorded)
                    VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(account,ended) DO NOTHING""",
                 (
-                    (*scope, uid, people[uid], ended, stamp, up, item.first, recorded)
-                    for uid, up, _ in readings
+                    (*scope, uid, people[uid], poll.end, stamp, up, item.first, recorded)
+                    for uid, up, _ in poll.readings
                     if up and uid in people
                 ),
             )

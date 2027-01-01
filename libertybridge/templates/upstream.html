@@ -55,6 +55,12 @@
     <small>{{amount(data.uploaded)}} up · {{amount(data.downloaded)}} down</small>
   </div>
   <small>{{data.seconds}} seconds covered · {{data.polls}} complete meter interval{{'s' if data.polls != 1 else ''}}</small>
+  {% if data.infrastructure_polls|default(0) %}
+    <small>Infrastructure downloads excluded {{data.infrastructure_polls}} interval{{'s' if data.infrastructure_polls != 1 else ''}}.</small>
+  {% endif %}
+  {% if data.legacy_polls|default(0) %}
+    <small>Includes {{amount(data.legacy_potential)}} estimated before infrastructure checks. Earlier estimates cannot trigger new credits.</small>
+  {% endif %}
   {% if data.rows %}
     {% if incident %}
       <details class="connection-group" id="crew-{{incident}}" data-remember-open>
@@ -73,7 +79,7 @@
           <tr>
             <th scope="row">{{account.full_name|admin_name}}{% if account.username %}<small>{{account.username}}</small>{% endif %}</th>
             {% for label, field in columns %}
-              <td data-label="{{label}}" title="{{'{:,}'.format(account[field])}} bytes">{{amount(account[field])}}</td>
+              <td data-label="{{label}}" title="{{'{:,}'.format(account[field])}} bytes">{{amount(account[field])}}{% if field == 'potential' and account.legacy_potential|default(0) %}<small>{{amount(account.legacy_potential)}} earlier</small>{% endif %}</td>
             {% endfor %}
           </tr>
         {% endfor %}
@@ -138,7 +144,7 @@
     </summary>
     <div class="connection-body">
       <small>Last 24 hours · Current patrol and billing cycle</small>
-      <small>Projected credits cover uploads during repeated connection failures with no crew or unassigned downloads. Only applied credits change balances. Provider billing is unknown.</small>
+      <small>New estimates require repeated connection failures and no downloads to any device, including infrastructure. Only applied credits change balances. Provider billing is unknown.</small>
       {% if total %}
         {{accounts(total, 'all covered intervals')}}
       {% else %}

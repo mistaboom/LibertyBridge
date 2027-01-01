@@ -342,6 +342,9 @@ def exercise_updates(page, password):
         applied=3_000_000,
         seconds=24,
         polls=8,
+        infrastructure_polls=1,
+        legacy_polls=2,
+        legacy_potential=1_200_000,
     )
     report["rows"] = [dict(full_name="Robin Example", username="robin-test", **report)]
     with (
@@ -416,6 +419,11 @@ def exercise_updates(page, password):
         assert not chart.locator(".connection-tip").is_visible()
         page.locator("#exposure-total summary").click()
         assert "8.00 MB projected · 3.00 MB applied" in page.locator("#exposure-total").inner_text()
+        assert "1.20 MB earlier" in page.locator("#exposure-total").inner_text()
+        assert (
+            "Infrastructure downloads excluded 1 interval"
+            in page.locator("#exposure-total").inner_text()
+        )
         settings = page.locator("#credit-settings")
         settings.locator("summary").click()
         selection = settings.get_by_role("combobox")

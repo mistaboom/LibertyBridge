@@ -12,7 +12,7 @@ The local network list determines what remains local. The router and switches en
 
 ## Upstream connectivity
 
-Select the connection status, such as **Online**, beside the vessel name in the administrator header to open **System → Status → Upstream connectivity**. On narrow screens it appears beside **LibertyBridge**. The header and open report refresh about every ten seconds. Reload the page if JavaScript is off. The local `libertybridge status` command also shows the latest result.
+Select the connection status, such as **Online**, beside the vessel name in the administrator header to open **System → Status → Upstream connectivity**. On narrow screens it appears beside **LibertyBridge**. The header and open report refresh about every ten seconds. Reload the page if JavaScript is off. The local `libertybridge status` command shows the latest result and the saved outage credit mode on separate lines.
 
 The observer checks the appliance’s own connection through the configured bridge. It needs no router login, API, address or model information. The appliance can have different routing, DNS or access rights from crew devices. It may reach the internet even in **Block all internet**. A failed check cannot distinguish an ISP shutdown from congestion, local filtering or an unreachable test service.
 
@@ -22,7 +22,7 @@ The observer checks the appliance’s own connection through the configured brid
 | Online | Two successive targets returned the expected HTTPS response. One or two isolated failures leave the previous reading in place. |
 | DNS issue | Lookups failed but HTTPS still worked at a previously verified address. This appeared on three consecutive checks or three times on one host while another kept passing. Check the onboard resolver. |
 | Partial | One destination failed its last three checks while another answered all three. Check whether one service is unavailable or filtered. |
-| Possible outage (Unstable in the header) | At least three consecutive connection failures or timeouts across different hosts. |
+| Possible outage (Unstable in the header) | At least three consecutive connection failures without a reply, covering every configured host. |
 | Unreachable (No reply in the header) | Six consecutive connection failures or timeouts. Verify service from a crew device and check the provider. |
 | Unknown | Missing or stale observations, or inconclusive checks such as DNS errors, rejected destinations, certificate problems or unexpected responses. |
 
@@ -32,7 +32,9 @@ Outage credits start in **Observation only**, independent of the internet mode. 
 
 The **% online · 24 h** reading estimates internet availability over the last day. Expand the status row for the observed time, estimated downtime, latest result, interval and last full success. The percentage divides online seconds by total observed seconds. It uses elapsed time so a long timeout and a quick response can have different weights.
 
-A verified HTTPS reply counts the time since the previous continuous check as online, including a reply at a saved address when DNS failed. Three consecutive connection failures establish downtime from the first timed connection attempt through the last failure. The estimate excludes isolated failures, uncertain results and gaps longer than the check interval plus four seconds. A restart or backward clock step starts a new measurement. With no measured time the display waits for evidence. Changing chart ranges leaves the percentage unchanged.
+A verified HTTPS reply counts the time since the previous continuous check as online, including a reply at a saved address when DNS failed. A qualifying run of connection failures counts as downtime from the first timed attempt through the last failure. The estimate excludes isolated failures, uncertain results and gaps longer than the check interval plus four seconds. Changing chart ranges leaves the percentage unchanged.
+
+The observer saves the measured time spans locally every five minutes and on a normal stop. A restart or software update restores the unexpired portion without counting the gap. The new session starts fresh checks. Saved spans cannot authorize credits. A power loss may cost up to one checkpoint interval. A backward clock step or damaged checkpoint starts a new measurement. Versions before 0.30.2 only kept these spans in memory, so the first upgrade from those versions starts a fresh percentage.
 
 The **24 h** chart shows up to a day of assigned crew traffic in MB/s. Times are in UTC. Bars show downloads and the line shows uploads. Early in a billing cycle the chart fits the available history and shows when readings began. Each rate averages one to five consecutive, complete minutes with readings from the current patrol and billing cycle. Gaps mean readings are unavailable. Thin vertical markers flag recorded incidents, including brief runs of failed checks. A marker alone cannot confirm an outage.
 
@@ -48,13 +50,13 @@ The observer keeps the 20 most recent runs of at least three consecutive failure
 
 Open **Projected credits** for estimates by crew account. In automatic mode the summary shows **Applied credits** instead. Both views show projected and applied amounts side by side. Open **Incident history** and select an event for its checks and, where available, a three-minute view of crew traffic. Expand **By crew account** for the breakdown across each account's devices.
 
-1. A comparison requires three or more consecutive connection failures across rotating targets. A failed HTTPS connection to a saved address counts. DNS errors alone, filtering responses, certificate failures and older records without a complete breakdown do not qualify.
+1. A comparison requires at least three consecutive attempts without a connection reply, covering every configured host. With four hosts the minimum is four. A silent timeout at a saved address counts. A connection refusal, a fresh TCP connection followed by a stall, or a partial HTTPS reply breaks the run. A silent request on a reused connection can still time out. DNS errors alone, filtering responses and certificate failures never qualify.
 2. Only complete meter intervals, normally about three seconds, can qualify. The window starts at the first failed connection attempt after DNS, rounded up to a whole second. It ends at the last failed check, rounded down. Shading includes the measured connection time before the first failure was reported. A recovery check never extends the window. Exclude counter gaps, overflows, clock changes, missing samples and intervals exceeding six seconds including database delays.
-3. **Uploads** and **Downloads** show directly assigned crew bytes. A single download to any crew account or unassigned device disqualifies the entire interval. Only directly assigned uploads can be credited. The comparison excludes infrastructure traffic and later reassignments. A covered idle interval can show zero. Missing evidence gives no estimate.
+3. **Uploads** and **Downloads** show directly assigned crew bytes. Any metered download to a crew account, an unassigned device or bypassed infrastructure rules out the entire interval. With no infrastructure configured, the bridge uses crew and unassigned traffic alone. Only directly assigned crew uploads can receive credit. Infrastructure uploads and later reassignments never earn credits. A covered idle interval can show zero. Missing evidence gives no estimate.
 
 An upload can reach its destination without a reply. Retries may count against the provider plan. Projections can overstate or understate losses. Compare them with independent provider records before drawing billing conclusions.
 
-The comparison covers up to 24 hours in the current patrol and billing cycle, limited to the 20 most recent incidents. The meter retains interval times, account numbers, byte counts and whether any unassigned downloads occurred. It stores no device or destination identifiers in this history. A 64 MiB budget can shorten coverage. Snapshots omit these diagnostics. Earlier intervals without the unassigned download check remain available for traffic graphs only. Where no estimate exists, the report may show complete UTC minutes of recent activity for context.
+The comparison covers up to 24 hours in the current patrol and billing cycle, limited to the 20 most recent incidents. The meter retains interval times, account numbers, byte counts and separate indicators for unassigned and infrastructure downloads. It stores no device or destination identifiers in this history. A 64 MiB budget can shorten coverage. Snapshots omit these diagnostics. Estimates from before the infrastructure check stay visible as earlier amounts within the projection and cannot trigger new credits. Older intervals without even the unassigned download check remain available for traffic graphs only. Where no estimate exists, the report may show complete UTC minutes of recent activity for context.
 
 ### Choosing an outage credit mode
 

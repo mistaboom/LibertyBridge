@@ -102,10 +102,78 @@ class ProbeTests(unittest.TestCase):
         create = self.enterContext(patch.object(socket, "socket"))
         sock = create.return_value.__enter__.return_value
         tls = self.enterContext(patch.object(target.client._context, "wrap_socket"))
-        tls.return_value.makefile.side_effect = lambda *a: io.BytesIO(
-            b"HTTP/1.1 204 No Content\r\n\r\n"
+        tls.return_value.makefile.side_effect = lambda *a: io.BufferedReader(
+            io.BytesIO(b"HTTP/1.1 204 No Content\r\n\r\n")
         )
         return target, endpoint, resolve, sock, tls
+
+    def test_a_refusal_on_any_address_prevents_an_outage_but_allows_later_success(self):
+        target, endpoint, resolve, sock, _ = self.synthetic_peer()
+        resolve.return_value = [(*endpoint[:4], ("93.184.216.33", 443)), endpoint]
+        for outcomes, expected in (
+            ([ConnectionRefusedError, TimeoutError], "peer_reply"),
+            ([TimeoutError, ConnectionRefusedError], "peer_reply"),
+            ([ConnectionResetError, probe.Deadline], "peer_reply"),
+            ([TimeoutError, TimeoutError], "network"),
+            ([ConnectionRefusedError, None], "ok"),
+        ):
+            with self.subTest(outcomes=outcomes):
+                sock.connect.side_effect = outcomes
+                self.assertEqual(target.check(), expected)
+        self.assertEqual(target.saved, endpoint)
+        self.assertEqual(sock.connect.call_count, 10)
+
+    def test_fresh_connection_then_a_stalled_handshake_or_response_is_inconclusive(self):
+        target, _, _, _, tls = self.synthetic_peer()
+        tls.side_effect = probe.Deadline
+        self.assertEqual(target.check(), "peer_reply")
+        tls.side_effect = None
+        with patch.object(target.client, "getresponse", side_effect=TimeoutError):
+            self.assertEqual(target.check(), "peer_reply")
+        self.assertIsNone(target.saved)
+        self.assertIsNone(target.client.sock)
+        self.assertEqual(target.check(), "ok")
+
+    def test_reused_socket_needs_new_reply_bytes_even_if_the_headers_stall(self):
+        class Stalled(io.BytesIO):
+            def readinto(self, buffer):
+                size = super().readinto(buffer)
+                if not size:
+                    raise TimeoutError
+                return size
+
+        target, _, _, sock, tls = self.synthetic_peer()
+        stream = tls.return_value.makefile
+        complete = stream.side_effect
+        for prefix, expected in ((b"HTTP/1.", "peer_reply"), (b"", "network")):
+            with self.subTest(prefix=prefix):
+                stream.side_effect = complete
+                self.assertEqual(target.check(), "ok")
+                stream.side_effect = lambda *a: io.BufferedReader(Stalled(prefix))
+                self.assertEqual(target.check(), expected)
+        self.assertEqual(sock.connect.call_count, 2)
+
+    def test_idle_keepalive_close_does_not_mask_a_silent_fresh_attempt(self):
+        target, _, _, sock, tls = self.synthetic_peer()
+        self.assertEqual(target.check(), "ok")
+        tls.return_value.makefile.side_effect = lambda *a: io.BufferedReader(io.BytesIO())
+        sock.connect.side_effect = TimeoutError
+        self.assertEqual(target.check(), "network")
+        self.assertEqual(sock.connect.call_count, 2)
+
+    def test_saved_address_can_refuse_answer_partially_or_remain_silent(self):
+        target, endpoint, resolve, sock, tls = self.synthetic_peer()
+        self.assertEqual(target.check(), "ok")
+        target.client.close()
+        resolve.side_effect = socket.gaierror(socket.EAI_AGAIN, "temporary")
+        sock.connect.side_effect = ConnectionRefusedError
+        self.assertEqual(target.check(), "peer_reply")
+        sock.connect.side_effect = None
+        tls.side_effect = TimeoutError
+        self.assertEqual(target.check(), "peer_reply")
+        sock.connect.side_effect = TimeoutError
+        self.assertEqual(target.check(), "dns_network")
+        self.assertEqual(target.saved, endpoint)
 
     def test_saved_retry_uses_only_the_successful_tls_peer_then_rechecks_dns(self):
         target, endpoint, resolve, sock, tls = self.synthetic_peer()
@@ -265,7 +333,7 @@ class ProbeTests(unittest.TestCase):
             (socket.gaierror, "dns"),
             (probe.Deadline, "network"),
             (TimeoutError, "network"),
-            (RemoteDisconnected, "network"),
+            (RemoteDisconnected, "peer_reply"),
         ):
             client.reset_mock()
             client.request.side_effect = error
@@ -564,6 +632,23 @@ class MonitorTests(unittest.TestCase):
         )
         self.assertFalse(legacy.outage)
 
+    def test_an_answered_check_breaks_the_timed_run_and_never_extends_an_outage(self):
+        self.timed()
+        self.timed()
+        self.timed("peer_reply")
+        self.timed()
+        partial = self.timed()
+        self.assertFalse(partial.outages_only().history)
+        self.assertEqual(partial.offline_seconds, 0)
+        event = self.timed()
+        self.assertEqual(event.history[0].lower, START + 17)
+        after = self.timed("peer_reply")
+        self.assertEqual(after.history, event.history)
+        self.assertEqual(after.offline_seconds, event.offline_seconds)
+        path = Path(self.enterContext(TemporaryDirectory())) / "check"
+        path.write_bytes(after.encode())
+        self.assertEqual(upstream.read(path, now=self.now), after)
+
     def test_v1_history_has_only_last_result_and_round_trips_with_new_evidence(self):
         path = Path(self.enterContext(TemporaryDirectory())) / "history"
         old = dict(
@@ -596,6 +681,7 @@ class MonitorTests(unittest.TestCase):
             "dns_timeout",
             "dns_pending",
             "tls",
+            "peer_reply",
             "response",
             "interface",
             "destination",
@@ -605,7 +691,7 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(report.state, "unknown")
             self.assertEqual(report.history[0].result, result)
             self.assertEqual(report.history[0].failures, 8)
-        self.assertEqual(len(report.history), 7)
+        self.assertEqual(len(report.history), 8)
 
     def test_missing_checks_clock_changes_and_restart_never_join_incidents(self):
         first = self.advance(*["network"] * 6)
@@ -711,7 +797,7 @@ class MonitorTests(unittest.TestCase):
             *(
                 json.dumps(dict(valid, **changes)).encode()
                 for changes in (
-                    dict(version=4),
+                    dict(version=5),
                     dict(counts={"dns": 0}),
                     dict(counts="invalid"),
                     dict(started=self.now + 1),

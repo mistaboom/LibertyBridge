@@ -55,9 +55,11 @@ class PublicHTTPS(HTTPSConnection):
         self.interface = interface
         self.resolver = resolver
         self.endpoint = None
+        self.peer_replied = False
 
     def connect(self):
         self.endpoint = None
+        self.peer_replied = False
         resolve = self.resolver or socket.getaddrinfo
         endpoints = resolve(self.host + ".", 443, type=socket.SOCK_STREAM)
         if not endpoints or not all(_public(item[4][0]) for item in endpoints):
@@ -75,8 +77,14 @@ class PublicHTTPS(HTTPSConnection):
                 sock.settimeout(self.timeout)
                 try:
                     sock.connect(address)
+                except ConnectionError:
+                    # A refusal or reset on any address rules out total silence.
+                    # Still try the other addresses within the caller's deadline.
+                    self.peer_replied = True
+                    continue
                 except OSError:
                     continue
+                self.peer_replied = True
                 self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
                 # Retain the one endpoint that actually completed verified TLS.
                 self.endpoint = endpoint

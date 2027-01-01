@@ -211,7 +211,8 @@ CREATE TABLE IF NOT EXISTS recent_usage (
 CREATE TABLE IF NOT EXISTS outage_polls (
     ended INTEGER PRIMARY KEY, sampled INTEGER NOT NULL, previous INTEGER,
     patrol INTEGER NOT NULL, cycle TEXT NOT NULL, position INTEGER NOT NULL UNIQUE,
-    deltas TEXT NOT NULL, unassigned_down INTEGER CHECK(unassigned_down IN (0,1))
+    deltas TEXT NOT NULL, unassigned_down INTEGER CHECK(unassigned_down IN (0,1)),
+    infrastructure_down INTEGER CHECK(infrastructure_down IN (0,1))
 );
 -- Wall-clock cutoffs in microseconds. Never post earlier observations when
 -- an administrator opts in, or replay a window after a clock correction.

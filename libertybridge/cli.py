@@ -15,7 +15,17 @@ from ipaddress import ip_address
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import __version__, appliance, attribution, health, portal, state, traffic, upstream
+from . import (
+    __version__,
+    appliance,
+    attribution,
+    health,
+    outage_credits,
+    portal,
+    state,
+    traffic,
+    upstream,
+)
 
 
 def backup():
@@ -254,7 +264,10 @@ def status():
         print(f"LibertyBridge {__version__} | {mode} | monitoring {info['available']}")
         if info["enabled"]:
             report = upstream.read()
-            print(f"Upstream · {report.label} · {report.reason} · Observation only")
+            print(f"Upstream · {report.label} · {report.reason}")
+            # Status can run before an older database has been migrated.
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='outage_settings'").fetchone():
+                print(f"Outage credits · {outage_credits.MODES[outage_credits.mode(db)]}")
             print(
                 f"Requested mode {traffic.MODES[info['requested']]} · "
                 f"traffic controls {'healthy' if info['healthy'] else 'unconfirmed'}"

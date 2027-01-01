@@ -1,10 +1,10 @@
 # LibertyBridge
 
-LibertyBridge 0.30.1 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
+LibertyBridge 0.30.2 manages individual internet allowances on a Debian 13 appliance. The [transparent two-port bridge](docs/inline.md) supports [live metering and service estimates](docs/monitoring.md) without a cloud service, subscription or router API. Linux counts forwarded bytes independently of service estimates. **Monitor only** records usage while leaving internet access open. Selecting a different mode or returning to monitoring requires the current administrator password.
 
 [Desktop preview](docs/portal-preview.png) · [Phone preview](docs/phone-preview.png) · [Accounts preview](docs/accounts-preview.png) · [Domain alerts preview](docs/policy-preview.png) · [Billing overview](docs/overview-preview.png) · [Usage stats](docs/service-preview.png) · [Operations](docs/operations.md) · [Bridge lab](docs/lab.md) · [Stress tests](docs/performance.md) · [Architecture review](docs/architecture-review.md) · [Inline deployment plan](docs/inline.md)
 
-See the [0.30.1 release notes](docs/releases/v0.30.1.md) for live indicator fixes, account balance refreshes and upgrade guidance.
+See the [0.30.2 release notes](docs/releases/v0.30.2.md) for stricter outage checks, saved availability history and upgrade guidance.
 
 ## Install and update
 
@@ -46,8 +46,8 @@ The [automatic update indicator](docs/operations.md#automatic-updates) turns slo
 - Open **Alerts → Domain alerts** to [manage policies](docs/operations.md#policy-alerts), edit blocklist URLs, set a per-connection download threshold or test a domain. Adult, Gambling and Piracy start enabled. VPN / Proxy starts disabled. Use [Usage alerts](docs/operations.md#usage-warning-settings) to adjust rapid-use and allowance warnings. [Alert history](docs/operations.md#alert-history) combines them with domain matches. Review [matching downloads](docs/monitoring.md#policy-alerts) in **Inbox**. The appliance refreshes [domain lists](docs/domain-sources.md) automatically.
 - **Network → Infrastructure bypass list** maintains labeled server and container MACs. Use **Appliance IP and DNS** to review and apply address changes. [Network interfaces](docs/operations.md#changing-network-interfaces) lets you reassign wired ports for the next startup.
 - Open **System → Status** for software updates, appliance health and logs. **Appliance health** shows the provider clock, synchronization status, latest snapshot, disk space and database usage.
-- Select the administrator header’s connection status to open [Upstream connectivity](docs/monitoring.md#upstream-connectivity). Compare crew traffic with failed checks over **24 h** or **3 min**. The rolling percentage online covers only measured time since the observer last started, up to 24 hours. By default a commissioned bridge checks HTTPS every five seconds. These [configurable checks](docs/monitoring.md#configuring-checks-on-a-metered-connection) use provider data and stay out of crew totals.
-- Outage credits start in **Observation only**. Review projections by account before enabling **Automatic outage credits** under **Credit settings**. Only applied credits restore allowance. Gross traffic records stay intact. Administrators can download a CSV of credits applied this billing cycle.
+- Select the administrator header’s connection status to open [Upstream connectivity](docs/monitoring.md#upstream-connectivity). Compare crew traffic with failed checks over **24 h** or **3 min**. The rolling percentage online covers measured time in the last 24 hours, including earlier sessions after an observer restart. By default a commissioned bridge checks HTTPS every five seconds. These [configurable checks](docs/monitoring.md#configuring-checks-on-a-metered-connection) use provider data and stay out of crew totals.
+- Outage credits start in **Observation only**. Any device download rules out that interval, including a download to bypassed infrastructure. The checks work with an empty bypass list. Review projections by account before enabling **Automatic outage credits** under **Credit settings**. Only applied credits restore allowance. Gross traffic records stay intact. Administrators can download a CSV of credits applied this billing cycle.
 
 ## Data plan
 

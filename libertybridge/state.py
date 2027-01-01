@@ -19,7 +19,7 @@ from .ipconfig import IPConfig
 from .terms import DEFAULT_TERMS
 
 HERE = Path(__file__).resolve().parent
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 
 
 def now():
@@ -304,6 +304,17 @@ def init():
         if db.execute("PRAGMA user_version").fetchone()[0] < 29:
             # Existing checkpoints predate verified shutdown readings.
             db.execute("PRAGMA user_version=29")
+        if db.execute("PRAGMA user_version").fetchone()[0] < 30:
+            # Preserve earlier estimates. NULL means infrastructure replies
+            # were not measured and the interval can never authorize a credit.
+            if "infrastructure_down" not in {
+                r[1] for r in db.execute("PRAGMA table_info(outage_polls)")
+            }:
+                db.execute(
+                    "ALTER TABLE outage_polls ADD COLUMN infrastructure_down INTEGER "
+                    "CHECK(infrastructure_down IN (0,1))"
+                )
+            db.execute("PRAGMA user_version=30")
         if legacy:
             from .patrols import migrate_archives
 

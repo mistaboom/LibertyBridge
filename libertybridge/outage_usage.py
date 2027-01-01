@@ -4,6 +4,7 @@ import json
 import logging
 import sqlite3
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 LOG = logging.getLogger("libertybridge.traffic")
@@ -18,7 +19,7 @@ def _us(stamp):
     return (stamp - _EPOCH) // timedelta(microseconds=1)
 
 
-def _append(db, cfg, sampled, previous, charged, owners, unassigned_down):
+def _append(db, cfg, sampled, previous, charged, owners, unassigned_down, infrastructure_down):
     end, sample = _us(cfg["as_of"]), _us(sampled)
     scope = cfg["patrol"], cfg["start"]
     last = db.execute(
@@ -57,13 +58,16 @@ def _append(db, cfg, sampled, previous, charged, owners, unassigned_down):
     db.execute("DELETE FROM outage_polls WHERE ended<?", (end - _DAY,))
     db.execute("DELETE FROM outage_polls WHERE position<?", (floor,))
     db.execute(
-        """INSERT INTO outage_polls(ended,sampled,previous,patrol,cycle,position,deltas,unassigned_down)
-           VALUES(?,?,?,?,?,?,?,?)""",
-        (end, sample, start, *scope, position, payload, int(unassigned_down)),
+        """INSERT INTO outage_polls(ended,sampled,previous,patrol,cycle,position,deltas,
+                                    unassigned_down,infrastructure_down)
+           VALUES(?,?,?,?,?,?,?,?,?)""",
+        (end, sample, start, *scope, position, payload, unassigned_down, infrastructure_down),
     )
 
 
-def record(db, cfg, sampled, previous, charged, owners, *, unassigned_down=False):
+def record(
+    db, cfg, sampled, previous, charged, owners, *, unassigned_down=None, infrastructure_down=None
+):
     """Isolate a failed advisory write. Never advance through a lost transaction."""
     if not db.in_transaction:
         raise ValueError("An open transaction is required")
@@ -74,7 +78,7 @@ def record(db, cfg, sampled, previous, charged, owners, *, unassigned_down=False
         if outage_credits.mode(db) == "disabled":
             db.execute("DELETE FROM outage_polls WHERE ended<?", (_us(cfg["as_of"]) - _DAY,))
             return
-        _append(db, cfg, sampled, previous, charged, owners, unassigned_down)
+        _append(db, cfg, sampled, previous, charged, owners, unassigned_down, infrastructure_down)
     except (sqlite3.Error, ArithmeticError, LookupError, TypeError, ValueError):
         if not db.in_transaction:
             raise
@@ -107,6 +111,33 @@ def _readings(payload):
     return rows
 
 
+@dataclass(frozen=True, slots=True)
+class _Poll:
+    start: int
+    end: int
+    readings: list[list[int]]
+    unassigned_down: int | None
+    infrastructure_down: int | None
+
+    @property
+    def legacy(self):
+        return self.infrastructure_down is None
+
+    @property
+    def projected(self):
+        """Keep the original estimate for polls predating infrastructure evidence."""
+        return (
+            self.unassigned_down == 0
+            and self.infrastructure_down in (0, None)
+            and not any(down for _, _, down in self.readings)
+        )
+
+    @property
+    def eligible(self):
+        """Only explicit evidence of silence across all devices can restore allowance."""
+        return self.infrastructure_down == 0 and self.projected
+
+
 def polls(db, cfg, first, last, *, after=0):
     """Whole samples in a UTC window. Include time spent waiting on the SQL writer."""
     now = _us(cfg["as_of"])
@@ -114,8 +145,8 @@ def polls(db, cfg, first, last, *, after=0):
     high = min(last * _SECOND, now)
     if low >= high:
         return
-    for previous, end, payload, unassigned_down in db.execute(
-        """SELECT p.previous,p.ended,p.deltas,p.unassigned_down
+    for previous, end, payload, unassigned_down, infrastructure_down in db.execute(
+        """SELECT p.previous,p.ended,p.deltas,p.unassigned_down,p.infrastructure_down
            FROM outage_polls p JOIN outage_polls old ON old.ended=p.previous
            WHERE p.ended>? AND p.ended<=? AND p.patrol=? AND p.cycle=?
              AND old.sampled>=? AND old.sampled<=old.ended
@@ -127,51 +158,51 @@ def polls(db, cfg, first, last, *, after=0):
     ):
         readings = _readings(payload)
         if readings is not None:
-            yield previous, end, readings, unassigned_down
+            yield _Poll(previous, end, readings, unassigned_down, infrastructure_down)
 
 
 def rates(db, cfg, first, last):
     """Crew MB/s by actual poll duration. Keep gaps and omit all identities."""
     try:
         values = []
-        for start, end, readings, _ in polls(db, cfg, first, last):
+        for poll in polls(db, cfg, first, last):
             # Bytes per microsecond are decimal MB/s.
-            duration = end - start
-            up = sum(row[1] for row in readings) / duration
-            down = sum(row[2] for row in readings) / duration
-            values.append((start / _SECOND, end / _SECOND, up, down))
+            duration = poll.end - poll.start
+            up = sum(row[1] for row in poll.readings) / duration
+            down = sum(row[2] for row in poll.readings) / duration
+            values.append((poll.start / _SECOND, poll.end / _SECOND, up, down))
         return values
     except (sqlite3.Error, ArithmeticError, LookupError, TypeError, ValueError):
         LOG.warning("Crew traffic chart unavailable")
         return []
 
 
-def quiet(readings, unassigned_down):
-    """Even one download to a different account makes the interval inconclusive."""
-    return unassigned_down == 0 and not any(down for _, _, down in readings)
-
-
 class _Totals:
     def __init__(self):
-        self.amounts = defaultdict(lambda: [0, 0, 0, 0])
-        self.duration = self.polls = 0
+        self.amounts = defaultdict(lambda: [0, 0, 0, 0, 0])
+        self.duration = self.polls = self.legacy_polls = self.infrastructure_polls = 0
 
-    def add(self, duration, readings, posted, eligible):
-        self.duration += duration
+    def add(self, poll, posted):
+        self.duration += poll.end - poll.start
         self.polls += 1
-        for account, up, down in readings:
+        self.legacy_polls += poll.legacy
+        self.infrastructure_polls += poll.infrastructure_down == 1
+        projected = poll.projected
+        for account, up, down in poll.readings:
             row = self.amounts[account]
             row[0] += up
             row[1] += down
-            if eligible:
+            if projected:
                 row[2] += up
                 row[3] += posted.get(account, 0)
+                if poll.legacy:
+                    row[4] += up
 
     def report(self, names):
         if not self.polls:
             return None
         rows = []
-        for uid, (up, down, potential, applied) in self.amounts.items():
+        for uid, (up, down, potential, applied, legacy_potential) in self.amounts.items():
             name, username = names.get(uid, ("Former member", ""))
             rows.append(
                 dict(
@@ -181,6 +212,7 @@ class _Totals:
                     downloaded=down,
                     potential=potential,
                     applied=applied,
+                    legacy_potential=legacy_potential,
                 )
             )
         rows.sort(key=lambda r: (-r["potential"], -r["uploaded"], r["username"]))
@@ -189,6 +221,9 @@ class _Totals:
             downloaded=sum(row["downloaded"] for row in rows),
             potential=sum(row["potential"] for row in rows),
             applied=sum(row["applied"] for row in rows),
+            legacy_potential=sum(row["legacy_potential"] for row in rows),
+            legacy_polls=self.legacy_polls,
+            infrastructure_polls=self.infrastructure_polls,
             seconds=round(self.duration / _SECOND),
             polls=self.polls,
             rows=rows,
@@ -211,20 +246,16 @@ def compare(db, cfg, history):
                 )
             )
             current = next(credits, None)
-            for start, end, readings, unassigned_down in polls(
-                db, cfg, incident.lower, incident.upper
-            ):
-                if unassigned_down is None:
+            for poll in polls(db, cfg, incident.lower, incident.upper):
+                if poll.unassigned_down is None:
                     continue
                 posted = {}
-                while current and current[0] <= end:
-                    if current[0] == end:
+                while current and current[0] <= poll.end:
+                    if current[0] == poll.end:
                         posted[current[1]] = current[2]
                     current = next(credits, None)
-                duration = end - start
-                eligible = quiet(readings, unassigned_down)
-                item.add(duration, readings, posted, eligible)
-                total.add(duration, readings, posted, eligible)
+                item.add(poll, posted)
+                total.add(poll, posted)
             if item.polls:
                 incidents[incident.first] = item
         if not incidents:

@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from isolated_state import fresh_state
-from test_live_meter import DEVICE
+from test_live_meter import DEVICE, SERVER
 from test_recent_usage import GUEST, OTHER, MeterCase
 
 from libertybridge import (
@@ -20,6 +20,7 @@ from libertybridge import (
     outage_credits,
     outage_usage,
     state,
+    traffic,
     upstream,
     upstream_probe,
     usage_reset,
@@ -174,6 +175,90 @@ class CreditTests(MeterCase):
         self.assertEqual((projected["uploaded"], projected["potential"]), (30, 10))
         self.assertEqual(state.totals(self.db, self.at(1), 1)["up"], 50)
 
+    def test_bypass_downloads_veto_all_crews_uploads_only_in_the_same_interval(self):
+        self.set_mode("auto")
+        report = self.report()
+        for second in (0, 3, 6):
+            self.poll(second, {})
+        self.poll(9, {DEVICE: (10, 0), OTHER: (4, 0), SERVER: (0, 1)})
+        # The server's cumulative download stays at 1. Only new replies disqualify a poll.
+        self.poll(12, {DEVICE: (15, 0), OTHER: (4, 0), SERVER: (9, 1)})
+        readings = {DEVICE: (22, 0), OTHER: (12, 0), SERVER: (9, 2)}
+        self.poll(15, readings)
+        self.poll(18, readings)
+        cfg = self.at(1)
+        self.assertEqual(self.rows(), [(1, 5)])
+        details = report.details(self.db, cfg)
+        for data in (details["exposure"], details["history"][0]["exposure"]):
+            self.assertEqual((data["infrastructure_polls"], data["legacy_polls"]), (2, 0))
+            self.assertEqual((data["uploaded"], data["downloaded"]), (34, 0))
+            self.assertEqual((data["potential"], data["applied"]), (5, 5))
+        self.assertEqual(state.totals(self.db, cfg), dict(up=34, down=0))
+        for uid, used in ((1, 17), (2, 12)):
+            account = self.db.execute("SELECT * FROM accounts WHERE id=?", (uid,)).fetchone()
+            self.assertEqual(state.balance(self.db, cfg, account)["used"], used)
+
+    def test_no_configured_infrastructure_still_observes_quiet_intervals(self):
+        self.db.execute("DELETE FROM policy WHERE category='infrastructure'")
+        self.policy = traffic.policy(self.db)
+        self.assertFalse(self.policy[1])
+        self.set_mode("auto")
+        report = self.report()
+        self.run_polls()
+        data = report.details(self.db, self.at(1))["exposure"]
+        self.assertEqual((data["infrastructure_polls"], data["legacy_polls"]), (0, 0))
+        self.assertEqual((data["potential"], data["applied"]), (17, 17))
+
+    def test_older_probe_report_cannot_authorize_even_current_meter_intervals(self):
+        self.set_mode("auto")
+        self.run_polls()
+        current = self.report()
+        previous = replace(current, version=3)
+        self.runtime.write_bytes(previous.encode())
+        cfg = self.at(0, seconds=20)
+        self.assertEqual(upstream.read(now=self.epoch + 20), previous)
+        self.assertEqual(previous.details(self.db, cfg)["exposure"]["potential"], 17)
+        outage_credits.reconcile(self.db, cfg)
+        self.assertEqual(self.rows(), [])
+        self.runtime.write_bytes(current.encode())
+        outage_credits.reconcile(self.db, cfg)
+        self.assertEqual(self.rows(), [(1, 10), (2, 4), (1, 3)])
+
+    def test_schema_29_upgrade_preserves_estimates_and_credits_but_cannot_backfill(self):
+        self.set_mode("auto")
+        self.report()
+        self.run_polls()
+        self.poll(21, self.deltas)
+        cfg = self.at(1)
+        account = self.db.execute("SELECT * FROM accounts WHERE id=1").fetchone()
+        balance = state.balance(self.db, cfg, account)
+        self.assertEqual(balance["credited"], 13)
+        self.db.execute("ALTER TABLE outage_polls DROP COLUMN infrastructure_down")
+        self.db.execute("PRAGMA user_version=29")
+        self.db.commit()
+        state.init()
+        self.db.execute("BEGIN IMMEDIATE")
+        self.assertEqual(outage_credits.mode(self.db), "auto")
+        self.assertEqual(
+            self.db.execute("SELECT count(infrastructure_down) FROM outage_polls").fetchone()[0], 0
+        )
+        # Five additional upload bytes at second 18 now fall inside a confirmed
+        # outage. The old meter never verified silence from infrastructure.
+        extended = self.report(first=22, count=1)
+        self.poll(24, self.deltas)
+        self.assertEqual(state.balance(self.db, cfg, account), balance)
+        self.assertEqual(self.rows(), [(1, 10), (2, 4), (1, 3)])
+        exposure = extended.details(self.db, cfg)["exposure"]
+        self.assertEqual((exposure["potential"], exposure["legacy_potential"]), (22, 22))
+        self.assertEqual((exposure["applied"], exposure["legacy_polls"]), (17, 5))
+        self.assertEqual([r["legacy_potential"] for r in exposure["rows"]], [18, 4])
+        current = self.report(first=27, count=1)
+        self.poll(27, {**self.deltas, DEVICE: (65, 0)})
+        mixed = current.details(self.db, cfg)["exposure"]
+        self.assertEqual((mixed["potential"], mixed["legacy_potential"]), (29, 22))
+        self.assertEqual((mixed["applied"], mixed["legacy_polls"]), (24, 5))
+        self.assertEqual((mixed["polls"], mixed["infrastructure_polls"]), (7, 0))
+
     def test_malformed_meter_rows_do_not_post_or_block_real_usage(self):
         self.set_mode("auto")
         self.run_polls()
@@ -250,6 +335,7 @@ class CreditUpgradeTests(unittest.TestCase):
                 db.execute("DROP TABLE outage_credits")
                 db.execute("DROP TABLE outage_settings")
                 db.execute("ALTER TABLE outage_polls DROP COLUMN unassigned_down")
+                db.execute("ALTER TABLE outage_polls DROP COLUMN infrastructure_down")
                 db.execute(f"PRAGMA user_version={version}")
             state.init()
             with state.database() as db:

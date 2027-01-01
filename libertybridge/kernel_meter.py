@@ -201,12 +201,16 @@ def commit(db, cfg, snapshots, networks, bypass, *, sampled=None):
             # A late bank also requires eligibility at that cycle's closing instant.
             stable_owners = traffic.stable_bindings(db, window, networks, bypass, owners)
         else:
-            # A reply to an unknown device also contradicts a quiet interval.
-            # Record only its presence, never a guest identifier or byte count.
-            unassigned_down = any(
-                down and (not key or (key[1] not in bypass and key not in stable_owners))
-                for key, (_, down) in readings.items()
-            )
+            # A reply to any device contradicts a quiet interval. Store only
+            # presence for traffic outside crew accounts, never identifiers.
+            unassigned_down = infrastructure_down = False
+            for key, (_, down) in readings.items():
+                if not down:
+                    continue
+                if key and key[1] in bypass:
+                    infrastructure_down = True
+                elif key not in stable_owners:
+                    unassigned_down = True
         charged = _record_window(db, cfg, start, window, readings, bypass, stable_owners)
     # Sweep earlier matches even on idle polls, including after approval or an
     # upgrade. Defer if policy changed while the kernel snapshot was being read.
@@ -224,6 +228,7 @@ def commit(db, cfg, snapshots, networks, bypass, *, sampled=None):
         charged,
         owners,
         unassigned_down=unassigned_down,
+        infrastructure_down=infrastructure_down,
     )
     outage_credits.reconcile(db, cfg)
     # The active cycle always runs last. Sweep once a minute for idle accounts,
