@@ -16,6 +16,7 @@ from libertybridge import (
     recent_usage,
     state,
     traffic,
+    upstream,
     usage_events,
 )
 from libertybridge.kernel_counters import Snapshot
@@ -104,6 +105,46 @@ class RecentUsageTests(unittest.TestCase):
         self.assertEqual(state.totals(self.db, previous, 1), {"up": 200, "down": 300})
         self.assertEqual(recent_usage.totals(self.db, previous, 60), {})
         self.assertEqual(recent_usage.totals(self.db, self.cfg, 60), {1: 6})
+
+    def test_upstream_comparison_is_read_only_across_reset_and_partial_minutes(self):
+        # Retired counters arrive after a reset. One person has two devices,
+        # the other has one. Exclude guests, servers and the recovery minute.
+        prior, _ = billing.cycle_bounds(self.cfg["plan"], self.start - timedelta(seconds=1))
+        previous = Snapshot("old", prior, {})
+        current = Snapshot("new", self.start, {})
+        kernel_meter.commit(self.db, self.cfg, (previous, current), *self.policy)
+        previous = Snapshot("old", prior, {DEVICE: (120, 150)})
+        for minute, readings in enumerate(
+            (
+                {DEVICE: (10, 2), SECOND: (5, 3), OTHER: (4, 1), GUEST: (70, 0), SERVER: (50, 0)},
+                {DEVICE: (12, 6), SECOND: (6, 8), OTHER: (7, 2), GUEST: (70, 0), SERVER: (50, 0)},
+                {DEVICE: (15, 900), SECOND: (6, 8), OTHER: (7, 2), GUEST: (70, 0), SERVER: (50, 0)},
+            )
+        ):
+            current = Snapshot("new", self.start, readings)
+            kernel_meter.commit(
+                self.db, self.at(minute, seconds=3), (previous, current), *self.policy
+            )
+        cfg = self.at(4)
+        start = int(self.start.timestamp())
+        incident = upstream.Incident(start - 60, start + 140, 41, "unreachable", "network")
+        report = upstream.Report(start + 150, start + 150, 5, "online", "ok", (incident,))
+        changes = self.db.total_changes
+        before = list(self.db.execute("SELECT * FROM traffic_state"))
+        self.db.execute("PRAGMA query_only=ON")
+        for _ in range(2):
+            usage = report.details(self.db, cfg)["history"][0]["usage"]
+            self.assertEqual((usage["people"], usage["uploaded"], usage["downloaded"]), (2, 25, 16))
+            self.assertEqual(usage["start"], self.start.strftime("%Y-%m-%d %H:%M"))
+        partial = recent_usage.comparison(self.db, cfg, start + 1, start + 140)
+        self.assertEqual((partial["uploaded"], partial["downloaded"]), (6, 10))
+        self.assertIsNone(recent_usage.comparison(self.db, cfg, start + 1, start + 119))
+        self.assertIsNone(recent_usage.comparison(self.db, dict(cfg, patrol=2), start, start + 120))
+        self.assertIsNone(recent_usage.comparison(self.db, self.at(1443), start, start + 120))
+        self.assertEqual(state.totals(self.db, cfg, 1), {"up": 21, "down": 908})
+        self.assertEqual(state.totals(self.db, cfg, 2), {"up": 7, "down": 2})
+        self.assertEqual(before, list(self.db.execute("SELECT * FROM traffic_state")))
+        self.assertEqual(self.db.total_changes, changes)
 
     def test_controller_records_once_without_an_open_browser_and_closes_idle_bursts(self):
         gb = billing.GB

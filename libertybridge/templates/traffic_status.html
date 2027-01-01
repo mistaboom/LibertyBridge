@@ -2,3 +2,4 @@
 {{control()}}
 {% if scope == 'overview' %}{{totals()}}{% endif %}
 {% if scope == 'network' %}{{portal_status()}}{% endif %}
+{% if scope == 'status' and connectivity is defined %}{% include "upstream.html" %}{% endif %}

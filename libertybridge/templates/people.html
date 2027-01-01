@@ -81,7 +81,7 @@
         {% set related = matches.get(a.id, []) %}
         <tbody data-row data-id="{{a.id}}" data-name="{{a.full_name|admin_name}}" data-username="{{a.username}}"
                data-role="{{'administrator' if a.administrator else 'crew'}}"
-               {% if a.status!='pending' %}data-first="{{a.first_name}}" data-middle="{{a.middle_name}}" data-last="{{a.last_name}}" data-revision="{{a.revision}}"{% endif %}
+               {% if a.status=='pending' %}data-wait-for-save{% else %}data-first="{{a.first_name}}" data-middle="{{a.middle_name}}" data-last="{{a.last_name}}" data-revision="{{a.revision}}"{% endif %}
                data-status="{{a.status}}" data-quota="{{a.quota_mode}}" data-created="{{a.created}}"
                data-used="{{a.balance.used}}" data-limit="{{a.balance.limit if a.balance.limit is not none else 'Infinity'}}"
                {% if a.custom_bytes %}data-amount="{{a.custom_bytes|gb_input}}"{% endif %}

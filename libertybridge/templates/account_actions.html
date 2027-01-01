@@ -73,7 +73,9 @@
     <input type="hidden" name="removal" value="erase-agreements">
     <small>Denying this request permanently deletes the application and its signed agreements, and frees the username <b data-row-text="username">{{a.username}}</b>. Monitoring history stays on file.</small>
     <div class="actions">
-      {% if a.signed %}<button name="action" value="approve">Approve</button>{% endif %}
+      {% if a.signed %}
+        <button name="action" value="approve" data-confirm-status="active" data-confirmed="Account is active">Approve</button>
+      {% endif %}
       <button name="action" value="deny" class="link warning" formnovalidate>Deny request</button>
     </div>
   </form>

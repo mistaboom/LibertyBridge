@@ -27,7 +27,7 @@
       <div class="nav-group">
         <h2 class="eyebrow">{{group}}</h2>
         {% for key, label in pages.items() %}
-        <a href="{{paths[key]}}"{% if key==scope %} aria-current="page"{% endif %}>
+        <a {% if key=='inbox' %}data-inbox-link {% endif %}href="{{paths[key]}}"{% if key==scope %} aria-current="page"{% endif %}>
           {{label}}
           {% if key=='inbox' %}{{pending_count(inbox_count)}}{% endif %}
         </a>

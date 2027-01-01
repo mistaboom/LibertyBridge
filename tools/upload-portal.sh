@@ -64,7 +64,7 @@ files=(deploy/install.sh deploy/install-updater.sh deploy/libertybridge-catalog.
     libertybridge/templates/*.html libertybridge/static/*.{css,js,svg})
 if [[ $release != portal ]]; then
     files+=(deploy/enable-monitor.sh deploy/bridge/ports
-        deploy/libertybridge{,-crew,-monitor,-controller,-redirect,-shutdown}.service)
+        deploy/libertybridge{,-crew,-monitor,-controller,-redirect,-shutdown,-upstream}.service)
 fi
 for file in "${files[@]}"; do [[ -f $file && ! -L $file ]]; done
 stage=$(ssh "${options[@]}" -T "$target" 'umask 077; mktemp -d /tmp/libertybridge.XXXXXXXX')

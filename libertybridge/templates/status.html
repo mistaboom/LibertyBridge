@@ -1,6 +1,11 @@
 {% from "sections.html" import disclosure %}
 {% include "updates.html" %}
 {% include "health.html" %}
+{% if connectivity is defined %}
+{% call disclosure("Upstream connectivity", id="upstream", meta="Observation only", opened=show_upstream) %}
+  {% include "upstream.html" %}
+{% endcall %}
+{% endif %}
 {% call disclosure("Logs", id="logs") %}
   <div>
     {% for item in logs %}

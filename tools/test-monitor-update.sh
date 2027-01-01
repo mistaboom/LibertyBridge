@@ -273,13 +273,26 @@ EXPECTED
 test -s /var/lib/libertybridge/snapshots/*.sqlite3
 echo "PASS  Take a backup and resume collection after installer failure"
 reset_state monitor
+observer=/etc/systemd/system/libertybridge-upstream.service
+rm "$observer"
 refresh
+cmp deploy/libertybridge-upstream.service "$observer"
 diff -u /tmp/actions - <<'EXPECTED'
 stop libertybridge-monitor.service
 install --app-only
 start libertybridge-monitor.service
 try-restart libertybridge-controller.service
+daemon-reload
+enable --now libertybridge-upstream.service
 EXPECTED
+echo "PASS  A commissioned upgrade adds upstream observations after mode verification"
+reset_state monitor
+echo "# custom" >> "$observer"
+refresh
+grep -qx "# custom" "$observer"
+if grep -q upstream /tmp/actions; then exit 2; fi
+cp deploy/libertybridge-upstream.service "$observer"
+echo "PASS  Keep customized observer units intact"
 reset_state monitor
 bash tools/upload-portal.sh
 grep -qx 'install --app-only' /tmp/actions
@@ -366,6 +379,7 @@ stop libertybridge-monitor.service
 install --app-only
 start libertybridge-monitor.service
 start libertybridge-controller.service
+try-restart libertybridge-upstream.service
 EXPECTED
 echo "PASS  Suspend quota grants before stopping the meter, resume after fresh verified workers"
 mkdir -m 0755 /tmp/release
@@ -410,5 +424,6 @@ test -f /etc/libertybridge-ports/guard-enabled
 grep -q '^enable .*libertybridge-controller.service' /tmp/actions
 grep -q '^enable .*libertybridge-catalog.path' /tmp/actions
 grep -q '^start libertybridge-catalog.timer libertybridge-catalog.path' /tmp/actions
+grep -qx 'enable --now libertybridge-upstream.service' /tmp/actions
 echo "PASS  Commissioning arms the startup guard only after both workers report"
 LAB

@@ -14,6 +14,22 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
     let timeout;
     let saving = false;
 
+    // A save or a view switch can replace the queue. Don't let another
+    // review start against the old rows while we wait for the fresh ones.
+    function beginChange(source) {
+        saving = true;
+        source.setAttribute("aria-busy", "true");
+        const waiting = [...document.querySelectorAll(
+            "[data-wait-for-save] :is(button, input:not([type=hidden]), select, textarea):enabled"
+        )].filter(control => !source.contains(control));
+        for (const control of waiting) control.disabled = true;
+        return () => {
+            for (const control of waiting) control.disabled = false;
+            source.removeAttribute("aria-busy");
+            saving = false;
+        };
+    }
+
     // A link from another page can point straight to a collapsed group.
     function revealGroup() {
         const target = document.getElementById(location.hash.slice(1));
@@ -127,10 +143,11 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
 
     // Only replace named regions from a fresh, same-origin GET. Leave drafts in
     // other panels alone and give complex controls a chance to restore their state.
-    async function refresh(form, target, signal, background = false) {
+    async function refresh(form, target, signal, {background = false, expected} = {}) {
         const region = form.closest("[data-refresh]");
+        const canNavigate = !background && !expected;
         if (form.hasAttribute("data-navigate") || !region || target.pathname !== location.pathname) {
-            location.assign(target);
+            if (canNavigate) location.assign(target);
             return;
         }
         const poll = {headers: {}};
@@ -138,13 +155,14 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
         const headers = poll.headers;
         const response = await fetch(target, {signal, mode: "same-origin", cache: "no-store", headers});
         if (response.redirected) {
-            if (!background) location.assign(response.url);
+            if (canNavigate) location.assign(response.url);
             return;
         }
         if (!response.ok) throw Error("Refresh failed");
         poll.onSuccess?.();
         if (response.status === 204) return;
         const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+        if (expected && !doc.getElementById(region.id)?.querySelector(expected)) return false;
         const switching = form.hasAttribute("data-switch");
         const replacements = region.dataset.refresh.split(" ").map(id => ({
             switching, background,
@@ -156,7 +174,7 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
         if (doc.querySelector("[name=csrf]")?.value !== document.querySelector("[name=csrf]")?.value ||
             replacements.some(({previous, current}) => !previous || !current)) {
             // A changed session or agreement can replace the dashboard itself.
-            if (!background) location.assign(target);
+            if (canNavigate) location.assign(target);
             return;
         }
 
@@ -167,6 +185,8 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
         for (const detail of replacements) {
             const {previous, current} = detail;
             if (background && previous.isEqualNode(current)) continue;
+            const before = new CustomEvent("lb:before-update", {detail, cancelable: true});
+            if (!previous.dispatchEvent(before)) continue;
             if (previous.matches("details[open]")) current.open = true;
             restoreGroups(previous, current);
             const focused = background && previous.contains(document.activeElement) && document.activeElement;
@@ -188,14 +208,19 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
                 const control = updated.querySelector("summary, button:enabled:not([hidden])");
                 control?.focus({preventScroll: true});
             }
+        } else if (window.scrollY !== scroll) {
+            // A reviewed row can leave the filter entirely. WebKit may reset
+            // the viewport to the top while swapping in the new directory.
+            window.scrollTo(0, scroll);
         }
+        return true;
     }
 
     // A newly verified browser can join an existing device while the dashboard is open.
     document.addEventListener("lb:refresh", event => {
         const region = event.target.closest("[data-refresh]");
         if (!region || region.querySelector("details[open]:not([data-remember-open])")) return;
-        refresh(region, new URL(location.href), undefined, true).catch(() => {});
+        refresh(region, new URL(location.href), undefined, {background: true}).catch(() => {});
     });
 
     // Poll only named regions. Recheck for drafts when the response arrives.
@@ -204,7 +229,7 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
         refreshViews.watch(Number(interval) || 15000, async signal => {
             const region = document.querySelector("[data-poll]");
             if (saving || !region || busy(region)) return;
-            await refresh(region, new URL(location.href), signal, true);
+            await refresh(region, new URL(location.href), signal, {background: true});
         });
     }
 
@@ -252,9 +277,8 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
         const controller = new AbortController();
         const {signal} = controller;
         const timer = setTimeout(() => controller.abort("timeout"), 60000);
-        saving = true;
+        const finish = beginChange(form);
         pending.set(form, controller);
-        form.setAttribute("aria-busy", "true");
         clearResult(form);
         let saved = false;
         try {
@@ -278,6 +302,20 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
             }
         } catch {
             if (!form.isConnected || (signal.aborted && signal.reason !== "timeout")) return;
+            // A dropped reply can hide a committed change. Check the exact
+            // record once with a GET. Never replay the submission or discard
+            // the form if the requested state cannot be verified.
+            const status = event.submitter?.dataset.confirmStatus;
+            if (status && !signal.aborted) {
+                const id = CSS.escape(body.get("id"));
+                const expected = `[data-row][data-id="${id}"][data-status="${CSS.escape(status)}"]`;
+                const confirmed = await refresh(form, new URL(location.href), signal, {expected})
+                    .catch(() => false);
+                if (confirmed) {
+                    notify(event.submitter.dataset.confirmed);
+                    return;
+                }
+            }
             // A long-running operation can resume its own read-only status checks.
             if (saved && !form.dispatchEvent(new CustomEvent("lb:refresh-error", {
                 bubbles: true, cancelable: true
@@ -287,8 +325,7 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
         } finally {
             clearTimeout(timer);
             pending.delete(form);
-            form.removeAttribute("aria-busy");
-            saving = false;
+            finish();
         }
     });
 
@@ -298,8 +335,7 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
             event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();
         if (saving) return;
-        saving = true;
-        link.setAttribute("aria-busy", "true");
+        const finish = beginChange(link);
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 12000);
         try {
@@ -308,8 +344,7 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
             notify("Couldn’t load this view. Try again.");
         } finally {
             clearTimeout(timer);
-            link.removeAttribute("aria-busy");
-            saving = false;
+            finish();
         }
     });
 

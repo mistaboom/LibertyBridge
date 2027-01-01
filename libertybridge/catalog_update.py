@@ -2,16 +2,15 @@
 
 import gzip
 import io
-import ipaddress
-import socket
 import ssl
 import time
 import zlib
 from datetime import UTC, datetime
-from http.client import HTTPException, HTTPSConnection
+from http.client import HTTPException
 from urllib.parse import urlsplit
 
 from . import catalog, domain_names, policy_feeds
+from .public_https import PublicHTTPS as _PublicHTTPS
 
 _MAX_FEED = 32 * 1024**2
 _ERRORS = (OSError, ValueError, EOFError, HTTPException, zlib.error, RecursionError)
@@ -40,34 +39,6 @@ def _body(response):
     if not data or len(data) > _MAX_FEED or b"\0" in data:
         raise ValueError("Invalid domain feed")
     return data
-
-
-def _public(address):
-    ip = ipaddress.ip_address(address)
-    if ip.version == 6 and (
-        ip not in ipaddress.ip_network("2000::/3") or ip.sixtofour or ip.teredo
-    ):
-        return False
-    return ip.is_global and not ip.is_multicast and not ip.is_reserved
-
-
-class _PublicHTTPS(HTTPSConnection):
-    """Connect to an approved numeric endpoint, verifying TLS against its DNS name."""
-
-    def connect(self):
-        endpoints = socket.getaddrinfo(self.host + ".", 443, type=socket.SOCK_STREAM)
-        if not endpoints or not all(_public(item[4][0]) for item in endpoints):
-            raise ValueError("Feed destination must be public")
-        for family, kind, proto, _, address in endpoints[:4]:
-            with socket.socket(family, kind, proto) as sock:
-                sock.settimeout(self.timeout)
-                try:
-                    sock.connect(address)
-                except OSError:
-                    continue
-                self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
-                return
-        raise OSError("Unable to connect to feed")
 
 
 def download_url(url):

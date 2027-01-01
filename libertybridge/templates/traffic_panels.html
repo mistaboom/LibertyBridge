@@ -48,6 +48,9 @@
       <small>Local services stay available in every mode.{% if not traffic.ready or not online %} Blocking controls are unavailable until the bridge is ready.{% endif %}</small>
     </div>
   </details>
+  {% if upstream is defined %}
+    <a class="upstream-link" href="/admin/status?upstream=1#upstream">Upstream · <span id="upstream-label" data-state="{{upstream.state}}" title="{{upstream.label}}">{{upstream.short_label}}</span></a>
+  {% endif %}
   {% if traffic.error %}
     {% call feedback('Check bridge status', 'traffic-error') %}{{traffic.error}}{% endcall %}
   {% elif not online %}

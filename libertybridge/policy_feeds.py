@@ -11,14 +11,14 @@ import mmap
 import os
 import re
 import stat
-import tempfile
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import urlsplit
 
-from . import catalog, policy_domains
+from . import catalog, policy_domains, worker_files
 from .catalog_build import _eligible
+from .public_https import validate_url as validate_url
+from .worker_files import publish as _write
 
 REQUEST = Path("/var/lib/libertybridge-policy-requests/feeds.json")
 # Existing deployments may have 16 entered URLs plus four former checkboxes.
@@ -31,60 +31,9 @@ WIDTH = policy_domains._WIDTH - 1
 _MAX_REQUEST = 64 * 1024
 
 
-def validate_url(url):
-    """Canonicalize public HTTPS feed URLs without a DNS lookup."""
-    if (
-        not isinstance(url, str)
-        or not re.fullmatch(r"[!-~]{1,1024}", url)
-        or any(c in url for c in "\\?#@")
-        or re.search(r"%(?![A-Fa-f0-9]{2})", url)
-    ):
-        raise ValueError("Use a public HTTPS list URL without credentials, query or fragment.")
-    parts = urlsplit(url)
-    host = parts.hostname or ""
-    if (
-        parts.scheme != "https"
-        or parts.netloc.lower() not in (host, host + ":443")
-        or policy_domains._name(host.encode()) != host.encode()
-        or not host
-        or not host.split(".")[-1][0].isalpha()
-        or host.endswith(
-            (".local", ".localhost", ".localdomain", ".lan", ".home.arpa", ".internal", ".onion")
-        )
-    ):
-        raise ValueError("Use a public HTTPS list URL with a DNS name on port 443.")
-    return "https://" + host + (parts.path or "/")
-
-
-def _write(path, blob):
-    """Publish a complete, read-only-to-group replacement on the same filesystem."""
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        try:
-            tmp.write(blob)
-            tmp.flush()
-            os.fchmod(tmp.fileno(), 0o640)
-            os.fsync(tmp.fileno())
-            tmp.close()
-            os.replace(tmp.name, path)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
-    fd = os.open(path.parent, os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-
-
 def _manifest():
     # Treat even a locally written file as untrusted across the service boundary.
-    fd = os.open(REQUEST, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd, "rb") as stream:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
-            raise ValueError("Expected regular request file.")
-        data = stream.read(_MAX_REQUEST + 1)
-    if len(data) > _MAX_REQUEST:
-        raise ValueError("Too many feed requests.")
-    return json.loads(data)
+    return json.loads(worker_files.read(REQUEST, _MAX_REQUEST))
 
 
 def _urls(urls, limit):

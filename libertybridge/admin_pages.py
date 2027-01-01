@@ -139,6 +139,7 @@ def _status(db, query, ctx):
     ctx.update(
         **update_panel(ctx["traffic"]),
         show_updates=query.get("updates") == "1",
+        show_upstream=query.get("upstream") == "1",
         health=health.snapshot(db),
         logs=db.execute("SELECT stamp,actor,event FROM audit ORDER BY id DESC LIMIT 10").fetchall(),
     )

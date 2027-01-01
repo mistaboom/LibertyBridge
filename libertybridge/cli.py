@@ -15,7 +15,7 @@ from ipaddress import ip_address
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import __version__, attribution, health, portal, state, traffic
+from . import __version__, attribution, health, portal, state, traffic, upstream
 
 
 def backup():
@@ -183,6 +183,8 @@ def status():
         mode = info["mode"] if info["enabled"] else "preview"
         print(f"LibertyBridge {__version__} | {mode} | monitoring {info['available']}")
         if info["enabled"]:
+            report = upstream.read()
+            print(f"Upstream · {report.label} · {report.reason} · Observation only")
             print(
                 f"Requested mode {traffic.MODES[info['requested']]} · "
                 f"traffic controls {'healthy' if info['healthy'] else 'unconfirmed'}"

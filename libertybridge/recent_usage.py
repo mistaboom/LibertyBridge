@@ -96,3 +96,37 @@ def activity(db, cfg, minutes):
 def totals(db, cfg, minutes):
     """Sum the requested number of minute buckets, including the current one."""
     return {person: entry.used for person, entry in activity(db, cfg, minutes).items()}
+
+
+def comparison(db, cfg, first, last):
+    """Read only complete UTC minutes inside a failed-check window.
+
+    There are no idle rows or coverage markers. An empty result cannot prove
+    there were zero bytes. Never fill gaps with the whole hourly ledger.
+    """
+    start = max(
+        (first + 59) // 60,
+        _minute(cfg) - MAX_MINUTES + 1,
+        int(datetime.fromisoformat(cfg["start"]).timestamp()) // 60,
+    )
+    end = min(last // 60, _minute(cfg))
+    if start >= end:
+        return None
+    try:
+        people, up, down = db.execute(
+            """SELECT COUNT(DISTINCT person),SUM(uploaded),SUM(downloaded) FROM recent_usage
+               WHERE patrol=? AND cycle=? AND minute>=? AND minute<?""",
+            (cfg["patrol"], cfg["start"], start, end),
+        ).fetchone()
+    except sqlite3.Error:
+        LOG.warning("Recent usage comparison unavailable")
+        return None
+    if not people:
+        return None
+    return dict(
+        start=(_EPOCH + timedelta(minutes=start)).strftime("%Y-%m-%d %H:%M"),
+        end=(_EPOCH + timedelta(minutes=end)).strftime("%Y-%m-%d %H:%M"),
+        people=people,
+        uploaded=up,
+        downloaded=down,
+    )

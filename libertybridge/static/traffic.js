@@ -28,16 +28,21 @@
 
     refreshViews.watch(10000, async signal => {
         const previous = control();
-        if (previous.querySelector("details[open], [aria-busy]")) return;
         const portalStatus = document.getElementById("portal-status");
         const current = document.getElementById("traffic-totals");
+        const report = document.getElementById("upstream-report");
         const doc = await refreshViews.read(
             "/admin/traffic-status?section=" + encodeURIComponent(previous.dataset.section), {signal}
         );
         const next = doc.getElementById("traffic-control");
         if (!next || next.dataset.section !== previous.dataset.section) throw Error();
         // Keep unrelated drafts, an open confirmation and in-flight changes intact.
-        if (!previous.isConnected || previous.querySelector("details[open], [aria-busy]")) return;
+        if (!previous.isConnected) return;
+        refreshViews.replace(report, doc.getElementById("upstream-report"));
+        // Keep the incoming control intact for the equality check below.
+        const label = next.querySelector("#upstream-label");
+        refreshViews.replace(previous.querySelector("#upstream-label"), label?.cloneNode(true));
+        if (previous.querySelector("details[open], [aria-busy]")) return;
         refreshViews.replace(previous, next, "summary");
         // Refresh the saved prompt status without disturbing an operator's draft.
         refreshViews.replace(portalStatus, doc.getElementById("portal-status"));
@@ -48,5 +53,7 @@
         refreshViews.replace(current, totals);
     }, () => {
         control().querySelector("[data-stale]").hidden = false;
+        const report = document.getElementById("upstream-report");
+        if (report) report.textContent = "Upstream status unavailable. Waiting for a fresh check.";
     });
 })();

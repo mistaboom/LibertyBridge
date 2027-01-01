@@ -141,7 +141,8 @@ for unit in libertybridge{,-crew}.service; do
     cmp deploy/policy-requests.conf "/etc/systemd/system/$unit.d/policy-requests.conf"
 done
 cmp deploy/libertybridge-catalog.path /etc/systemd/system/libertybridge-catalog.path
-if grep -E 'monitor|controller|crew|redirect|shutdown' /tmp/actions; then exit 2; fi
+cmp deploy/libertybridge-upstream.service /etc/systemd/system/libertybridge-upstream.service
+if grep -E 'monitor|controller|crew|redirect|shutdown|upstream' /tmp/actions; then exit 2; fi
 sha256sum -c /tmp/network
 echo 'PASS  A clean Debian setup installs the portal and updater without changing networking'
 

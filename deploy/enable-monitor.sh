@@ -33,6 +33,32 @@ if [[ -L $shutdown_path || -e $shutdown_path ]]; then
     }
 fi
 
+# The advisory worker has no part in holding or releasing the forwarding gate.
+# Run only after verification. Preserve custom units and deliberate stops.
+start_upstream() {
+    local unit=libertybridge-upstream.service path=/etc/systemd/system/libertybridge-upstream.service
+    local first=false
+    if [[ -e $path || -L $path ]]; then
+        if [[ -L $path || ! -f $path || $(stat -c %u:%g:%a "$path") != 0:0:644 ]] ||
+            ! cmp -s "deploy/$unit" "$path"; then
+            echo "Leaving the customized upstream observer unchanged." >&2
+            return 0
+        fi
+    else
+        install -m 0644 "deploy/$unit" "$path" || return 1
+        systemctl daemon-reload || return 1
+        first=true
+    fi
+    if "$first" || ! "$update"; then
+        systemctl enable --now "$unit"
+    else
+        systemctl try-restart "$unit"
+    fi
+}
+observe_upstream() {
+    start_upstream || echo "Check the upstream observer. Internet controls are independent." >&2
+}
+
 # The outgoing release may lack --shutdown. Publish this self-contained entry
 # point before pausing workers so it works even if the update is interrupted.
 arm_shutdown() (
@@ -247,6 +273,7 @@ if "$update"; then
         wait_for_worker libertybridge-controller.service controller quota
         verify_mode quota
         trap - EXIT HUP INT TERM
+        observe_upstream
         echo "Traffic workers updated. Verified fresh heartbeats and Enforce quotas."
         exit 0
     fi
@@ -254,6 +281,7 @@ if "$update"; then
     systemctl try-restart libertybridge-controller.service
     wait_for_worker libertybridge-controller.service controller
     verify_mode monitor
+    observe_upstream
     echo "Traffic workers updated. Verified fresh heartbeats and Monitor only."
     exit 0
 fi
@@ -284,3 +312,4 @@ systemctl enable "${units[@]}" libertybridge-catalog.path
 install_ports_hook
 systemctl start libertybridge-catalog.timer libertybridge-catalog.path
 systemctl start --no-block libertybridge-catalog.service
+observe_upstream

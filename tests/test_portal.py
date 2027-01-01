@@ -22,6 +22,7 @@ from libertybridge import (
     samples,
     state,
     traffic,
+    upstream,
     web,
 )
 from libertybridge.billing import GB, TB, Plan
@@ -1935,6 +1936,32 @@ class PortalTests(PortalCase):
         )
         self.get(self.member, "/admin", 403)
         self.get(self.member, "/dashboard")
+
+    def test_upstream_evidence_is_advisory_and_administrator_only(self):
+        self.approve(self.join(self.member))
+        with patch.object(upstream, "read", side_effect=AssertionError):
+            self.assertNotIn("Upstream connectivity", self.get(self.admin, "/admin/status").text)
+        now = int(time.time())
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET capture=?,controller=?", (now, now))
+        with patch.object(upstream, "read", side_effect=AssertionError):
+            self.assertNotIn("upstream-label", self.get(self.member, "/dashboard").text)
+            self.get(self.member, "/admin/traffic-status?section=status", 403)
+            health = self.get(self.member, "/health").json()
+        incident = upstream.Incident(now - 75, now, 16, "unreachable", "network")
+        outage = upstream.Report(now, now - 80, 5, "unreachable", "network", (incident,))
+        with patch.object(upstream, "read", return_value=outage):
+            dashboard = self.get(self.admin, "/dashboard").text
+            self.assertIn('href="/admin/status?upstream=1#upstream"', dashboard)
+            self.assertIn("No reply", dashboard)
+            self.assertNotIn("16 failed checks", dashboard)
+            page = self.get(self.admin, "/admin/status?upstream=1").text
+            self.assertRegex(page, r'id="upstream"\s+open')
+            self.assertIn("Observation only", page)
+            self.assertIn("16 failed checks", page)
+            fragment = self.get(self.admin, "/admin/traffic-status?section=status").text
+            self.assertIn("16 failed checks", fragment)
+            self.assertEqual(health, self.get(self.member, "/health").json())
 
     def test_management_header_and_shared_personal_dashboard(self):
         with state.database(write=True) as db:

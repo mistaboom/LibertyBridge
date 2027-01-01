@@ -24,6 +24,7 @@ from libertybridge import (
     samples,
     state,
     updates,
+    upstream,
     web,
 )
 from tools.browser_layout import check_layout
@@ -202,9 +203,18 @@ def exercise_overview(page):
 
 def exercise_updates(page, password):
     # This test never contacts a release server or queues real maintenance.
+    now = int(time.time())
+    outage = upstream.Incident(now - 150, now, 31, "unreachable", "network")
     with (
         patch.object(updates, "status", return_value=updates.snapshot("idle")) as status,
         patch.object(updates, "request") as request,
+        # Keep the synthetic meter healthy while two independent refresh timers run.
+        patch.object(web.traffic, "STALE", 120),
+        patch.object(
+            upstream,
+            "read",
+            return_value=upstream.Report(now, now - 155, 5, "unreachable", "network", (outage,)),
+        ) as checks,
     ):
         with state.database(write=True) as db:
             db.execute("UPDATE traffic_state SET capture=?,controller=?", (int(time.time()),) * 2)
@@ -213,8 +223,26 @@ def exercise_updates(page, password):
         assert page.locator(".admin-page h2").all_text_contents() == [
             "Software updates",
             "Appliance health",
+            "Upstream connectivity",
             "Logs",
         ]
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.locator(".upstream-link").click()
+        page.locator("#upstream-report").wait_for()
+        assert "31 failed checks" in page.locator("#upstream-report").inner_text()
+        check_layout(page)
+        # A changing advisory label must keep the mode control and disclosure intact.
+        picker = page.locator(".mode-picker").element_handle()
+        page.set_viewport_size({"width": 355, "height": 844})
+        top = page.locator("header").bounding_box()
+        checks.return_value = upstream.Report(now, now, 5, "online", "ok", (outage,))
+        page.locator("#upstream-label[data-state=online]").wait_for(timeout=15000)
+        assert page.locator("header").bounding_box() == top
+        assert picker.evaluate("el => el.isConnected")
+        assert page.locator("#upstream[open] [data-state=online]").is_visible()
+        page.set_viewport_size({"width": 1340, "height": 880})
+        page.locator(".admin-nav").get_by_role("link", name="Status").click()
+        page.wait_for_url("**/admin/status")
         page.get_by_text("Logs", exact=True).click()
         panel = page.locator("#software-updates")
         panel.locator(":scope > summary").click()
@@ -870,6 +898,60 @@ def check_directory_navigation(page):
     page.set_viewport_size({"width": 390, "height": 844})
 
 
+def check_phone_approval(page):
+    """Keep a second open review and the phone menu steady through a slow save."""
+    page.set_viewport_size({"width": 390, "height": 844})
+    applicant = page.locator("tbody[data-username=applicant]")
+    other = page.locator("tbody[data-username=test_pending]")
+    other.locator("[data-expand]").tap()
+    applicant.locator("[data-expand]").tap()
+    verified = applicant.locator("form[action*=review] [name=verified]")
+    verified.check()
+    approve = applicant.get_by_role("button", name="Approve", exact=True)
+    second = other.get_by_role("button", name="Approve", exact=True)
+    unavailable = other.locator("[name=person]:disabled")
+
+    # If the request never arrived, other active rows must not be mistaken
+    # for this one. Keep the original form and the identity restrictions.
+    page.route("**/admin/review", lambda route: route.abort("connectionreset"), times=1)
+    approve.tap()
+    applicant.get_by_role("alert").wait_for()
+    assert verified.is_checked() and second.is_enabled() and unavailable.count() == 1
+
+    # Drop the reply after the real approval commits. Only a GET may follow.
+    posts = []
+    waiting = []
+
+    def lose_reply(route):
+        posts.append(route.fetch().status)
+        route.abort("connectionreset")
+
+    def on_refresh(route):
+        waiting.append(second.is_disabled() and other.locator("[data-expand]").is_disabled())
+        route.continue_()
+
+    page.route("**/admin/review", lose_reply)
+    page.route("**/admin/people?status=pending", on_refresh, times=1)
+    badge = page.locator(".menu-toggle .pending-count")
+    count = int(badge.inner_text())
+    nav = page.locator("#admin-tabs").element_handle()
+    counter = badge.element_handle()
+    approve.scroll_into_view_if_needed()
+    before = page.evaluate("scrollY")
+    approve.tap()
+    page.locator("tbody[data-username=applicant][data-status=active]").wait_for(state="attached")
+    page.unroute("**/admin/review", lose_reply)
+    assert posts == [200] and waiting == [True] and second.is_enabled()
+    assert page.locator("#saved-message").inner_text() == "Account is active"
+    assert nav.evaluate("el => el.isConnected") and counter.evaluate("el => el.isConnected")
+    assert int(badge.inner_text()) == count - 1
+    assert badge.get_attribute("aria-label") == page.locator(
+        "#admin-tabs .pending-count"
+    ).get_attribute("aria-label")
+    assert before > 0 and abs(page.evaluate("scrollY") - before) <= 1
+    assert not page.locator("#directory-region [role=alert]").count()
+
+
 def exercise_accounts(page, password):
     badge = page.locator('.admin-nav a[href="/admin/people"] .pending-count')
     banner = page.locator("a.pending-banner")
@@ -1077,18 +1159,13 @@ def exercise_accounts(page, password):
     assert (
         page.locator("th:has(button[data-sort=created])").get_attribute("aria-sort") == "ascending"
     )
-    first = rows.first
-    first.locator("button[data-expand]").click()
-    first.locator("form[action*=review] [name=verified]").check()
-    first.get_by_text("Approve", exact=True).click()
-    page.locator("tbody[data-username=applicant][data-status=active]").wait_for(state="attached")
+    check_phone_approval(page)
     assert page.url.endswith("/admin/people?status=pending")
     assert not badge.count()
     assert "1 account pending approval" in banner.inner_text().lower()
     assert usernames() == ["test_pending"]
 
-    page.set_viewport_size({"width": 390, "height": 844})
-    first.locator("button[data-expand]").click()
+    first = rows.first
     matches = first.locator(".match-list")
     assert matches.is_visible()
     details = matches.inner_text()
@@ -1606,6 +1683,17 @@ def exercise(browser, url):
     pending = mobile.locator("main").inner_text()
     assert "Bring your ID" in pending and "Test Operator" in pending
     assert "browser-check" not in pending
+    # A normal approval clears the last request without navigating the admin away.
+    admin.goto(url + "/admin/people?status=pending")
+    request = admin.locator("tbody[data-username=typed-applicant]")
+    request.locator("[data-expand]").click()
+    request.locator("form[action*=review] [name=verified]").check()
+    request.get_by_role("button", name="Approve", exact=True).click()
+    admin.get_by_text("No requests waiting for review.", exact=True).wait_for()
+    assert admin.url.endswith("/admin/people?status=pending")
+    assert admin.locator("#saved-message").inner_text() == "Changes saved"
+    mobile.locator("[data-check-status]").tap()
+    mobile.get_by_role("heading", name="Jordan Kai Example").wait_for()
     check_agreement_publish(admin)
     check_layout(mobile)
     assert not errors, errors

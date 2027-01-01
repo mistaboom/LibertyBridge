@@ -1,0 +1,47 @@
+[Unit]
+Description=LibertyBridge upstream connectivity observations
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/libertybridge-ports/lan-enabled
+ConditionPathExists=/etc/libertybridge-ports/guard-enabled
+ConditionPathExists=/etc/libertybridge-crew/current/portal.env
+
+[Service]
+Type=exec
+DynamicUser=yes
+User=libertybridge-upstream
+WorkingDirectory=/opt/libertybridge/current
+EnvironmentFile=/etc/libertybridge-crew/lan.env
+EnvironmentFile=-/etc/default/libertybridge-upstream
+Environment="RES_OPTIONS=attempts:1 timeout:2"
+RuntimeDirectory=libertybridge-upstream
+RuntimeDirectoryMode=0755
+StateDirectory=libertybridge-upstream
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 -B -s -E -m libertybridge.upstream_probe
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=10
+MemoryMax=64M
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+InaccessiblePaths=-/var/lib/libertybridge -/etc/libertybridge-crew -/etc/libertybridge-ports
+ProtectProc=invisible
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

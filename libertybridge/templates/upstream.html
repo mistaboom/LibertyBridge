@@ -1,0 +1,34 @@
+{% macro span(first, last) -%}
+  {{first}} – {{last[11:] if first[:10] == last[:10] else last}}
+{%- endmacro %}
+<div id="upstream-report" class="stack">
+  <div class="line"><strong>Bridge connection</strong><b data-state="{{upstream.state}}">{{upstream.label}}</b></div>
+  {% if connectivity.checked %}
+    <small>Last check · {{connectivity.checked}} UTC · {{upstream.reason}}</small>
+    <small>Last success · {{connectivity.last_ok ~ ' UTC' if connectivity.last_ok else 'None since checks started'}} · Checking every {{upstream.interval}} seconds</small>
+  {% else %}
+    <small class="warning">No recent checks. Verify the upstream service and appliance clock.</small>
+  {% endif %}
+  <p>Public HTTPS checks show what the bridge can reach. Crew access, usage and quotas stay unchanged.</p>
+  <div>
+    <h3>Failed checks · UTC</h3>
+    <small>Each entry spans the first through last failure in a run of at least three. Congestion or filtering can also cause failures.</small>
+    {% for item in connectivity.history %}
+      <div class="row">
+        <b>{{span(item.first, item.last)}}</b>
+        <small>{{item.label}} · {{item.failures}} failed checks · {{item.reason}}</small>
+        {% if item.usage %}
+          <div>{{item.usage.uploaded|volume}} up · {{item.usage.downloaded|volume}} down · {{item.usage.people}} crew account{{'s' if item.usage.people != 1 else ''}}</div>
+          <small>Compared {{span(item.usage.start, item.usage.end)}} UTC</small>
+        {% else %}
+          <small>No complete minute with recent crew readings available.</small>
+        {% endif %}
+      </div>
+    {% else %}
+      <p>No repeated failures recorded.</p>
+    {% endfor %}
+  </div>
+  {% if connectivity.history %}
+    <small>Only full minutes inside each interval are compared, using available crew readings from this patrol and cycle within the last 24 hours. These totals cannot establish whether traffic reached the internet or what the provider billed.</small>
+  {% endif %}
+</div>

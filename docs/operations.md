@@ -228,6 +228,8 @@ Tap or hover on the graph, use the arrow keys, or expand **Daily figures** for t
 
 Open **System → Status** for **Software updates**, **Appliance health** and **Logs**. Logs list the ten most recent audit entries with the actor and time. Appliance health opens automatically for backup, clock or disk warnings.
 
+On a commissioned bridge, select **Upstream** below **Internet mode** or open **System → Status → Upstream connectivity**. This administrator view compares repeated HTTPS failures with recent crew uploads and downloads in UTC. The checks are [observation only](monitoring.md#upstream-connectivity). They never switch internet mode, suspend counting, assign traffic or adjust balances.
+
 **Appliance health** shows the provider clock and the operating system’s clock synchronization status, cached for up to a minute. Unknown means the local check was unavailable. Review missing or stale snapshots, future timestamps and low free space before starting a patrol. Archive sizes are part of the database. Snapshots consume additional disk space. The status command performs the same checks.
 
 ## Server and container bypasses
@@ -360,6 +362,8 @@ After **End patrol**, administrator credentials and console access continue. The
 **Administration** displays personal names in uppercase, including in the crew usage ranking, account reviews, policy alerts and signed agreement list. Usernames stay as shown at sign-in. **My usage** and signed PDFs keep the capitalization the person entered. Search by name in either case.
 
 The banner above the **Accounts** table shows the number waiting for approval. Select the banner or **Review requests** on Overview or in the Inbox to see only pending requests, oldest first. Choose **Review** to check the request number, signed PDF and possible matches. Verify the ID in person before approving. Approving or denying a request in this view keeps the queue open. **Show all** returns to the full list. Reviewing or clearing a filter leaves the keyboard closed until you tap a text field. The banner disappears when the queue is empty.
+
+With JavaScript enabled, other pending reviews pause while a change saves and the queue refreshes. If the connection drops during approval, the portal can check the same request number once without submitting it again. **Account is active** means the check confirmed approval. If the portal cannot confirm the result, reload **Accounts** and check the request number before trying again.
 
 Leave **Status → Pending** selected during enrollment. While visible, the page checks for changes every 10 seconds and keeps your filters, search, sort order and scroll position. An empty queue fills automatically. An unchanged queue skips usage calculations and page rendering. When approved accounts are visible, balances are checked about once per minute. Close an open review or editor to resume updates. Save any hidden edits or select **Discard hidden edits**. Without JavaScript, use **Review requests** and reload for new arrivals.
 

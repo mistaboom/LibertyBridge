@@ -10,6 +10,46 @@ Open **Administration** on the [verified portal](tls.md). The **Internet mode** 
 
 The local network list determines what remains local. The router and switches enforce existing isolation. Keep every routed local prefix in **Network → Unmetered networks**, including management and local IPv6 ranges. Check native and tagged access after any topology change. Never create a second path around the bridge. The [one-cable recovery procedure](inline.md#emergency-bypass-with-one-cable) can restore connectivity even if the appliance loses power.
 
+## Upstream connectivity
+
+Select **Upstream** in the administrator header to open **System → Status → Upstream connectivity**. The header and open report refresh about every ten seconds. Reload the page if JavaScript is off. The local `libertybridge status` command also shows the latest result.
+
+The observer checks the appliance’s own connection through the configured bridge. It needs no router login, API, address or model information. The appliance can have different routing, DNS or access rights from crew devices. It may reach the internet even in **Block all internet**. A failed check cannot distinguish an ISP shutdown from congestion, local filtering or an unreachable test service.
+
+| Reading | Interpretation |
+| --- | --- |
+| Checking | Waiting for two consecutive successes after startup, an interruption or repeated failures. |
+| Online | Two successive targets returned the expected HTTPS response. One or two isolated failures leave the previous reading in place. |
+| Possible outage (Unstable in the header) | At least three consecutive connection failures or timeouts across different hosts. |
+| Unreachable (No reply in the header) | Six consecutive connection failures or timeouts. Verify service from a crew device and check the provider. |
+| Unknown | Missing or stale observations, or inconclusive checks such as DNS errors, rejected destinations, certificate problems or unexpected responses. |
+
+**Observation only** applies in every internet mode. No check changes the firewall, grants, meter, usage assignment, balance or reset schedule. Uploads forwarded to the router still count when the ISP drops them. Check the provider’s records before drawing conclusions about billable data.
+
+### Comparing failed checks with usage
+
+The observer keeps the 20 most recent runs of at least three consecutive failures. Times are the first and last failed checks in UTC. A success ends the run. A restart or gap in checks breaks continuity. The independent service saves this history locally on transitions and about once per minute during a prolonged failure. An abrupt stop can lose the most recent observations. The history contains no crew identities, device addresses or packet contents.
+
+The portal reads existing crew totals only for **complete UTC minutes** inside a run. For example, failures from 00:00:12 to 00:05:07 show readings for 00:01 through 00:04, ending just before 00:05. Minutes use the time the controller recorded the bytes. The account count treats multiple devices belonging to the same person as one. Review downloads alongside uploads for evidence of return traffic. Either direction can include retries or other background traffic.
+
+The comparison covers available readings within the current patrol, current billing cycle and last 24 hours. A reset can shorten the comparison or leave only the failure times. Crew totals exclude infrastructure, unassigned traffic and later reassignment of older bytes. Missing readings and intervals without a complete minute give no estimate. A blank comparison does not establish zero usage.
+
+### Configuring checks on a metered connection
+
+Initial commissioning and the first worker upgrade from an older release start `libertybridge-upstream.service` after the mode check. Preview installations leave it off. By default one HTTPS GET runs every five seconds, alternating between `https://connectivitycheck.gstatic.com/generate_204` and `https://cp.cloudflare.com/generate_204`. The worker reuses connections where possible and expects an empty HTTP 204 response. It verifies TLS and rejects redirects and nonpublic destinations. Check traffic originates on the appliance and consumes provider data even though the crew meter excludes it. The external services see the vessel’s public source address.
+
+On a low-bandwidth plan, set `LB_UPSTREAM_INTERVAL=30` in the root-owned file `/etc/default/libertybridge-upstream`. The range is 5–300 seconds. Longer intervals delay detection and recovery. To change destinations, set `LB_UPSTREAM_TARGETS` to a quoted, space-separated list of two to four HTTPS URLs on distinct public DNS names. Choose independent services that return HTTP 204 on port 443. Omit credentials, queries and fragments. Keep the bridge interface in the existing LAN configuration.
+
+Apply changes and check the service locally.
+
+```sh
+sudo systemctl restart libertybridge-upstream.service
+sudo systemctl status libertybridge-upstream.service
+sudo /usr/local/sbin/libertybridge status
+```
+
+Use `sudo systemctl disable --now libertybridge-upstream.service` to stop these requests. The header will show **Unknown**. Use `sudo systemctl enable --now libertybridge-upstream.service` to resume. A routine worker upgrade preserves an existing stopped observer and leaves customized units untouched.
+
 ## Reading the dashboard
 
 **Overview → Live traffic this cycle** refreshes about every ten seconds. Expand **Service estimates** to see ranked upload and download estimates. The CSV is administrator-only. It contains hourly groups for the current cycle with a UTC first sample time, category, service key, upload bytes and download bytes. Time buckets can split at provider cutoffs, patrol boundaries and local midnight. Refresh Overview for a new pace chart.

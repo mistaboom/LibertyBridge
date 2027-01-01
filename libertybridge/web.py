@@ -55,6 +55,7 @@ from . import (
     state,
     traffic,
     updates,
+    upstream,
     usage_warnings,
 )
 from .admin_pages import ADMIN_GROUPS as ADMIN_GROUPS
@@ -213,10 +214,22 @@ def page(template, *, status_code=200, **context):
     )
 
 
+def upstream_status(db, context, scope):
+    if context.get("traffic", {}).get("enabled"):
+        report = upstream.read()
+        context["upstream"] = report
+        if scope == "status":
+            context["connectivity"] = report.details(db, context["cfg"])
+
+
 def portal_page(db, template, **context):
     """Finish the shared header before releasing a read-only page's SQLite snapshot."""
-    if context["session"]["operator"] and not CREW_ONLY and "inbox_count" not in context:
-        context["inbox_count"] = inbox.count(inbox.summary(db, context["cfg"], context["traffic"]))
+    if context["session"]["operator"] and not CREW_ONLY:
+        if "inbox_count" not in context:
+            context["inbox_count"] = inbox.count(
+                inbox.summary(db, context["cfg"], context["traffic"])
+            )
+        upstream_status(db, context, context.get("scope"))
     # A large directory or dashboard can take longer to render than to read.
     # Never make the meter wait for Jinja, or commit a form submission early.
     if db.in_transaction and db.execute("PRAGMA query_only").fetchone()[0]:
@@ -749,6 +762,7 @@ def admin_view(db, req, ctx, path, *, readonly):
     if path == "admin/traffic-status":
         section = req.query_params.get("section", "overview")
         check(section in MODE_PAGES, "Unknown section.", 404)
+        upstream_status(db, ctx, section)
         if section == "network":
             ctx.update(portal=portal_settings.read(db), portal_modes=portal_settings.MODES)
         return page("traffic_status", scope=section, **ctx)

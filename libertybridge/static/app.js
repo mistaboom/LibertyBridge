@@ -47,17 +47,25 @@ function requireWhen(select, value, field) {
 // On small screens the section list can fold away. Without JS all links stay visible.
 const menu = document.querySelector(".menu-toggle");
 if (menu) {
-    // The collapsed menu repeats the current Inbox count. A review or poll
-    // may replace the navigation without touching the toggle or its focus.
-    const target = menu.getAttribute("aria-controls");
-    function mirrorCount(nav) {
-        menu.querySelector(".pending-count")?.remove();
-        const badge = nav.querySelector(".pending-count");
-        if (badge) menu.append(badge.cloneNode(true));
+    // Only the Inbox count changes on a same-page refresh. Keep the links,
+    // the collapsed phone menu and their focus in place.
+    const nav = byId(menu.getAttribute("aria-controls"));
+    const inbox = nav.querySelector("[data-inbox-link]");
+    function updateCount(target, badge) {
+        const previous = target.querySelector(".pending-count");
+        if (!badge) previous?.remove();
+        else if (!previous) target.append(badge.cloneNode(true));
+        else if (!previous.isEqualNode(badge)) {
+            previous.textContent = badge.textContent;
+            previous.setAttribute("aria-label", badge.getAttribute("aria-label"));
+        }
     }
-    mirrorCount(byId(target));
-    document.addEventListener("lb:updated", event => {
-        if (event.detail.current.id === target) mirrorCount(event.detail.current);
+    updateCount(menu, inbox.querySelector(".pending-count"));
+    nav.addEventListener("lb:before-update", event => {
+        const badge = event.detail.current.querySelector(".pending-count");
+        updateCount(inbox, badge);
+        updateCount(menu, badge);
+        event.preventDefault();
     });
     menu.hidden = false;
     menu.addEventListener("click", () => {

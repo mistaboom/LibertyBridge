@@ -475,7 +475,10 @@ summary { display: list-item; cursor: pointer; color: var(--sea); padding: 6px 0
 }
 form + .form-result, fieldset .form-result { margin-top: 12px; }
 .row > form + .form-result, .stack > form + .form-result { margin-top: 0; }
-form[aria-busy] button, [aria-busy].button { cursor: progress; opacity: .65; }
+form[aria-busy] button, [aria-busy].button, [data-wait-for-save] button:disabled {
+  cursor: progress;
+  opacity: .65;
+}
 #saved-message {
   position: fixed;
   z-index: 20;

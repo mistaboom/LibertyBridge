@@ -1,6 +1,18 @@
 #traffic-control { max-width: 240px; }
 #traffic-control > small { font-size: var(--text-label); margin-top: 3px; }
 #traffic-control > .form-result { margin-top: 6px; }
+.upstream-link {
+  display: block;
+  text-align: center;
+  margin-top: 3px;
+  font-size: var(--text-label);
+  font-weight: 500;
+  color: var(--muted);
+}
+#upstream-label { font-weight: 700; }
+:is(#upstream, #traffic-control) [data-state=online] { color: var(--sea); }
+:is(#upstream, #traffic-control) :is([data-state=suspected], [data-state=unreachable]) { color: var(--rust); }
+#traffic-control:has([data-stale]:not([hidden])) .upstream-link { display: none; }
 /* The software update panel can finish before the next mode refresh. */
 [data-stale] .restarting { display: none; }
 body:has([data-update-progress="installing"]) [data-stale] .restarting { display: inline; }
