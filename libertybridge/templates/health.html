@@ -1,7 +1,7 @@
 {% set warning = health.backup_warning(cfg.as_of) %}
 {% from "sections.html" import disclosure, reading %}
 {% set issue = warning or health.low_space or health.synchronized is false %}
-{% call disclosure("Appliance health", meta="Check status" if issue else "", opened=issue) %}
+{% call disclosure("Appliance health", id="appliance-health", meta="Check status" if issue else "", opened=issue) %}
   <div class="grid readings">
     {{reading('Provider time', cfg.as_of.isoformat()|date(plan.zone))}}
     {{reading('Next reset', cfg.end|date(plan.zone))}}

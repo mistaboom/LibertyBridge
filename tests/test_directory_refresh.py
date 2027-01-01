@@ -10,6 +10,7 @@ from libertybridge import accounts, state, web
 
 class DirectoryRefreshTests(PortalCase):
     path = "/admin/people?status=pending"
+    live = "/live?section=people&parts=accounts"
 
     def revisions(self, page):
         return {
@@ -107,6 +108,60 @@ class DirectoryRefreshTests(PortalCase):
         usage.assert_called_once()
         signed.assert_called_once()
         self.assertIn('data-used="34"', changed.text)
+
+    def test_live_changes_only_replace_the_directory_when_ready_for_a_new_roster(self):
+        path = self.live + "&status=pending"
+        headers = self.revisions(self.get(self.admin, self.path))
+        headers["X-Live-Session"] = self.session(self.admin)["csrf"]
+        del headers["X-balance-Revision"]
+        uid = self.join(self.member)
+        other = headers | {"X-Live-Session": self.session(self.member)["csrf"]}
+        self.check_response(self.member.get(path, headers=other), 403)
+        with patch.object(accounts, "cycle_usage", side_effect=AssertionError):
+            self.check_response(
+                self.admin.get(path, headers=headers | {"X-Directory-Busy": "1"}), 204
+            )
+        fresh = self.check_response(self.admin.get(path, headers=headers), 200).json()["accounts"]
+        self.assertIn('id="directory-region"', fresh["html"])
+        self.assertIn(f'data-id="{uid}"', fresh["html"])
+        self.assertIn("1 account pending approval", fresh["html"])
+        self.assertIn(headers["X-Live-Session"], fresh["html"])
+        self.assertNotIn("data-add-account", fresh["html"])
+        self.assertNotIn("<html", fresh["html"])
+
+    def test_live_balances_update_open_editors_without_replacing_them(self):
+        uid = self.join(self.member)
+        person = self.approve(uid)
+        headers = self.revisions(self.get(self.admin, "/admin/people"))
+        headers.update(
+            {"X-Live-Session": self.session(self.admin)["csrf"], "X-Directory-Busy": "1"}
+        )
+        device = self.session(self.member)["device"]
+        # Preserve exact byte counts beyond JavaScript's safe integer range.
+        amount = 2**53 + 1
+        with state.database(write=True) as db:
+            db.execute(
+                "INSERT INTO usage VALUES(?,?,?,?,?)", (person, device, state.now(), 0, amount)
+            )
+        with patch.object(accounts, "directory_details", side_effect=AssertionError):
+
+            def balances():
+                data = self.check_response(self.admin.get(self.live, headers=headers), 200).json()[
+                    "accounts"
+                ]
+                self.assertNotIn("html", data)
+                headers["X-balance-Revision"] = data["revision"]
+                return data
+
+            self.assertEqual(
+                balances()["balances"], {str(uid): [str(amount), state.volume(amount)]}
+            )
+            self.check_response(self.admin.get(self.live, headers=headers), 204)
+            with state.database(write=True) as db:
+                db.execute("DELETE FROM usage")
+            reset = balances()
+            self.assertEqual(reset["balances"], {})
+            self.assertEqual(reset["zero"], state.volume(0))
 
     def test_overview_banner_matches_accounts_without_loading_directory_or_inbox(self):
         path = "/admin/review-banner?section=overview"

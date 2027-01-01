@@ -96,6 +96,7 @@ summary.button::-webkit-details-marker { display: none; }
 
 /* Shared review link and expandable row content */
 #review-banner:empty { display: none; }
+#overview-notices { display: contents; }
 .pending-banner {
   display: flex;
   flex-wrap: wrap;

@@ -92,13 +92,15 @@ def _backups(directory):
     return datetime.fromtimestamp(newest, UTC) if newest is not None else None, size
 
 
-def _archives(path, db):
+def archive_size(db):
     query = "SELECT coalesce(sum(size),0) FROM patrol_archives"
     try:
         if db is not None:
             return db.execute(query).fetchone()[0]
         # Never create a missing database or wait behind a busy writer for diagnostics.
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0)) as reader:
+        with closing(
+            sqlite3.connect(state.location().as_uri() + "?mode=ro", uri=True, timeout=0)
+        ) as reader:
             return reader.execute(query).fetchone()[0]
     except sqlite3.Error:
         return None
@@ -106,6 +108,11 @@ def _archives(path, db):
 
 def snapshot(db=None) -> Health:
     """Report local file sizes in bytes. Archive ZIPs are part of the database."""
+    return inspect_system(archive_size(db))
+
+
+def inspect_system(archives) -> Health:
+    """Run local probes outside the portal's SQLite read transaction."""
     path = state.location()
     try:
         disk = shutil.disk_usage(path.parent)
@@ -122,7 +129,7 @@ def snapshot(db=None) -> Health:
         free,
         total,
         database,
-        _archives(path, db),
+        archives,
         backups,
         latest,
     )

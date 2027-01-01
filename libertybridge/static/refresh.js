@@ -54,13 +54,3 @@ const refreshViews = (() => {
 
     return {read, replace, restoreDetails, watch};
 })();
-
-if (document.querySelector("[data-review-url]")) {
-    refreshViews.watch(10000, async signal => {
-        const previous = document.querySelector("[data-review-url]");
-        if (!previous || previous.contains(document.activeElement)) return;
-        const doc = await refreshViews.read(previous.dataset.reviewUrl, {signal});
-        const current = doc?.getElementById(previous.id);
-        refreshViews.replace(previous, current);
-    });
-}

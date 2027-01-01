@@ -350,7 +350,7 @@ class PortalTests(PortalCase):
         self.assertNotIn("morgan", alerts.lower())
         self.assertNotIn("<small>None</small>", alerts)
 
-    def test_data_guides_are_local_and_keep_both_iphone_checks_visible(self):
+    def test_data_guides_are_local_and_start_with_collapsed_topics(self):
         page = self.get(self.member, "/tips").text
         self.assertNotIn("**", page)
         self.assertNotRegex(page, r'<(?:script|link|img) [^>]*(?:src|href)="(?:https?:)?//')
@@ -360,9 +360,10 @@ class PortalTests(PortalCase):
             self.assertIn(f'data-guide="{key}"', page)
             self.assertIn(f'id="{key}"', page)
         iphone = page.split('id="iphone"', 1)[1].split("</article>", 1)[0]
+        self.assertNotIn('<details class="guide-topic" open', page)
         for title in ("Turn on Low Data Mode", "Turn off iCloud Backup"):
             self.assertRegex(
-                iphone, rf'<details class="guide-topic" open>\s*<summary><span>{title}</span>'
+                iphone, rf'<details class="guide-topic">\s*<summary><span>{title}</span>'
             )
         self.assertIn("Automatically Download", iphone)
         self.assertIn("Back Up Now", iphone)

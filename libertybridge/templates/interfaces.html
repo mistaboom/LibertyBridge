@@ -2,7 +2,7 @@
   {% set pending = interfaces and interfaces.pending %}
   {% set failed = interfaces and not pending and interfaces.failed %}
   {% set meta = 'Unavailable' if not interfaces else 'Restart required' if pending else 'Check ports' if failed else 'Bridge' if 'router' in interfaces.current else 'Management' %}
-  {% call disclosure('Network interfaces', id='interfaces', meta=meta, opened=pending or failed or show_interfaces or interface_error is defined, refresh='interfaces') %}
+  {% call disclosure('Network interfaces', id='interfaces', meta=meta, opened=failed or show_interfaces or interface_error is defined, refresh='interfaces') %}
     {% if interface_unavailable %}
       <p>{{interface_unavailable}}</p>
     {% else %}

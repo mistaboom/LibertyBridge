@@ -1,0 +1,35 @@
+{% from "form_actions.html" import csrf, action with context %}
+{% if fragment == 'usage' %}
+  {% include "usage_notice.html" %}
+  {% include "usage_balance.html" %}
+  {% if daily is defined %}
+    {% from 'daily_reading.html' import summary %}
+    <small data-live-budget>{{summary(daily)|trim}}</small>
+  {% endif %}
+{% elif fragment == 'daily' and daily is defined %}
+  {% from 'daily_reading.html' import amounts %}
+  {{amounts(daily,balance)}}
+{% elif fragment == 'stats' %}{% include "usage_stats.html" %}
+{% elif fragment == 'traffic' and monitoring %}
+  {% from 'traffic_panels.html' import control, upstream_link, portal_status, credit_status with context %}
+  {{upstream_link()}}{{control()}}
+  {% if scope=='network' %}{{portal_status()}}{% endif %}
+  {% if scope=='status' %}{{credit_status()}}{% endif %}
+{% elif fragment == 'overview' %}
+  {% include "overview_notices.html" %}
+  {% with summary_only=true %}{% include "usage_ranking.html" %}{% endwith %}
+{% elif fragment == 'review' %}{% include "review_banner.html" %}
+{% elif fragment == 'pace' %}{% include "pace.html" %}
+{% elif fragment == 'ranking' %}{% include "usage_ranking.html" %}
+{% elif fragment == 'totals' and monitoring %}
+  {% from 'traffic_panels.html' import totals with context %}{{totals()}}
+{% elif fragment == 'history' %}{% include "alerts_history.html" %}
+{% elif fragment == 'accounts' %}{% include "directory.html" %}
+{% elif fragment == 'inbox' %}{% include "inbox.html" %}
+{% elif fragment == 'health' %}{% include "health.html" %}
+{% elif fragment == 'updates' %}{% include "updates.html" %}
+{% elif fragment == 'status_summary' %}
+  {% with summary_only=true %}{% include "updates.html" %}{% endwith %}
+{% elif fragment == 'logs' %}{% include "logs.html" %}
+{% elif fragment == 'upstream' and connectivity is defined %}{% include "upstream.html" %}
+{% endif %}

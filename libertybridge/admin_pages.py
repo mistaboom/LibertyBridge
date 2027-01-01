@@ -87,7 +87,7 @@ def balance_revision(usage):
     return state.digest(repr(sorted((uid, used) for uid, used in usage.items() if used)))
 
 
-def _directory(db, req, ctx):
+def _directory(db, req, ctx, *, live=False):
     """Skip Inbox and HTML rendering for unchanged directory polls."""
     cfg, members = ctx["cfg"], ctx["members"]
     query = req.query_params
@@ -96,17 +96,33 @@ def _directory(db, req, ctx):
         member["management_enabled"] = member["administrator"] in enabled
     versions = accounts.signature_versions(db, cfg)
     revision = directory_revision(cfg, members, versions)
-    if req.headers.get("x-directory-revision") == revision:
+    same_members = req.headers.get("x-directory-revision") == revision
+    if same_members:
         # Most polls, including the Pending queue, need no ledger reads.
         balances = req.headers.get("x-balance-revision")
         if not balances:
-            return False
+            return None
+    elif live and req.headers.get("x-directory-busy") == "1":
+        # Keep an open approval or draft on the exact roster it started on.
+        # Its old revision will request the fresh list as soon as editing ends.
+        return None
     else:
         balances = None
     used = accounts.cycle_usage(db, cfg)
     current = balance_revision(used)
+    if live and same_members:
+        # Reuse the same cycle totals for the badge and the directory.
+        accounts.populate_balances(db, cfg, members, used=used)
     if current == balances:
-        return False
+        return None
+    if same_members and live:
+        # Send only the sortable byte strings and their localized display.
+        # Omitted rows have zero usage, including after resets and credits.
+        return {
+            "revision": current,
+            "zero": state.volume(0),
+            "balances": {uid: (str(n), state.volume(n)) for uid, n in used.items() if n},
+        }
     for member in members:
         member["revision"] = account_editor.revision(member)
     matches = accounts.directory_details(db, cfg, members, versions=versions, used=used)
@@ -124,16 +140,40 @@ def _directory(db, req, ctx):
     return True
 
 
-def _overview(db, query, ctx):
+def live_directory(db, req, ctx):
+    """Resolve an unchanged poll, a balance update or a replacement directory."""
+    cfg = ctx["cfg"]
+    if req.headers.get("x-directory-busy") == "1" and not req.headers.get("x-balance-revision"):
+        return None
+    ctx["members"] = roster(db, cfg)
+    result = _directory(db, req, ctx, live=True)
+    if result is True:
+        pending = [a for a in ctx["members"] if a["status"] == "pending"]
+        ctx.update(
+            scope="people",
+            pending=pending,
+            review=inbox.account_review(len(pending)),
+            unlinked=[
+                a["username"] for a in admins.missing_members(db, cfg["patrol"]) if a["conflict"]
+            ],
+        )
+    return result
+
+
+def overview(db, query, ctx, *, include_pace=True):
     cfg, members = ctx["cfg"], ctx["members"]
-    cycle = pace.report(db, cfg, sample=False, now=cfg["as_of"])
+    if include_pace:
+        cycle = pace.report(db, cfg, sample=False, now=cfg["as_of"])
+        ctx.update(cycle=cycle, plot=charts.chart(cycle, cfg["plan"].zone))
     accounts.populate_balances(db, cfg, members)
     ctx.update(
-        cycle=cycle,
-        plot=charts.chart(cycle, cfg["plan"].zone),
         usage_ranking=usage_ranking.report(members, query.get("ranking")),
         allocated=sum(a["balance"]["limit"] or 0 for a in members if a["status"] == "active"),
     )
+
+
+def recent_logs(db):
+    return db.execute("SELECT stamp,actor,event FROM audit ORDER BY id DESC LIMIT 10").fetchall()
 
 
 def _status(db, query, ctx):
@@ -141,9 +181,14 @@ def _status(db, query, ctx):
         **update_panel(ctx["traffic"]),
         show_updates=query.get("updates") == "1",
         show_upstream=query.get("upstream") == "1",
-        health=health.snapshot(db),
-        logs=db.execute("SELECT stamp,actor,event FROM audit ORDER BY id DESC LIMIT 10").fetchall(),
+        archive_size=health.archive_size(db),
+        logs=recent_logs(db),
     )
+
+
+def finish_status(ctx):
+    if "archive_size" in ctx:
+        ctx["health"] = health.inspect_system(ctx.pop("archive_size"))
 
 
 def alert_history(db, cfg, current, limit=250):
@@ -250,7 +295,7 @@ def _patrol(db, ctx):
     )
 
 
-def _roster(db, cfg):
+def roster(db, cfg):
     return [
         dict(a)
         for a in db.execute(
@@ -275,14 +320,14 @@ def context(db, req, ctx, section, portal_host):
         saved=query.get("saved") == "1",
     )
     if section in ("people", "overview", "inbox"):
-        members = _roster(db, cfg)
+        members = roster(db, cfg)
         pending = [a for a in members if a["status"] == "pending"]
         ctx.update(members=members, pending=pending)
         # Reuse directory and overview balances in the Inbox.
         if section == "people" and not _directory(db, req, ctx):
             return None
         if section == "overview":
-            _overview(db, query, ctx)
+            overview(db, query, ctx)
         notices = inbox.notices(
             db, cfg, ctx["traffic"], len(pending), members, details=section == "inbox"
         )

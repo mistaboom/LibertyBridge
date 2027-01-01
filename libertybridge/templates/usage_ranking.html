@@ -3,6 +3,7 @@
 {% set count = rank.rows|length %}
 {% set summary = count ~ (' unlimited' if rank.unlimited_only else '') ~ (' account' if count == 1 else ' accounts') ~ ' · ' ~ rank.used|volume %}
 {% call disclosure("Crew usage ranking", id="usage-ranking", meta=summary, opened=rank.opened) %}
+  {% if not summary_only|default(false) %}
   <div class="line">
     <nav class="actions" aria-label="Filter crew usage">
       {% for key, label, selected in [('all', 'All accounts', not rank.unlimited_only), ('unlimited', 'Unlimited only', rank.unlimited_only)] %}
@@ -33,5 +34,6 @@
     <p>No crew accounts have an unlimited allowance.</p>
   {% else %}
     <p>No active or suspended crew accounts on this patrol.</p>
+  {% endif %}
   {% endif %}
 {% endcall %}

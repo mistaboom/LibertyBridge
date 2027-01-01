@@ -12,8 +12,8 @@
   {%- endfor -%}
 {%- endmacro %}
 
-{% macro topic_panel(topic, expanded) %}
-<details class="guide-topic"{% if expanded %} open{% endif %}>
+{% macro topic_panel(topic) %}
+<details class="guide-topic">
   <summary><span>{{topic.title}}</span><small data-scope="{{topic.scope}}">{{scopes[topic.scope]}}</small></summary>
   <div class="directions">
     <ol>{% for step in topic.steps %}<li>{{copy(step)}}</li>{% endfor %}</ol>
@@ -27,7 +27,7 @@
 <div class="tips">
   <a class="back" href="/">{{'← My usage' if user or session.operator else '← Crew portal'}}</a>
   <h1>Make your data last</h1>
-  <p>Uploads and downloads on all your devices share one allowance. {% if cfg.services %}<a href="#local-services">Onboard services</a> are free to use.{% endif %}</p>
+  <p>Uploads and downloads on all your devices share one allowance. {% if cfg.services %}<a href="#services">Onboard services</a> are free to use.{% endif %}</p>
   <div class="guide-layout">
     <div class="guide-sidebar">
       <nav class="guide-index" id="guides" aria-label="Data guides" tabindex="-1">
@@ -52,7 +52,7 @@
         {% if guide.key in ('windows','mac') %}<a class="guide-see" href="#games">Steam, Epic Games and Battle.net →</a>
         {% elif guide.key in ('android','iphone') %}<a class="guide-see" href="#media">YouTube, Netflix and WhatsApp →</a>{% endif %}
         <div class="guide-topics">
-          {% for topic in guide.topics %}{{topic_panel(topic, loop.index <= guide.expanded)}}{% endfor %}
+          {% for topic in guide.topics %}{{topic_panel(topic)}}{% endfor %}
         </div>
         <section class="guide-restore">
           <h3>Back ashore</h3>

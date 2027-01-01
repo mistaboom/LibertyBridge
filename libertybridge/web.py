@@ -8,7 +8,7 @@ import secrets
 import threading
 import time
 from collections import deque
-from contextlib import asynccontextmanager, contextmanager, nullcontext
+from contextlib import asynccontextmanager, closing, contextmanager, nullcontext
 from datetime import datetime
 from urllib.parse import parse_qsl
 from zoneinfo import ZoneInfo
@@ -33,7 +33,6 @@ from . import (
     admin_pages,
     admins,
     appliance,
-    attribution,
     captive,
     charts,
     daily_budget,
@@ -44,9 +43,9 @@ from . import (
     identity,
     inbox,
     interfaces,
+    live_views,
     manual_devices,
     outage_credits,
-    pace,
     patrols,
     policies,
     policy_events,
@@ -67,6 +66,7 @@ from .agreements import render_pdf
 from .identity import Problem, check
 from .portal import is_lan, portal_address
 from .portal_assets import PortalAssets
+from .portal_readers import PortalReaders
 from .redirect import entry_redirect
 from .state import HERE, digest
 
@@ -84,15 +84,20 @@ async def lifespan(app):
                 logging.getLogger(__name__).warning("Cannot synchronize policy list requests.")
     # Queue writes before taking a worker thread. Otherwise a burst of requests
     # can occupy every worker waiting on the same database lock.
-    yield {
-        "readers": asyncio.Semaphore(2),
-        "probes": asyncio.Semaphore(32),
-        "writers": asyncio.Semaphore(1),
-        "hashers": asyncio.Semaphore(4),
-        # Bound hash work waiting to commit too. A slow writer must not let
-        # completed hashes consume every reservation in the failure budget.
-        "admissions": asyncio.Semaphore(8),
-    }
+    with closing(PortalReaders()) as readers:
+        yield {
+            "readers": asyncio.Semaphore(2),
+            # Only one background refresh may queue for a reader. A wave of
+            # reconnects must leave capacity for interactive navigation.
+            "refreshes": asyncio.Semaphore(1),
+            "snapshots": readers,
+            "probes": asyncio.Semaphore(32),
+            "writers": asyncio.Semaphore(1),
+            "hashers": asyncio.Semaphore(4),
+            # Bound hash work waiting to commit too. A slow writer must not let
+            # completed hashes consume every reservation in the failure budget.
+            "admissions": asyncio.Semaphore(8),
+        }
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -241,6 +246,7 @@ def portal_page(db, template, **context):
     # Never make the meter wait for Jinja, or commit a form submission early.
     if db.in_transaction and db.execute("PRAGMA query_only").fetchone()[0]:
         db.commit()
+    admin_pages.finish_status(context)
     return page(template, **context)
 
 
@@ -527,6 +533,10 @@ def handle(db, req, path, form, *, readonly=False, credential=None):
         check(not path.startswith(("admin", "operator")), "Page not found.", 404)
     s = require_session(db, req, form) if post else session(db, req.cookies.get(session_cookie, ""))
     check(not (CREW_ONLY and s and s["operator"]), "Page not found.", 404)
+    if path == "live":
+        check(readonly, "Sign in again.", 403)
+        data = live_views.snapshot(db, req, s, templates)
+        return JSONResponse(data) if data else Response(status_code=204)
     if post and path == "logout":
         if s["device"] is not None:
             if CREW_HOST:
@@ -1125,20 +1135,11 @@ def dashboard(db, ctx):
         (a["id"],),
     ).fetchall()
     if a["status"] == "active":
-        summary = pace.personal_summary(db, cfg, a, now=cfg["as_of"])
+        ctx.update(live_views.personal_stats(db, cfg, a))
         if current and not a["is_sample"]:
-            daily = daily_budget.status(db, cfg, a, summary.balance)
+            daily = daily_budget.status(db, cfg, a, ctx["balance"])
             ctx.update(daily=daily, daily_zones=daily_budget.zone_options())
             ctx.setdefault("daily_form", daily)
-        usage = attribution.usage_month(db, cfg, a["person"], balance=summary.balance)
-        ctx.update(
-            balance=summary.balance,
-            cycle=summary.cycle,
-            plot=charts.chart(summary.cycle, cfg["plan"].zone),
-            usage_month=usage,
-            coverage=attribution.coverage(usage),
-            device_totals=summary.device_totals,
-        )
     return portal_page(
         db,
         "dashboard",
@@ -1152,8 +1153,10 @@ def dashboard(db, ctx):
 
 
 def read_page(req, path):
-    with state.database() as db:
-        db.execute("PRAGMA query_only=ON")
+    readers = req.scope.get("state", {}).get("snapshots")
+    with readers.snapshot() if readers else state.database() as db:
+        if not readers:
+            db.execute("PRAGMA query_only=ON")
         return handle(db, req, path, {}, readonly=True)
 
 
@@ -1223,12 +1226,13 @@ async def dispatch(request: Request, path: str):
         slots = request.scope.get("state", {})
         read = (
             request.method == "GET"
-            and session_cookie in request.cookies
+            and (path == "live" or session_cookie in request.cookies)
             and not path.startswith("record/")
         )
         if read:
             try:
-                async with slots.get("readers", nullcontext()):
+                refresh = slots.get("refreshes", nullcontext()) if path == "live" else nullcontext()
+                async with refresh, slots.get("readers", nullcontext()):
                     return await run_in_threadpool(read_page, request, path)
             except NeedsWrite:
                 pass

@@ -5,7 +5,7 @@
 const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" in SubmitEvent.prototype &&
     window.URLSearchParams && window.AbortController && window.DOMParser);
 
-(() => {
+const formViews = (() => {
     if (!enhancedForms) return;
 
     const results = new WeakMap();
@@ -29,15 +29,6 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
             saving = false;
         };
     }
-
-    // A link from another page can point straight to a collapsed group.
-    function revealGroup() {
-        const target = document.getElementById(location.hash.slice(1));
-        const group = target?.closest("details[data-remember-open]");
-        if (group) group.open = true;
-    }
-    revealGroup();
-    window.addEventListener("hashchange", revealGroup);
 
     function notify(text) {
         clearTimeout(timeout);
@@ -102,9 +93,11 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
     // A filter may keep focus for the whole shift. Don't let that stop a queue
     // from updating, but leave open reviews, edits and confirmations alone.
     function busy(region) {
+        if (saving) return true;
         if (!region) return false;
         const active = document.activeElement;
         return region.querySelector("[aria-busy], :active, [data-draft]") ||
+            [...region.querySelectorAll("textarea[data-review-note]")].some(note => note.value) ||
             [...region.querySelectorAll(".form-result")].some(result => !result.closest("[hidden]")) ||
             region.querySelector(region.querySelector("[data-table]") ?
                 "[data-row]:not([hidden]) [data-expand][aria-expanded=true]" :
@@ -138,6 +131,92 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
         }
     }
 
+    function replaceRegion(detail) {
+        const {previous, current, background} = detail;
+        if (background && previous.isEqualNode(current)) return null;
+        const before = new CustomEvent("lb:before-update", {detail, cancelable: true});
+        if (!previous.dispatchEvent(before)) return false;
+        if (previous.matches("details[open]")) current.open = true;
+        restoreGroups(previous, current);
+        const focused = background && previous.contains(document.activeElement) && document.activeElement;
+        previous.replaceWith(current);
+        document.dispatchEvent(new CustomEvent("lb:updated", {detail}));
+        if (focused) restorePollFocus(current, focused);
+        return true;
+    }
+
+    // New alerts and newly sorted balances can move the row being read.
+    // Anchor the first visible record only after the toolbar has scrolled offscreen.
+    function keepPosition(region, update) {
+        const scroll = window.scrollY;
+        let anchor, top;
+        if (scroll && region.getBoundingClientRect().top < 0) {
+            const items = region.querySelectorAll("[data-anchor], [data-row], details[data-remember-open]");
+            for (const row of items) {
+                const rect = row.getBoundingClientRect();
+                if (rect.bottom <= 0) continue;
+                if (rect.top <= 0) {
+                    if (row.id) anchor = "#" + CSS.escape(row.id);
+                    else if (row.dataset.anchor) anchor = `[data-anchor="${CSS.escape(row.dataset.anchor)}"]`;
+                    else if (row.dataset.id) anchor = `[data-row][data-id="${CSS.escape(row.dataset.id)}"]`;
+                    top = rect.top;
+                }
+                break;
+            }
+        }
+        const changed = update();
+        const next = anchor && document.getElementById(region.id)?.querySelector(anchor);
+        if (next?.getClientRects().length) window.scrollBy(0, next.getBoundingClientRect().top - top);
+        else if (window.scrollY !== scroll) window.scrollTo(0, scroll);
+        return changed;
+    }
+
+    // A review may stay open while a sibling group needs its first page of
+    // details. Leave busy nodes attached, including focus and unsent notes.
+    // Notices have stable keys and order. Only insert, refresh or retire
+    // independent groups until it is safe to refresh the whole region.
+    function refreshFreeGroups(previous, current) {
+        const selector = ":scope > details[data-remember-open]";
+        const groups = [...previous.querySelectorAll(selector)];
+        const remaining = new Map(groups.map(group => [group.id, group]));
+        let last;
+        for (const next of current.querySelectorAll(selector)) {
+            const group = remaining.get(next.id);
+            if (!group) {
+                if (last) last.after(next);
+                else groups[0].before(next);
+                last = next;
+                continue;
+            }
+            remaining.delete(group.id);
+            last = group;
+            if (busy(group)) continue;
+            next.open = group.open;
+            if (replaceRegion({previous: group, current: next, background: true})) last = next;
+        }
+        for (const group of remaining.values()) {
+            if (!busy(group)) group.remove();
+        }
+        return false;
+    }
+
+    // Called by the shared live scheduler. A form may have become active
+    // since the request was sent, or the account may have changed sessions.
+    // Only false requires a retry. Null accepts an identical snapshot quietly.
+    function apply(id, html) {
+        const previous = document.getElementById(id);
+        if (!previous || document.hidden || saving) return false;
+        const blocked = busy(previous);
+        if (blocked && !previous.querySelector(":scope > details[data-remember-open]")) return false;
+        const current = typeof html === "string" ?
+            new DOMParser().parseFromString(html, "text/html").getElementById(id) : html;
+        if (!current || current.id !== id) throw Error("Invalid live region");
+        const csrf = current.querySelector("[name=csrf]");
+        if (csrf && csrf.value !== document.querySelector("[name=csrf]")?.value) return false;
+        if (blocked) return keepPosition(previous, () => refreshFreeGroups(previous, current));
+        return keepPosition(previous, () => replaceRegion({previous, current, background: true}));
+    }
+
     // Only replace named regions from a fresh, same-origin GET. Leave drafts in
     // other panels alone and give complex controls a chance to restore their state.
     async function refresh(form, target, signal, {background = false, expected} = {}) {
@@ -147,16 +226,12 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
             if (canNavigate) location.assign(target);
             return;
         }
-        const poll = {headers: {}};
-        if (background) region.dispatchEvent(new CustomEvent("lb:poll", {bubbles: true, detail: poll}));
-        const headers = poll.headers;
-        const response = await fetch(target, {signal, mode: "same-origin", cache: "no-store", headers});
+        const response = await fetch(target, {signal, mode: "same-origin", cache: "no-store"});
         if (response.redirected) {
             if (canNavigate) location.assign(response.url);
             return;
         }
         if (!response.ok) throw Error("Refresh failed");
-        poll.onSuccess?.();
         if (response.status === 204) return;
         const doc = new DOMParser().parseFromString(await response.text(), "text/html");
         if (expected && !doc.getElementById(region.id)?.querySelector(expected)) return false;
@@ -179,18 +254,7 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
         const top = anchor.getBoundingClientRect().top;
         const hadFocus = form.contains(document.activeElement);
         const scroll = window.scrollY;
-        for (const detail of replacements) {
-            const {previous, current} = detail;
-            if (background && previous.isEqualNode(current)) continue;
-            const before = new CustomEvent("lb:before-update", {detail, cancelable: true});
-            if (!previous.dispatchEvent(before)) continue;
-            if (previous.matches("details[open]")) current.open = true;
-            restoreGroups(previous, current);
-            const focused = background && previous.contains(document.activeElement) && document.activeElement;
-            previous.replaceWith(current);
-            document.dispatchEvent(new CustomEvent("lb:updated", {detail}));
-            if (focused) restorePollFocus(current, focused);
-        }
+        for (const detail of replacements) replaceRegion(detail);
         if (background) {
             if (window.scrollY !== scroll) window.scrollTo(0, scroll);
             return;
@@ -219,16 +283,6 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
         if (!region || region.querySelector("details[open]:not([data-remember-open])")) return;
         refresh(region, new URL(location.href), undefined, {background: true}).catch(() => {});
     });
-
-    // Poll only named regions. Recheck for drafts when the response arrives.
-    const interval = document.querySelector("[data-poll]")?.dataset.poll;
-    if (interval !== undefined) {
-        refreshViews.watch(Number(interval) || 15000, async signal => {
-            const region = document.querySelector("[data-poll]");
-            if (saving || !region || busy(region)) return;
-            await refresh(region, new URL(location.href), signal, {background: true});
-        });
-    }
 
     document.addEventListener("toggle", event => {
         if (event.target.matches("details:not([open])")) clearPasswords(event.target);
@@ -309,6 +363,7 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
                 const confirmed = await refresh(form, new URL(location.href), signal, {expected})
                     .catch(() => false);
                 if (confirmed) {
+                    saved = true;
                     notify(event.submitter.dataset.confirmed);
                     return;
                 }
@@ -323,6 +378,7 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
             clearTimeout(timer);
             pending.delete(form);
             finish();
+            if (saved) document.dispatchEvent(new CustomEvent("lb:saved"));
         }
     });
 
@@ -335,13 +391,15 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
         const finish = beginChange(link);
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 12000);
+        let switched;
         try {
-            await refresh(link, new URL(link.href), controller.signal);
+            switched = await refresh(link, new URL(link.href), controller.signal);
         } catch {
             notify("Couldn’t load this view. Try again.");
         } finally {
             clearTimeout(timer);
             finish();
+            if (switched) document.dispatchEvent(new CustomEvent("lb:saved"));
         }
     });
 
@@ -364,4 +422,5 @@ const enhancedForms = Boolean(window.fetch && window.SubmitEvent && "submitter" 
             statusLink.removeAttribute("aria-busy");
         }
     });
+    return {apply, busy, keepPosition, get saving() { return saving; }};
 })();

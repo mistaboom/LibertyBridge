@@ -9,6 +9,7 @@ import time
 import zipfile
 from ipaddress import ip_network
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 import uvicorn
 from playwright.sync_api import sync_playwright
@@ -38,6 +39,113 @@ def login(page, username, password):
     form.locator("[name=password]").fill(password)
     form.get_by_role("button", name="Sign in").click()
     page.wait_for_url("**/dashboard")
+
+
+def live_part(url, part):
+    path = urlsplit(url)
+    return path.path == "/live" and part in parse_qs(path.query).get("parts", [""])[0].split(",")
+
+
+def check_live_indicator(page):
+    marker = page.locator("#cycle-title > .live-indicator")
+    assert marker.is_visible()
+    assert marker.evaluate("""icon => {
+        const title = icon.parentElement;
+        const arrow = icon.querySelector("path");
+        for (const turn of arrow.getAnimations()) turn.finish();
+        liveIndicator.checked(title);
+        const idle = icon.querySelector("svg").getAnimations().length === 1 &&
+            arrow.getAnimations().length === 0;
+        liveIndicator.checked(title, true);
+        const turns = arrow.getAnimations();
+        for (const turn of turns) turn.finish();
+        liveIndicator.failed(title);
+        const stale = icon.title.includes("delayed") && icon.classList.contains("stale");
+        liveIndicator.checked(title);
+        return idle && turns.length === 1 && stale && !icon.classList.contains("stale");
+    }""")
+    page.emulate_media(reduced_motion="reduce")
+    assert marker.evaluate("""icon => {
+        liveIndicator.checked(icon.parentElement, true);
+        return !icon.getAnimations({subtree: true}).length;
+    }""")
+    page.emulate_media(reduced_motion="no-preference")
+
+
+def check_usage_polling(page):
+    """Keep the balance current without requesting a closed card's contents."""
+    view = page.context.browser.new_page(
+        storage_state=page.context.storage_state(), viewport={"width": 320, "height": 740}
+    )
+    view.set_default_timeout(5000)
+    view.clock.install()
+    view.goto(page.url)
+    marker = view.locator("#usage-stats > summary .live-indicator")
+    for index, opened in enumerate((False, True, False)):
+        if index:
+            view.locator("#usage-stats > summary").click()
+        marker.wait_for(state="visible" if opened else "hidden")
+        with view.expect_response(lambda r: live_part(r.url, "usage")) as poll:
+            view.clock.fast_forward(12000)
+        response = poll.value
+        assert response.status in (200, 204) and live_part(response.url, "stats") == opened
+        assert not live_part(response.url, "daily")
+        response.finished()
+    view.locator("#usage-controls > summary").click()
+    draft = view.locator("#daily-budget [name=reset_time]")
+    draft.fill("23:58")
+    with state.database(write=True) as db:
+        previous = db.execute("SELECT mode FROM traffic_state").fetchone()[0]
+        db.execute("UPDATE traffic_state SET mode='block'")
+    try:
+        with view.expect_response(lambda r: live_part(r.url, "daily")):
+            view.clock.fast_forward(12000)
+        view.locator("#usage-notice").filter(has_text="Internet access is off").wait_for()
+        assert draft.input_value() == "23:58" and draft.evaluate(
+            "el => el === document.activeElement"
+        )
+    finally:
+        with state.database(write=True) as db:
+            db.execute("UPDATE traffic_state SET mode=?", (previous,))
+    check_live_recovery(view)
+    view.close()
+
+
+def check_live_recovery(view):
+    """A sleeping dashboard resumes safely and stops if its session is gone."""
+    calls = []
+    view.on("request", lambda r: calls.append(1) if live_part(r.url, "usage") else None)
+
+    def visibility(hidden):
+        view.evaluate(
+            """hidden => {
+                Object.defineProperty(document, 'hidden', {configurable:true, value:hidden});
+                document.dispatchEvent(new Event('visibilitychange'));
+            }""",
+            hidden,
+        )
+
+    def next_status():
+        with view.expect_response(lambda r: live_part(r.url, "usage")) as response:
+            view.clock.fast_forward(15000)
+        return response.value.status
+
+    visibility(True)
+    view.clock.fast_forward(95000)
+    assert not calls
+    view.route("**/live?*", lambda route: route.fulfill(status=503, body=""), times=1)
+    visibility(False)
+    assert next_status() == 503
+    stale = view.locator("#balance-title .live-indicator.stale")
+    stale.wait_for()
+    assert next_status() in (200, 204)
+    view.locator("#balance-title .live-indicator:not(.stale)").wait_for()
+    view.context.clear_cookies()
+    assert next_status() == 403
+    stale.wait_for()
+    count = len(calls)
+    view.clock.fast_forward(75000)
+    assert len(calls) == count
 
 
 def check_cards(page, *, stacked=False):
@@ -114,7 +222,9 @@ def open_administration(page):
     page.get_by_text("Total usage", exact=False).wait_for()
     page.get_by_text("Unlimited", exact=True).wait_for()
     assert not page.locator("#usage-stats[open]").count()
+    assert not page.locator("#usage-stats .live-indicator").is_visible()
     page.locator("#usage-stats > summary").click()
+    page.locator("#usage-stats > summary .live-indicator").wait_for()
     check_personal_chart(page, "Standard allowance")
     page.locator('header a[href="/admin"]').click()
     page.wait_for_url("**/admin")
@@ -161,6 +271,7 @@ def correct_typed_signature(page, path, full_name, fields=None):
 
 
 def exercise_overview(page):
+    check_live_indicator(page)
     assert page.locator(".admin-nav a[aria-current]").inner_text().strip() == "Overview"
     assert page.locator(".admin-page h2").all_text_contents() == [
         "Billing cycle usage",
@@ -358,7 +469,14 @@ def exercise_updates(page, password):
         panel = page.locator("#software-updates")
         panel.locator(":scope > summary").click()
         check_layout(page)
-        status.return_value = updates.snapshot("checking", "Checking for updates…")
+
+        # A live GET can arrive before the click. Only a submitted request
+        # should put this isolated updater into the checking phase.
+        def checking(action):
+            assert action == "check"
+            status.return_value = updates.snapshot("checking", "Checking for updates…")
+
+        request.side_effect = checking
         panel.get_by_role("button", name="Check for updates").click()
         panel.locator("[data-update-progress]").wait_for()
         request.assert_called_once_with("check")
@@ -380,10 +498,17 @@ def exercise_updates(page, password):
         def started(*args):
             status.return_value = updates.snapshot("installing", version="1.2.3")
 
-        def miss_read(path, *, times=1):
-            page.route("**" + path + "*", lambda route: route.abort("connectionreset"), times=times)
+        def miss_read(path, *, times=1, part=None):
+            def matches(url):
+                return path in url and (not part or live_part(url, part))
+
+            page.route(
+                matches if part else "**" + path + "*",
+                lambda route: route.abort("connectionreset"),
+                times=times,
+            )
             return page.expect_event(
-                "requestfailed", lambda req: req.method == "GET" and path in req.url, timeout=15000
+                "requestfailed", lambda req: req.method == "GET" and matches(req.url), timeout=15000
             )
 
         submissions = 0
@@ -401,7 +526,7 @@ def exercise_updates(page, password):
         with (
             miss_read("/admin/status?updates=1"),
             miss_read("/admin/update-status", times=None),
-            miss_read("/admin/traffic-status?section=status"),
+            miss_read("/live", part="traffic"),
         ):
             install.click()
         restarting = panel.get_by_text("The portal is restarting")
@@ -473,6 +598,7 @@ def check_policy_edit(page, source):
     )
     basic.set_default_timeout(5000)
     basic.goto(page.url)
+    basic.locator("#domain-alerts > summary").click()
     fallback = basic.locator('tbody[data-name="Example policy"]')
     urls = fallback.locator("[name=urls]")
     assert urls.input_value() == source
@@ -498,6 +624,8 @@ def exercise_policies(page):
     page.set_viewport_size({"width": 320, "height": 740})
     assert not page.locator(".pending-banner").count()
     assert not page.locator("#policy-catalog, #alert-details, [name^=known_]").count()
+    assert not page.locator("#domain-alerts[open]").count()
+    page.locator("#domain-alerts > summary").click()
     existing = page.locator("tbody[data-name=Adult]")
     existing.locator("[data-expand]").click()
     urls = existing.locator("[name=urls]")
@@ -581,8 +709,14 @@ def exercise_policies(page):
     assert not alert.locator("[name=note]").input_value()
     alert.locator("[name=note]").fill("Checked in the lab")
     # Reviewing a different stack must leave this pending observation and draft intact.
+    # Simulate the summary-only response for a previously collapsed group.
+    note = alert.locator("[name=note]").element_handle()
+    page.locator("#password-resets > .stack").evaluate("body => body.replaceChildren()")
     page.locator("#password-resets > summary").click()
-    page.locator("#password-resets").get_by_role("button", name="Dismiss request").click()
+    dismiss = page.locator("#password-resets").get_by_role("button", name="Dismiss request")
+    dismiss.wait_for()
+    assert note.evaluate("el => el.isConnected && el.value === 'Checked in the lab'")
+    dismiss.click()
     page.locator("#password-resets").wait_for(state="detached")
     assert alert.locator("[name=note]").input_value() == "Checked in the lab"
     assert confirm.is_visible()
@@ -839,6 +973,8 @@ def exercise_rule_tables(page):
     basic.set_default_timeout(5000)
     basic.goto(page.url)
     assert not basic.locator("[data-expand]:visible, [data-query]:visible").count()
+    assert not basic.locator("#bypass[open]").count()
+    basic.locator("#bypass > summary").click()
     assert basic.locator("#bypass [data-row] [name=label]").is_visible()
     basic.locator("#local-networks > summary").click()
     basic.get_by_text("Remove Local services", exact=True).click()
@@ -855,6 +991,7 @@ def exercise_rule_tables(page):
 def exercise_network(page, password):
     # Keep an unrelated draft in the same document throughout local changes.
     original = page.url
+    assert not page.locator("#bypass[open], #local-networks[open]").count()
     page.locator("#network-draft > summary").click()
     draft = page.locator("[name=dns1]")
     draft.fill("192.0.2.42")
@@ -874,6 +1011,7 @@ def exercise_network(page, password):
     prompts.locator("#portal-status").filter(has_text="Off").wait_for()
     assert page.url == original and draft.input_value() == "192.0.2.42"
     print("PASS  Network-wide prompts on and off, inactive in Monitor only")
+    page.locator("#bypass > summary").click()
     add = page.locator("#bypass > .stack > form")
     add.locator("[name=label]").fill("Test server")
     add.locator("[name=address]").fill("invalid")
@@ -1116,9 +1254,11 @@ def exercise_accounts(page, password):
     queue.select_option("select[name=quota]", "standard")
     queue.locator("select[name=quota]").focus()
     assert not queue.locator("tbody[data-row]:visible").count()
-    with queue.expect_response(lambda r: r.url == page.url) as idle:
+    with queue.expect_response(lambda r: live_part(r.url, "accounts")) as idle:
         queue.clock.fast_forward(11000)
-    assert idle.value.status == 204
+    assert idle.value.status == 204 or (
+        idle.value.status == 200 and "accounts" not in idle.value.json()
+    )
     with state.database(write=True) as db:
         samples.create(db, state.config(db), "Local console")
     queue.clock.fast_forward(11000)
@@ -1141,9 +1281,22 @@ def exercise_accounts(page, password):
     arrived.locator("button[data-expand]").click()
     confirmed = arrived.locator("form[action*=review] [name=verified]")
     confirmed.check()
+    # Simulate a stale displayed value with a sibling review in progress.
+    # The balance refresh must patch the cell without detaching the review.
+    queue.select_option("select[name=status]", "")
     queue.locator("[data-query]").focus()
+    standard = queue.locator("tbody[data-username=test_standard]")
+    used = standard.get_attribute("data-used")
+    review = confirmed.element_handle()
+    standard.evaluate("""row => {
+        row.dataset.used = "0";
+        row.querySelector(".used").textContent = "";
+        row.closest("[data-balance-revision]").dataset.balanceRevision = "0";
+    }""")
     queue.clock.fast_forward(11000)
-    assert confirmed.is_checked()
+    queue.locator(f'tbody[data-username=test_standard][data-used="{used}"]').wait_for()
+    assert standard.locator(".used").text_content() == state.volume(int(used))
+    assert review.evaluate("el => el.isConnected && el.checked")
     queue.close()
     print("PASS  Background account checks, pending filters, sorting and open review")
     page.reload()
@@ -1414,9 +1567,10 @@ def exercise_guides(browser, url):
     page.context.set_offline(True)
     page.locator("[data-guide=iphone]").click()
     article = page.locator("#iphone")
-    assert article.locator(".guide-topic[open]").count() == 2
-    assert "Back Up This iPhone" in article.inner_text()
+    assert not article.locator(".guide-topic[open]").count()
+    assert article.get_by_text("Turn off iCloud Backup", exact=True).is_visible()
     article.get_by_role("button", name="Expand all").click()
+    assert "Back Up This iPhone" in article.inner_text()
     assert "Automatically Download" in article.inner_text()
     assert "Saved to iCloud" in article.inner_text()
     check_layout(page)
@@ -1688,6 +1842,9 @@ def exercise(browser, url):
     mobile.get_by_role("button", name="Sign out").click()
     login(mobile, "applicant", crew_password)
     assert mobile.locator("main h1").inner_text() == "Sample Straße Applicant"
+    check_usage_polling(mobile)
+    assert not mobile.locator("#services[open]").count()
+    mobile.locator("#services > summary").tap()
     check_cards(mobile, stacked=True)
     mobile.set_viewport_size({"width": 820, "height": 900})
     check_cards(mobile)
@@ -1770,6 +1927,7 @@ def exercise(browser, url):
     correct_typed_signature(admin, "/accept", "Test Operator")
     admin.get_by_text("Your devices", exact=True).wait_for()
     check_manual_device_form(admin)
+    admin.locator("#services > summary").click()
     check_cards(admin, stacked=True)
     admin.set_viewport_size({"width": 1340, "height": 880})
     open_administration(admin)

@@ -1,5 +1,38 @@
 # LibertyBridge capacity tests
 
+## Live portal · 1 January 2027 UTC
+
+The [measurements](benchmarks/portal-live.csv) cover a single portal process on the 16-vCPU, 16 GiB Debian bridge VM on Unraid. All clients used private loopback HTTPS with a temporary database. Each of 512 crew members had two devices and one open dashboard. Five administrators watched each of Overview, Accounts, Inbox, Alert history and Status. All 537 signed-in clients also loaded their full page every 30 seconds. Timings include the HTTP response on the VM. They exclude Wi-Fi latency, browser layout and sign-in. Local Chromium tests cover the interactions and layouts separately.
+
+The simulated controller committed 3.75 GB every three seconds through the normal accounting code. The test verified per-person and vessel totals, commit deadlines, reported dashboard bytes against completed commits, SQLite integrity and foreign keys. The later runs also checked the account directory against individual balances. This simulates 10 Gbit/s of accounting demand. No packets passed through the bridge for these trials. See the separate forwarding results below.
+
+In the first expanded run, the 95th percentile for crew page loads reached 380 ms. Reusing read-only SQLite connections with new transactions brought it to 232 ms. Reserving capacity for interactive navigation brought it to 44 ms. The late-cycle test exposed more work in the charts. A live chart now uses the indexed directional totals and skips grouping by device. A second simultaneous background reader reduced some queueing but increased CPU time and pushed the 95th percentile for meter writes from 95 to 707 ms. The implementation keeps one background read active per portal process. Other reads can proceed alongside it.
+
+The table uses the 95th percentile in milliseconds, except for the slowest background response. The one-day baseline uses the previous request schedule from `4154034`, which had no crew refreshes. The 25-day tests seed 614,400 hourly rows and direct 5% of new usage to one account. The burst test deliberately reconnects every client at once and keeps all their timers synchronized. Browsers stagger their first requests and back off with jitter on failure.
+
+| Workload | Crew page | Admin page | Crew refresh | Slowest refresh |
+| --- | ---: | ---: | ---: | ---: |
+| One day, previous schedule | 22 | 197 | — | 311 |
+| One day, default cards | 40 | 252 | 85 | 300 |
+| 25 days, default cards | 71 | 242 | 154 | 347 |
+| 25 days, open cards, 60 seconds | 48 | 265 | 1,869 | 2,482 |
+| 25 days, open cards, 120 seconds | 48 | 236 | 1,583 | 1,839 |
+| 25 days, open cards, synchronized reconnect | 42 | 240 | 5,256 | 7,180 |
+
+All 15,036 requests in the two-minute run succeeded. The meter recorded exactly 150 GB across 40 scheduled commits. The rapid alert appeared in the Inbox and alert history and increased all 25 admin badges. The synchronized reconnect test got close to the eight-second request timeout. Keep the staggered checks and closed cards, especially on smaller hardware. These are individual trials, so small differences between page timings can reflect background activity.
+
+In the CSV, `first` and `first-open` describe the initial implementation, `opt-open` adds connection reuse, and `priority-*` reserves interactive capacity. `candidate-normal` includes the shared roster and health improvements. `charts-*` adds indexed chart reads. `lanes-month` is the two-reader experiment. CPU time and peak resident memory cover the portal process including warm-up. `read_behind` counts crew snapshots older than the last commit completed when the request started. A zero still allows for time between scheduled checks.
+
+To repeat on an isolated host with the portal dependencies installed, use an unprivileged account outside the appliance service environment. The harness creates its own certificate, server and test accounts. Use `--baseline` with the earlier source and the current stress tools to reproduce the previous request schedule.
+
+```sh
+python3 -B -m tools.portal_live_stress
+python3 -B -m tools.portal_live_stress --hours 600 --hot
+python3 -B -m tools.portal_live_stress --hours 600 --hot --open
+python3 -B -m tools.portal_live_stress --hours 600 --hot --open --seconds 120
+python3 -B -m tools.portal_live_stress --hours 600 --hot --open --burst
+```
+
 ## Three-guest inspection tests · 1 January 2027 UTC
 
 The [trial data](benchmarks/inspection-virtual.csv) compares 0.29.0 (`ef0cb93`) with the inspection changes in 0.29.1. **10 Gbit/s with complete delivery and inspection failed.** A passing run requires at least 99% of the requested IP rate in each direction, all sequence numbers received exactly once in order, exact directional byte counts in both the usage ledger and the inspector, expected labels, and zero new capture drops, unsupported frames, worker faults or accounting gaps. The receiver rate uses the longer of the transmit and receive times.

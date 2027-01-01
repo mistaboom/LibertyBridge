@@ -574,6 +574,34 @@ details[open] > .chevron::after,
 .disclosure > summary::after { margin-inline: 4px; color: var(--sea); }
 .disclosure > .stack { padding-top: 4px; }
 .disclosure .row:first-child { border: 0; padding: 0; margin: 0; }
+/* Keep live feedback beside the existing title, separate from the chevron. */
+.live-indicator {
+  display: inline-grid;
+  place-items: center;
+  overflow: hidden;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  vertical-align: middle;
+  margin-inline-start: 7px;
+  color: var(--sea);
+}
+.live-indicator svg { display: block; width: 100%; height: 100%; }
+.live-indicator path { transform-origin: center; }
+details:not([open]) .live-indicator, .live-indicator.stale svg { display: none; }
+.live-indicator.stale {
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+  color: var(--amber);
+  background: var(--sand);
+  font: 750 12px/1 system-ui, sans-serif;
+  letter-spacing: normal;
+}
+.live-indicator.stale::before { content: "!"; }
+@keyframes live-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: no-preference) {
+  .live-indicator svg { animation: live-turn 12s linear infinite; }
+}
 #services .stack { padding-top: 0; }
 @media (max-width: 650px) {
   .disclosure > summary { display: grid; grid-template-columns: 1fr auto; gap: 4px; }

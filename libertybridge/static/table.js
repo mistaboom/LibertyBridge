@@ -94,12 +94,17 @@ function orderRows(rows, button, ascending) {
     return keys;
 }
 
+function directoryRoot(region) {
+    const selector = "[data-table], [data-list]";
+    return region?.matches(selector) ? region : region?.querySelector(selector);
+}
+
 // Each tbody keeps a record and its forms together through sorting and filtering.
 function setupTable(root, update = {}) {
     const tools = root.querySelector(".table-tools");
     if (!tools.hidden) return;
     const newFilter = update.switching && !root.querySelector("[data-expanded]");
-    const previous = !newFilter && update.previous?.querySelector("[data-table]");
+    const previous = !newFilter && directoryRoot(update.previous);
     const table = root.querySelector("table");
     const rows = table ? Array.from(table.tBodies) : Array.from(root.querySelectorAll("[data-search]"));
     const search = tools.querySelector("[data-query]");
@@ -246,6 +251,12 @@ function setupTable(root, update = {}) {
             sortRows(button, sorted.closest("th").getAttribute("aria-sort"));
         }
     }
+    table.addEventListener("lb:values", event => {
+        const sorted = table.querySelector("th[aria-sort] [data-sort]");
+        if (sorted?.dataset.sort === event.detail.field) {
+            sortRows(sorted, sorted.closest("th").getAttribute("aria-sort"));
+        }
+    });
     table.addEventListener("submit", event => {
         for (const input of event.target.querySelectorAll("[data-copy-filter]")) {
             input.value = filters.find(control => control.name === input.dataset.copyFilter).value;
@@ -256,7 +267,7 @@ function setupTable(root, update = {}) {
 document.querySelectorAll("[data-table], [data-list]").forEach(root => setupTable(root));
 document.addEventListener("lb:updated", event => {
     const {previous, current} = event.detail;
-    const root = current.querySelector("[data-table]");
+    const root = directoryRoot(current);
     if (!root) return;
     restoreEditors(previous);
     setupTable(root, event.detail);

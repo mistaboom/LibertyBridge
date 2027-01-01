@@ -1,6 +1,6 @@
 {% if cfg.services %}
 {% from "sections.html" import disclosure %}
-{% call disclosure("Onboard services", id="services", opened=true, meta=service_hint|default("")) %}
+{% call disclosure("Onboard services", id="services", meta=service_hint|default("")) %}
   <div class="grid services">
     {% for service in cfg.services %}
     <a class="service" href="{{service.url}}" rel="noreferrer">

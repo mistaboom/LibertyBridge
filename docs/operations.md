@@ -4,7 +4,7 @@ Open **Administration** on the LAN portal after [verifying the certificate](tls.
 
 ## Finding your way around
 
-The portal follows your browser’s light or dark appearance. On **My usage**, check your remaining data and reset time. Unlimited accounts show the amount used. Expand **Usage stats** to see your own cumulative billing graph and the largest data users first. The dashed line runs from zero at the start of the cycle to your allowance at the next reset. Unlimited accounts use the standard allowance for comparison only. The solid line shows your usage through the latest reading, including usage from removed devices. **Your devices** lists current registrations and lets you rename, pause, resume or remove one. The onboard directory opens by default when configured. Use **Data tips** in the top bar for device guides.
+The portal follows your browser’s light or dark appearance. On **My usage**, check your remaining data and reset time. Unlimited accounts show the amount used. Expand **Usage stats** to see your own cumulative billing graph and the largest data users first. The dashed line runs from zero at the start of the cycle to your allowance at the next reset. Unlimited accounts use the standard allowance for comparison only. The solid line shows your usage through the latest reading, including usage from removed devices. **Your devices** lists current registrations and lets you rename, pause, resume or remove one. Expand **Onboard services** to see links your administrator has configured. Use **Data tips** in the top bar for device guides.
 
 Administrators can open **Administration** from the top bar and return with **My usage**. On smaller screens, tap **Administration** above the page heading to show the same groups as the sidebar. Without JavaScript all the links are visible.
 
@@ -14,6 +14,21 @@ Administrators can open **Administration** from the top bar and return with **My
 | Settings | Data plan, Network, Services, Agreement |
 | Alerts | Domain alerts, Usage alerts, Alert history |
 | System | Status, Patrol |
+
+### Automatic updates
+
+With JavaScript enabled, a small arrow beside a page or card title turns slowly while automatic checks are active. A quick turn marks a change. Hover over the arrow to see the last successful check. An amber exclamation mark means updates are delayed. If it persists, reload the page and sign in again if prompted. Your browser’s reduced motion setting stops the animation.
+
+Expandable cards start closed unless you follow a link to a specific item or need to see an error, an active update or a health warning. Opening a card requests fresh details. Closing it stops those detail requests. Visible summaries, such as the daily balance and Inbox count, keep updating. Background tabs pause checks until you return. With scripting disabled, expand cards normally and reload to see newer readings.
+
+| Where | Usual check interval while visible |
+| --- | --- |
+| My usage, daily balance, Inbox and its badges, internet mode, upstream indicator, Overview totals and account changes | 5 seconds |
+| Usage stats, Overview chart and ranking, Accounts usage column, alert history, logs, connectivity report and software status | 10 seconds |
+| Appliance health | 30 seconds |
+| Active update progress | 3 seconds, including retries during restart |
+
+Checks read the latest saved meter totals. The time between a transfer and an on-screen change also includes the meter’s recording interval. An open editor can delay replacement of its section. In Accounts, existing balances can still change while you type. Save or close the editor to see pending roster changes. Background checks never submit a form or change the bridge mode.
 
 ### Working with tables
 
@@ -84,7 +99,7 @@ Check the management address before narrowing **Unmetered networks**. Add a cove
 
 Open **Administration → Inbox** to see the queue shared by all administrators. The badge counts every outstanding item, including those beyond the previews. On management-enabled portals, administrators see the same number on the **Administration** button when loading **My usage** or **Data tips**. Reload either page for a fresh count. The collapsed mobile menu repeats the badge too. A zero count hides it. For example, three pending applications and two rapid-use warnings add five to the badge. One account can contribute to several cards.
 
-Expand a card to see individual items and their actions. You can keep several cards open. Opening or closing a card leaves its items pending. When the last item clears, the card disappears for everyone. The Inbox checks for changes every 15 seconds while visible and idle. Use **Refresh** for an immediate check or when JavaScript is unavailable.
+Expand a card to see individual items and their actions. You can keep several cards open. Opening or closing a card leaves its items pending. When the last item clears, the card disappears for everyone. The Inbox checks for changes about every 5 seconds while visible. An unsaved review stays in place while other groups refresh. Use **Refresh** for an immediate check or when JavaScript is unavailable.
 
 - **Check internet controls** keeps the fault and **Check bridge** shortcut visible. Expand the card for the last reports from the meter and controller. The fault clears when the workers confirm a healthy state.
 - **Account approvals** previews the five oldest applicants. Select **Review requests** for the [full queue](#reviewing-accounts) even when the card is closed. Account alerts show the full name, username and account number when available. **View account** opens the registration.
@@ -126,7 +141,7 @@ On a commissioned appliance, a warning above the table appears if a list in an e
 
 The monitor picks up saved rules between capture batches. Downloaded lists can take another minute after refresh. Changes apply to new connections. Review the [crew agreement](agreement.md) when changing what the vessel monitors.
 
-When alerts need attention, select **Review in Inbox** above the [policy table](policy-preview.png) to go straight to the unreviewed downloads. The card disappears when the queue is clear. With JavaScript enabled, Domain alerts and Overview check their review cards about every 10 seconds while the page is visible. Without JavaScript, reload to update the count.
+When alerts need attention, select **Review in Inbox** above the [policy table](policy-preview.png) to go straight to the unreviewed downloads. The card disappears when the queue is clear. With JavaScript enabled, Domain alerts and Overview check their review cards about every 5 seconds while the page is visible. Without JavaScript, reload to update the count.
 
 In **Inbox**, expand **Domain alerts** to review the 25 most recent unreviewed groups. The card shows the full count. Each group counts once, even when a download matches several policies. Review the matched lists, transfer evidence and associated full name, account and device. **Unassigned** shows the local address when there was no reliable account link. Embedded content and background activity can also trigger alerts. A match alone cannot establish what a person viewed.
 
@@ -396,7 +411,7 @@ The banner above the **Accounts** table shows the number waiting for approval. S
 
 With JavaScript enabled, other pending reviews pause while a change saves and the queue refreshes. If the connection drops during approval, the portal can check the same request number once without submitting it again. **Account is active** means the check confirmed approval. If the portal cannot confirm the result, reload **Accounts** and check the request number before trying again.
 
-Leave **Status → Pending** selected during enrollment. While visible, the page checks for changes every 10 seconds and keeps your filters, search, sort order and scroll position. An empty queue fills automatically. An unchanged queue skips usage calculations and page rendering. When approved accounts are visible, balances are checked about once per minute. Close an open review or editor to resume updates. Save any hidden edits or select **Discard hidden edits**. Without JavaScript, use **Review requests** and reload for new arrivals.
+Leave **Status → Pending** selected during enrollment. While visible, the page checks for changes about every 5 seconds and keeps your filters, search, sort order and scroll position. An empty queue fills automatically. An unchanged queue skips rebuilding the directory. When approved accounts are visible, balances are checked about every 10 seconds. Close an open review or editor to resume roster updates. Save any hidden edits or select **Discard hidden edits**. Without JavaScript, use **Review requests** and reload for new arrivals.
 
 **Possible duplicate** marks a pending request whose first and last names match an active account, a suspended account or another pending request this patrol. Both requests in a pending pair are flagged. The count is the number of flagged requests. Select it to [review just those requests](duplicate-review.png). The warning names the matching username and status. **Review** compares the full names and account numbers, including any additional matches. Check the ID before deciding which request to keep. Under **Choose an identity**, previously used names and their status appear in full. You cannot select an identity that already has an account this patrol. Use **Different person with the same name** only for verified namesakes.
 

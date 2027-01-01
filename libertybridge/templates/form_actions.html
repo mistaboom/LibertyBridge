@@ -1,0 +1,2 @@
+{% macro csrf() %}<input type="hidden" name="csrf" value="{{session.csrf}}">{% endmacro %}
+{% macro action(name) %}{{csrf()}}<input type="hidden" name="action" value="{{name}}">{% endmacro %}

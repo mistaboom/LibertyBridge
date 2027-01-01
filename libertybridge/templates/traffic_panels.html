@@ -113,8 +113,10 @@
     {% if traffic.services is defined and traffic.services %}
     <details class="service-summary">
       <summary>Service estimates</summary>
+      {% if open_groups is not defined or 'services' in open_groups %}
       {% from "ranking.html" import ranking %}
       {{ranking(traffic.services, traffic)}}
+      {% endif %}
     </details>
     {% endif %}
     <a href="/admin/traffic.csv" download>Download hourly CSV</a>

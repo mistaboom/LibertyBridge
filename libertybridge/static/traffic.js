@@ -1,6 +1,6 @@
 "use strict";
 
-(() => {
+const liveTraffic = (() => {
     const control = () => document.getElementById("traffic-control");
     if (!control()) return;
     function closeOutside(event) {
@@ -98,56 +98,45 @@
         if (current.id === "upstream") setupReport(current, previous);
     });
 
-    // Keep the link and any open mode confirmation in place while the reading changes.
-    function refreshUpstream(doc) {
-        const label = document.getElementById("upstream-label");
-        const report = document.getElementById("upstream-report");
-        const nextLabel = doc?.getElementById("upstream-label");
-        const nextReport = doc?.getElementById("upstream-report");
-        if (label && !nextLabel) {
+    function report(doc) {
+        const previous = byId("upstream-report");
+        const current = doc.getElementById("upstream-report");
+        if (!previous || !current) return false;
+        refreshViews.restoreDetails(previous, current);
+        const focused = previous.querySelector("[data-poll-focus]:focus");
+        const key = focused?.dataset.pollFocus;
+        setupReport(current, previous, focused);
+        refreshViews.replace(previous, current, key && `[data-poll-focus="${CSS.escape(key)}"]`);
+        return current.isConnected;
+    }
+
+    function header(doc) {
+        const previous = control();
+        const next = doc.getElementById("traffic-control");
+        if (!next || next.dataset.section !== previous.dataset.section) throw Error("Missing mode");
+        for (const id of ["upstream-label", "portal-status", "credit-mode"]) {
+            refreshViews.replace(byId(id), doc.getElementById(id));
+        }
+        // A new mode must never silently rewrite an open confirmation.
+        if (previous.querySelector("details[open], [aria-busy]")) return false;
+        refreshViews.replace(previous, next, "summary");
+        return true;
+    }
+
+    function stale() {
+        control().querySelector("[data-stale]").hidden = false;
+        const label = byId("upstream-label");
+        if (label) {
             label.dataset.state = "unknown";
             label.title = "Upstream status unavailable";
             label.textContent = "Unknown";
-        } else {
-            refreshViews.replace(label, nextLabel);
         }
-        if (report && !nextReport) {
+        const report = byId("upstream-report");
+        if (report) {
             report.setAttribute("data-stale", "");
             report.querySelector("[data-connection-stale]").hidden = false;
-        } else if (report && nextReport) {
-            refreshViews.replace(document.getElementById("credit-mode"), doc.getElementById("credit-mode"));
-            refreshViews.restoreDetails(report, nextReport);
-            const focused = report.querySelector("[data-poll-focus]:focus");
-            const key = focused?.dataset.pollFocus;
-            setupReport(nextReport, report, focused);
-            refreshViews.replace(report, nextReport, key && `[data-poll-focus="${CSS.escape(key)}"]`);
         }
     }
 
-    refreshViews.watch(10000, async signal => {
-        const previous = control();
-        const upstream = document.getElementById("upstream");
-        const portalStatus = document.getElementById("portal-status");
-        const current = document.getElementById("traffic-totals");
-        const doc = await refreshViews.read(
-            "/admin/traffic-status?section=" + encodeURIComponent(previous.dataset.section), {signal}
-        );
-        const next = doc.getElementById("traffic-control");
-        if (!next || next.dataset.section !== previous.dataset.section) throw Error();
-        // Keep unrelated drafts, an open confirmation and in-flight changes intact.
-        if (!previous.isConnected) return;
-        if (!upstream || upstream.isConnected) refreshUpstream(doc);
-        if (previous.querySelector("details[open], [aria-busy]")) return;
-        refreshViews.replace(previous, next, "summary");
-        // Refresh the saved prompt status without disturbing an operator's draft.
-        refreshViews.replace(portalStatus, doc.getElementById("portal-status"));
-        const totals = doc.getElementById("traffic-totals");
-        if (totals && current?.querySelector(".service-summary[open]")) {
-            totals.querySelector(".service-summary")?.setAttribute("open", "");
-        }
-        refreshViews.replace(current, totals);
-    }, () => {
-        control().querySelector("[data-stale]").hidden = false;
-        refreshUpstream();
-    });
+    return {header, report, stale};
 })();

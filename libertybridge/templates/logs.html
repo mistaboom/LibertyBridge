@@ -1,0 +1,8 @@
+{% from "sections.html" import disclosure %}
+{% call disclosure("Logs", id="logs") %}
+  <div>
+    {% for item in logs %}
+    <div class="row"><b>{{item.event}}</b><small>{{item.actor}} · {{item.stamp|date(plan.zone)}}</small></div>
+    {% else %}<p>No activity recorded.</p>{% endfor %}
+  </div>
+{% endcall %}

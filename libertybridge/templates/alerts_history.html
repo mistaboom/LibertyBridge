@@ -23,6 +23,7 @@
     {% for alert in alerts %}
       {% set event = alert.event %}
       <div data-kind="{{alert.kind}}" data-status="{{alert.status}}"
+           data-anchor="{{alert.kind}}-{{event.id if alert.kind=='domain' else event.account ~ '-' ~ event.last}}"
            data-search="{% if event.username %}{{event.full_name|admin_name}} {{event.username}} #{{event.account}}{% endif %} {% if alert.kind == 'domain' %}{{event.site}} {{event.matches|map(attribute='name')|join(' ')}}{% endif %}">
         {% if alert.kind == 'domain' %}
           {{policy_alert(event)}}

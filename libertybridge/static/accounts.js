@@ -37,16 +37,60 @@ function setupAllowance(panel) {
 
 document.addEventListener("lb:row", event => setupAllowance(event.target));
 
-// Roster changes are immediate. Check usage only when balances are visible.
-let lastBalances = Date.now();
-document.addEventListener("lb:poll", event => {
-    const region = event.target;
-    if (!region.dataset.directoryRevision) return;
-    const {headers} = event.detail;
-    headers["X-Directory-Revision"] = region.dataset.directoryRevision;
-    if (Date.now() - lastBalances >= 60000 &&
-        region.querySelector('[data-row]:not([hidden]):not([data-status="pending"])')) {
-        headers["X-Balance-Revision"] = region.dataset.balanceRevision;
-        event.detail.onSuccess = () => { lastBalances = Date.now(); };
+// The roster revision covers account details and controls. A balance-only
+// check updates text and sort keys without touching even an open editor.
+const liveAccounts = (() => {
+    const directory = () => document.getElementById("directory-region");
+    let lastBalances = Date.now();
+    let pendingSort = false;
+
+    function resort(region) {
+        if (!pendingSort || formViews.busy(region)) return;
+        pendingSort = false;
+        const table = region.querySelector("table");
+        if (table.querySelector("th[aria-sort] [data-sort=used]")) {
+            formViews.keepPosition(region, () => {
+                table.dispatchEvent(new CustomEvent("lb:values", {detail: {field: "used"}}));
+            });
+        }
     }
-});
+
+    function prepare(headers) {
+        const region = directory();
+        if (!region) return;
+        resort(region);
+        headers["X-Directory-Revision"] = region.dataset.directoryRevision || "";
+        if (formViews.busy(region)) headers["X-Directory-Busy"] = "1";
+        if (Date.now() - lastBalances >= Number(region.dataset.poll) &&
+            region.querySelector('[data-row]:not([hidden]):not([data-status="pending"])')) {
+            headers["X-Balance-Revision"] = region.dataset.balanceRevision;
+            lastBalances = Date.now();
+        }
+    }
+
+    function apply(update) {
+        const region = directory();
+        if (!region || !update || document.hidden || formViews.saving) return false;
+        if (update.html) return formViews.apply(region.id, update.html);
+        const {revision, balances, zero} = update;
+        if (!balances || !revision || !zero) throw Error("Invalid account balances");
+        const empty = ["0", zero];
+        let changed = false;
+        for (const row of region.querySelectorAll("tbody[data-row]")) {
+            const [raw, display] = balances[row.dataset.id] || empty;
+            if (raw === row.dataset.used) continue;
+            row.dataset.used = raw;
+            const cell = row.querySelector(".used");
+            if (cell.textContent !== display) cell.textContent = display;
+            changed = true;
+        }
+        region.dataset.balanceRevision = revision;
+        if (changed) {
+            pendingSort = true;
+            resort(region);
+        }
+        return changed;
+    }
+
+    return {prepare, apply};
+})();

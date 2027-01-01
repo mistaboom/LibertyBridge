@@ -28,6 +28,22 @@ from tools.ledger_stress import Counters, require, split, timings
 HOST = "127.0.0.1"
 
 
+def session(db, uid=None, device=None, operator=None):
+    token = secrets.token_urlsafe(32)
+    db.execute(
+        "INSERT INTO sessions VALUES(?,?,?,?,?,?)",
+        (
+            state.digest(token),
+            secrets.token_urlsafe(32),
+            uid,
+            device,
+            operator,
+            int(time.time()) + 3600,
+        ),
+    )
+    return token
+
+
 def seed(users, hours):
     """Preload sessions and hourly readings. Timed sign-ins use real password checks."""
     state.init()
@@ -44,22 +60,7 @@ def seed(users, hours):
             db, dict(first_name="Example", last_name="Operator", username="operator", **auth)
         )
 
-        def session(uid=None, device=None, operator=None):
-            token = secrets.token_urlsafe(32)
-            db.execute(
-                "INSERT INTO sessions VALUES(?,?,?,?,?,?)",
-                (
-                    state.digest(token),
-                    secrets.token_urlsafe(32),
-                    uid,
-                    device,
-                    operator,
-                    int(time.time()) + 3600,
-                ),
-            )
-            return token
-
-        admin = session(operator="operator")
+        admin = session(db, operator="operator")
         for i in range(users):
             name = f"test{i:04d}"
             row = accounts.insert_pending(
@@ -80,7 +81,7 @@ def seed(users, hours):
             )
             for label in ("Phone", "Laptop"):
                 device = accounts.bind_browser(db, uid, secrets.token_hex(32), label)
-                crew.append((name, session(uid, device)))
+                crew.append((name, session(db, uid, device)))
                 db.executemany(
                     "INSERT INTO usage VALUES(?,?,?,1000000,4000000)",
                     ((uid, device, t) for t in stamps),
@@ -106,13 +107,15 @@ class Client:
             self.writer.close()
             self.writer = None
 
-    async def request(self, path, cookie="", fields=None):
+    async def request(self, path, cookie="", fields=None, *, extra=None):
         if not self.writer:
             await self.connect()
         data = urlencode(fields).encode() if fields else b""
         headers = [f"{'POST' if fields else 'GET'} {path} HTTP/1.1", f"Host: {HOST}:{self.port}"]
         if cookie:
             headers.append("Cookie: lb=" + cookie)
+        if extra:
+            headers.extend(f"{name}: {value}" for name, value in extra.items())
         if fields:
             headers.extend(
                 [
@@ -126,6 +129,8 @@ class Client:
         await self.writer.drain()
         head = await self.reader.readuntil(b"\r\n\r\n")
         code = int(head.split()[1])
+        if code == 204:
+            return code, head, b""
         length = re.search(rb"(?im)^content-length: (\d+)", head)
         if not length:
             raise ValueError("Expected a fixed-length response")
@@ -362,8 +367,6 @@ def main():
         help="Run 10 Gbit/s synthetic accounting alongside the timed mixed phase",
     )
     args = parser.parse_args()
-    if os.geteuid() == 0 or "LB_CREW_HOST" in os.environ or "LB_ENABLE_NETWORK" in os.environ:
-        parser.error("Run under an unprivileged development account outside the portal service")
     args.levels = [int(v) for v in args.levels.split(",")]
     if not (
         1 <= args.users <= 1500
@@ -391,12 +394,19 @@ def main():
         )
     ):
         parser.error("Outside the bounded lab profile")
+    run(args, parser, lambda: seed(args.users, args.hours), exercise)
+
+
+def run(args, parser, prepare, workload):
+    """Run an isolated portal workload with a private certificate, listener and database."""
+    if os.geteuid() == 0 or "LB_CREW_HOST" in os.environ or "LB_ENABLE_NETWORK" in os.environ:
+        parser.error("Run under an unprivileged development account outside the portal service")
     with (
         tempfile.TemporaryDirectory() as tmp,
         patch.dict(os.environ, LIBERTYBRIDGE_DATA=tmp),
         socket.socket() as sock,
     ):
-        fixture = seed(args.users, args.hours)
+        fixture = prepare()
         print(
             json.dumps(
                 dict(
@@ -460,9 +470,11 @@ def main():
             "--timeout-keep-alive",
             "120",
         ]
+        started = time.perf_counter()
+        before = os.times()
         child = subprocess.Popen(cmd, pass_fds=[sock.fileno()])
         try:
-            ok = asyncio.run(exercise(sock.getsockname()[1], ctx, fixture, args))
+            ok = asyncio.run(workload(sock.getsockname()[1], ctx, fixture, args))
             mem = [
                 line.strip()
                 for line in Path(f"/proc/{child.pid}/status").read_text().splitlines()
@@ -472,6 +484,18 @@ def main():
         finally:
             child.terminate()
             child.wait(timeout=20)
+        after = os.times()
+        cpu = sum(after[2:4]) - sum(before[2:4])
+        print(
+            json.dumps(
+                dict(
+                    phase="portal",
+                    cpu_seconds=round(cpu, 3),
+                    wall_seconds=round(time.perf_counter() - started, 3),
+                )
+            ),
+            flush=True,
+        )
         with state.database() as db:
             if (
                 db.execute("PRAGMA quick_check").fetchone()[0] != "ok"

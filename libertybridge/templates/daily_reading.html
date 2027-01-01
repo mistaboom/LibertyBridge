@@ -1,0 +1,23 @@
+{% from "allowance.html" import allowance_meter %}
+{% macro summary(daily) %}
+  {% if daily.limit is not none %}
+    <span class="line">
+      <strong{% if daily.exhausted %} class="warning"{% endif %}>{{daily.left|volume}} left today</strong>
+      <span>Resets {{daily.next_label}}</span>
+    </span>
+  {% else %}
+    Daily budget {{'inactive' if daily.enabled else 'off'}}
+  {% endif %}
+{% endmacro %}
+{% macro amounts(daily,balance) %}
+  <div data-daily-amounts{% if daily.limit is none and balance.limit is not none %} hidden{% endif %}>
+  {% if daily.limit is not none %}
+    <div class="daily-usage">
+      {{allowance_meter(daily, 'Daily budget used', ' today across all devices')}}
+      {% if daily.exhausted %}<strong class="warning">Daily budget reached</strong>{% endif %}
+    </div>
+  {% elif balance.limit is none %}
+    <small>Daily budgeting is inactive while your allowance is unlimited.</small>
+  {% endif %}
+  </div>
+{% endmacro %}

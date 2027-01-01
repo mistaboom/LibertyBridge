@@ -24,6 +24,7 @@
 {% call disclosure('Software updates', id='software-updates', meta=summary,
                    opened=show_updates or pending or update_error is defined,
                    refresh='software-updates') %}
+  {% if not summary_only|default(false) or pending %}
   <div class="grid readings">
     {{reading('Installed version', installed_version)}}
     {% if available %}
@@ -73,5 +74,6 @@
         <a href="/admin/status?updates=1#software-updates">Refresh status</a>
       </p>
     {% endif %}
+  {% endif %}
   {% endif %}
 {% endcall %}

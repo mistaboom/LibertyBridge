@@ -14,7 +14,7 @@ class GuideTests(unittest.TestCase):
             with self.subTest(guide=guide.key):
                 self.assertRegex(guide.key, r"^[a-z][a-z0-9-]*$")
                 self.assertTrue(guide.label and guide.lead and guide.ashore)
-                self.assertTrue(1 <= guide.expanded <= len(guide.topics))
+                self.assertTrue(guide.topics)
                 for topic in guide.topics:
                     self.assertIn(topic.scope, SCOPES)
                     self.assertTrue(topic.title and topic.steps and all(topic.steps))

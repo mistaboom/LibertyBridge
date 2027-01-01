@@ -48,6 +48,7 @@
   {% if not cycle.used %}<small>No traffic recorded this cycle.</small>{% endif %}
   <details>
     <summary>Daily figures</summary>
+    {% if open_groups is not defined or 'figures' in open_groups %}
     <p>Even pace spreads the plan across the cycle. The projection uses average usage since the last reset. Resets {{cfg.end|date(plan.zone)}}.</p>
     <table class="data-table figures" aria-label="Daily billing cycle figures">
       {% set columns = [('Actual', 'used'), ('Even pace', 'target'), ('Difference', 'delta')] %}
@@ -66,6 +67,7 @@
         {% endfor %}
       </tbody>
     </table>
+    {% endif %}
   </details>
 </div>
 {% endif %}

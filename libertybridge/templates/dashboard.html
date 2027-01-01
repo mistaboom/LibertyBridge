@@ -15,11 +15,7 @@
 {% set active = user.status == 'active' %}
 {% if active %}
   <h1>{{user.full_name}}</h1>
-  {% if monitoring and traffic.mode == 'block' %}
-    <p class="notice warning">Internet access is off. Onboard services are still available.</p>
-  {% elif monitoring and (not traffic.available or not traffic.controller_healthy) %}
-    <p class="notice caution">Usage may be out of date.</p>
-  {% endif %}
+  {% include "usage_notice.html" %}
 {% endif %}
 
 {% if not current %}

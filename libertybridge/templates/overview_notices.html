@@ -1,0 +1,6 @@
+<div id="overview-notices">
+{% include "review_banner.html" %}
+{% if allocated > plan.total_bytes - plan.reserve_bytes %}
+<p class="notice warning">Active allowances exceed the planned crew allocation. <a href="/admin/plan">Review data plan</a></p>
+{% endif %}
+</div>

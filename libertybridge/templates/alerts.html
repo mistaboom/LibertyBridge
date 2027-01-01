@@ -35,6 +35,7 @@
   </div>
 {% endcall %}
 
-{% call disclosure('Domain policies', id='domain-alerts', opened=true) %}
+{% call disclosure('Domain policies', id='domain-alerts', meta='Check lists' if catalog.issue else '',
+                   opened=catalog.failed or (policy_open and not adding)) %}
   {% include "policy_directory.html" %}
 {% endcall %}

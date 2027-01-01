@@ -5,9 +5,11 @@
 (() => {
     const panel = () => document.getElementById("software-updates");
     const pending = () => panel()?.querySelector("[data-update-progress]");
+    const title = "#software-updates > summary h2";
     let watching = false;
     function reconnect() {
         if (!pending()) return;
+        liveIndicator.failed(title);
         const message = panel().querySelector("[data-update-message]");
         if (message) message.hidden = true;
         panel().querySelector("[data-reconnecting]").hidden = false;
@@ -19,7 +21,10 @@
             const next = doc?.getElementById(previous.id);
             if (!next) throw Error("Missing update panel");
             next.open = previous.open;
+            const changed = previous.querySelector(".stack").textContent !== next.querySelector(".stack").textContent ||
+                pending().dataset.updateProgress !== next.querySelector("[data-update-progress]")?.dataset.updateProgress;
             refreshViews.replace(previous, next, "summary");
+            liveIndicator.checked(title, next.isConnected && changed);
         }
         watching = Boolean(pending());
         return watching;
@@ -27,6 +32,7 @@
     function watch() {
         if (watching || !pending()) return;
         watching = true;
+        liveIndicator.watch(title);
         refreshViews.watch(3000, poll, reconnect);
     }
     // The portal can restart after acknowledging the POST but before the first
@@ -44,5 +50,5 @@
         event.preventDefault();
     });
     document.addEventListener("lb:updated", watch);
-    watch();
+    document.addEventListener("DOMContentLoaded", watch);
 })();

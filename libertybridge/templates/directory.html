@@ -1,0 +1,103 @@
+{% from "feedback.html" import feedback %}
+{% from "account_actions.html" import account_actions, controls, deletion_feedback with context %}
+{% from "table.html" import directory, search, filter, summary, expand, details, empty %}
+{% set duplicates_only = reviewing == 'duplicates' %}
+{% set shown = matches|length if duplicates_only else pending|length if reviewing else members|length %}
+{% set no_matches = "No pending requests match another current account." %}
+<div id="directory-region" data-refresh="directory-region admin-tabs" data-poll="10000"
+     data-directory-revision="{{directory_revision}}" data-balance-revision="{{balance_revision}}">
+  {% include "review_banner.html" %}
+  {% if unlinked|default([]) %}
+    <p class="notice caution">Administrator access still exists for {{unlinked|join(', ')}}. A separate crew registration already uses the login or identity. Check both records before resolving the conflict. No accounts were merged.</p>
+  {% endif %}
+  {% set columns = [
+    ('name', 'Name', '', ''), ('username', 'Username', '', ''), ('status', 'Status', '', ''),
+    ('used', 'Used', 'numeric', ''), ('limit', 'Allowance', 'numeric', ''),
+    ('created', 'Created', '', 'ascending' if reviewing else 'descending')
+  ] %}
+  {% set templates = {} %}
+  {% set no_pending = 'No requests waiting for review.' %}
+  {% call(part) directory("Accounts", "name username", columns,
+                         "Updates paused for unsaved changes in hidden rows.", search_id=true) %}
+    {% if part == 'tools' %}
+      {# Another administrator may have removed the account while this form was open. #}
+      {% if delete_error is defined %}
+        {% set target = members|selectattr('id', 'equalto', delete_id|int)|first %}
+        {% if target is undefined or target.administrator==session.operator or target.status not in ('active','suspended') %}
+          {{deletion_feedback()}}
+        {% endif %}
+      {% endif %}
+      {% if edit_error is defined %}
+        {% set target = members|selectattr('id', 'equalto', edit_id|int)|first %}
+        {% if target is undefined or target.status not in ('active','suspended') %}
+          {% call feedback("Check account changes", "edit-error") %}{{edit_error}}{% endcall %}
+        {% endif %}
+      {% endif %}
+      <div class="table-tools" hidden>
+        {{search("Search accounts", "Name, username, #number")}}
+        {{filter('Status', 'status', 'All statuses', [
+          ('pending', 'Pending', no_pending), ('duplicates', 'Flagged', no_matches, 'review'),
+          ('active', 'Active'), ('suspended', 'Suspended')], reviewing)}}
+        {{filter('Allowance', 'quota', 'All types', [
+          ('standard', 'Standard'), ('custom', 'Custom'), ('unlimited', 'Unlimited')])}}
+        {{filter('Role', 'role', 'All roles', [('crew', 'Crew'), ('administrator', 'Admins')])}}
+      </div>
+      <div class="line table-summary">
+        {% call summary(members|length, 'account', 'accounts', shown, '/admin/people', reviewing) %}
+          {% if matches %}
+            <a data-switch data-preset="duplicates" href="/admin/people?status=duplicates" {% if duplicates_only %}aria-current="page"{% endif %}>
+              {{matches|length}} possible duplicate{{'' if matches|length==1 else 's'}} <span aria-hidden="true">→</span>
+            </a>
+          {% endif %}
+        {% endcall %}
+      </div>
+    {% elif part == 'rows' %}
+      {% for a in members %}
+        {% set related = matches.get(a.id, []) %}
+        <tbody data-row data-id="{{a.id}}" data-name="{{a.full_name|admin_name}}" data-username="{{a.username}}"
+               data-role="{{'administrator' if a.administrator else 'crew'}}"
+               {% if a.status=='pending' %}data-wait-for-save{% else %}data-first="{{a.first_name}}" data-middle="{{a.middle_name}}" data-last="{{a.last_name}}" data-revision="{{a.revision}}"{% endif %}
+               data-status="{{a.status}}" data-quota="{{a.quota_mode}}" data-created="{{a.created}}"
+               data-used="{{a.balance.used}}" data-limit="{{a.balance.limit if a.balance.limit is not none else 'Infinity'}}"
+               {% if a.custom_bytes %}data-amount="{{a.custom_bytes|gb_input}}"{% endif %}
+               {% if a.id|string == expanded_account %}data-expanded{% endif %}
+               {% if related %}data-review="duplicates"{% endif %}
+               {% if (duplicates_only and not related) or (reviewing and a.status!='pending') %}hidden{% endif %}>
+          <tr class="record account-summary">
+            <th scope="row">{{a.full_name|admin_name}}
+              {% if a.is_sample %}<small>Simulated</small>{% elif a.administrator %}<small>Administrator{% if a.administrator==session.operator %} · You{% endif %}</small>{% endif %}
+              {% if related %}
+              <span class="duplicate-flag">Possible duplicate</span>
+              <span class="match-summary">Matches {{related[0].username}} · {{related[0].status|capitalize}}{% if related|length>1 %} +{{related|length - 1}} more{% endif %}</span>
+              {% endif %}
+            </th>
+            <td class="username" id="user-{{a.id}}">{{a.username}}</td>
+            <td class="state">
+              {% if a.status=='suspended' and a.management_enabled %}
+                <span class="tag">Personal access suspended</span>
+                <small class="warning">Administrator access active</small>
+              {% else %}<span class="tag">{{a.status|capitalize}}</span>{% endif %}
+              {% if not a.signed %}<small class="warning">Signature needed</small>{% endif %}
+            </td>
+            <td class="numeric used" data-label="Used">{{a.balance.used|volume}}</td>
+            <td class="numeric allowance" data-label="Allowance">{{'Unlimited' if a.balance.limit is none else a.balance.limit|gb ~ ' GB'}}
+              {% if a.quota_mode=='custom' %}<small>Custom</small>{% endif %}
+            </td>
+            <td class="created"><time datetime="{{a.created}}" title="{{a.created|date(plan.zone)}}">{{a.created|date(plan.zone,short=true)}}</time></td>
+            <td class="record-controls">
+              {{expand('Review' if a.status=='pending' else 'Manage',
+                       'details-' ~ a.id, 'user-' ~ a.id, primary=a.status=='pending')}}
+            </td>
+          </tr>
+          {% call details('details-' ~ a.id, columns) %}{{account_actions(a, related, templates)}}{% endcall %}
+        </tbody>
+      {% endfor %}
+    {% else %}
+      {% for status, example in templates.items() %}
+        <template id="forms-{{status}}">{{controls(example, [])}}</template>
+      {% endfor %}
+      {{empty('No accounts match these filters.' if members else 'No accounts in this patrol yet.', shown,
+              no_matches if duplicates_only else no_pending if reviewing else '')}}
+    {% endif %}
+  {% endcall %}
+</div>

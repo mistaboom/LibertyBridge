@@ -390,7 +390,7 @@ class InboxBadgeTests(PortalCase):
             )
         with state.database(write=True) as db:
             reset_requests.submit(db, state.config(db), {"username": "morgan"})
-        with patch.object(admin_pages, "_roster", side_effect=AssertionError):
+        with patch.object(admin_pages, "roster", side_effect=AssertionError):
             for path in pages:
                 page = self.get(self.admin, path).text
                 self.assertIn('aria-label="2 pending alerts">2</span>', page)

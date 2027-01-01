@@ -116,6 +116,10 @@ class PaceTests(unittest.TestCase):
         self.assertEqual(summary.device_totals, {1: 41, 2: 40})
         self.assertEqual(summary.device_totals, state.device_totals(self.db, self.cfg, 1))
         self.assertEqual([p.used for p in summary.cycle.points], [0, 23, 50])
+        chart = pace.personal_summary(self.db, self.cfg, account, now=now, include_devices=False)
+        self.assertEqual(chart.balance, summary.balance)
+        self.assertEqual(chart.cycle, summary.cycle)
+        self.assertEqual(chart.device_totals, {})
         self.assertEqual(pace.personal_summary(self.db, self.cfg, account, now=end).cycle.used, 81)
 
     def test_personal_and_vessel_summaries_preserve_large_direction_totals(self):

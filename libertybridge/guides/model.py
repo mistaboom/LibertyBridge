@@ -29,4 +29,3 @@ class Guide:
     topics: tuple[Topic, ...]
     ashore: str
     sources: tuple[tuple[str, str], ...] = ()
-    expanded: int = 1

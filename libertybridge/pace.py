@@ -146,7 +146,20 @@ def report(db, cfg, *, sample: bool, now: datetime) -> Report:
     return _report(cfg, window, cfg["plan"].total_bytes, readings)
 
 
-def personal_summary(db, cfg, account, *, now: datetime) -> PersonalSummary:
+def _personal_usage(db, person, ranges, devices):
+    if devices:
+        return state.device_periods(db, person, ranges, include_credits=True)
+    # A chart only needs directional totals per period. Use the covering
+    # person/time index without fetching device rows or sorting the ledger.
+    query = """SELECT ?, 0, sum(uploaded), sum(downloaded) FROM usage
+               WHERE person=? AND stamp>=? AND stamp<? HAVING count(*)>0
+               UNION ALL SELECT ?, NULL, sum(uploaded), 0 FROM outage_credits
+               WHERE person=? AND stamp>=? AND stamp<? HAVING count(*)>0"""
+    params = (n for day, lo, hi in ranges for n in (day, person, lo, hi) * 2)
+    return db.execute(" UNION ALL ".join([query] * len(ranges)), tuple(params))
+
+
+def personal_summary(db, cfg, account, *, now: datetime, include_devices=True) -> PersonalSummary:
     """Share one indexed ledger pass across the graph, balance and device list."""
     window = _window(cfg, now)
     ranges = list(window.ranges())
@@ -157,9 +170,7 @@ def personal_summary(db, cfg, account, *, now: datetime) -> PersonalSummary:
     periods = [[0, 0, 0] for _ in window.checkpoints]
     devices = {}
     uploaded = downloaded = credited = 0
-    for index, device, up, down in state.device_periods(
-        db, account["person"], ranges, include_credits=True
-    ):
+    for index, device, up, down in _personal_usage(db, account["person"], ranges, include_devices):
         if device is None:
             credited += up
             if index is not None:
@@ -170,7 +181,8 @@ def personal_summary(db, cfg, account, *, now: datetime) -> PersonalSummary:
             periods[index][1] += down
         uploaded += up
         downloaded += down
-        devices[device] = devices.get(device, 0) + up + down
+        if include_devices:
+            devices[device] = devices.get(device, 0) + up + down
     balance = state.balance_from_totals(cfg, account, uploaded, downloaded, credited)
     readings = [(state.charged_bytes(*period), 0, 0) for period in periods]
     cycle = _report(cfg, window, balance["limit"], readings)
@@ -179,7 +191,7 @@ def personal_summary(db, cfg, account, *, now: datetime) -> PersonalSummary:
 
 def personal_report(db, cfg, account, *, now: datetime) -> Report:
     """Compare unlimited users with the standard allowance without assigning a cap."""
-    return personal_summary(db, cfg, account, now=now).cycle
+    return personal_summary(db, cfg, account, now=now, include_devices=False).cycle
 
 
 def _report(cfg, window, capacity, readings):

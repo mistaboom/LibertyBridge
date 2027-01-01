@@ -6,7 +6,6 @@ _PHOTOS = ("Apple · Pause iCloud Photos uploads", "https://support.apple.com/en
 
 IPHONE = Guide(
     key="iphone",
-    expanded=2,
     label="iPhone & iPad",
     lead="Turn on Low Data Mode for this Wi-Fi and switch off iCloud Backup separately.",
     topics=(

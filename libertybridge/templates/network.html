@@ -72,7 +72,7 @@
 {% endmacro %}
 
 {% set network_status = 'Copy only' if not host else 'Pending review' if draft else cfg.interface %}
-{% call disclosure('Appliance IP and DNS', id='network-draft', meta=network_status, opened=draft or edit_ip or discarded or applied or apply_error is defined, refresh='network-draft') %}
+{% call disclosure('Appliance IP and DNS', id='network-draft', meta=network_status, opened=(draft and saved) or edit_ip or discarded or applied or apply_error is defined, refresh='network-draft') %}
   <div id="appliance-network" class="stack">
     {% if discarded %}
       <p data-saved-banner role="status" class="notice success">Pending changes discarded. Network settings are unchanged.</p>

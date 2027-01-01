@@ -74,7 +74,7 @@
 {% macro rule_list(category, anchor, title) %}
   {% set bypass = category == 'infrastructure' %}
   {% set rules = network_rules|selectattr('category', 'equalto', category)|sort(attribute='label') %}
-  {% call disclosure(title, id=anchor, meta=rules|length ~ ' saved', opened=bypass or rule_category|default('') == category, refresh=anchor) %}
+  {% call disclosure(title, id=anchor, meta=rules|length ~ ' saved', opened=rule_category|default('') == category, refresh=anchor) %}
     {% if bypass %}
       <p>Servers on this list skip sign-in and quotas. Their traffic counts toward the plan. Block all internet still applies.</p>
       <details>

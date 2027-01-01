@@ -1,28 +1,11 @@
-{% from "allowance.html" import allowance_meter %}
+{% from "daily_reading.html" import summary, amounts %}
 {% from "sections.html" import disclosure %}
 {% from "feedback.html" import feedback %}
 {% from "fields.html" import select_field %}
 
-{% set budget_status %}
-  {% if daily.limit is not none %}
-    <span class="line">
-      <strong{% if daily.exhausted %} class="warning"{% endif %}>{{daily.left|volume}} left today</strong>
-      <span>Resets {{daily.next_label}}</span>
-    </span>
-  {% else %}
-    Daily budget {{'inactive' if daily.enabled else 'off'}}
-  {% endif %}
-{% endset %}
-{% call disclosure("Usage controls", id="usage-controls", refresh="usage-controls", meta=budget_status|trim,
+{% call disclosure("Usage controls", id="usage-controls", refresh="usage-controls", meta=summary(daily)|trim,
                    opened=show_daily|default(false) or daily_error is defined) %}
-  {% if daily.limit is not none %}
-    <div class="daily-usage">
-      {{allowance_meter(daily, 'Daily budget used', ' today across all devices')}}
-      {% if daily.exhausted %}<strong class="warning">Daily budget reached</strong>{% endif %}
-    </div>
-  {% elif balance.limit is none %}
-    <small>Daily budgeting is inactive while your allowance is unlimited.</small>
-  {% endif %}
+  {{amounts(daily,balance)}}
   <form id="daily-budget" method="post" action="/device#usage-controls" class="stack" data-saved="Daily budget saved">
     {{action("daily_budget")}}
     <label class="check"><input type="checkbox" name="enabled" value="yes"{% if daily_form.enabled %} checked{% endif %}>Use a daily budget</label>

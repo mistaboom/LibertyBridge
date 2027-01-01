@@ -62,7 +62,8 @@ function setupPace(card) {
 }
 document.querySelectorAll(".pace").forEach(setupPace);
 document.addEventListener("lb:updated", event => {
-  const card = event.detail.current.querySelector(".pace");
+  const {current} = event.detail;
+  const card = current.matches(".pace") ? current : current.querySelector(".pace");
   if (card) setupPace(card);
 });
 document.addEventListener("pointerdown", event => {

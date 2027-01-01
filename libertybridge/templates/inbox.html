@@ -27,6 +27,7 @@
     {% call disclosure(notice.title, id=notice.key, meta=notice.summary, count=notice.count,
                        shortcut=notice if notice.link and not notice.details else none,
                        attention=notice.worker_issue, opened=retry_group, remember=true) %}
+      {% if open_groups is not defined or notice.key in open_groups %}
       <p>{{notice.message}}</p>
       {% if notice.worker_issue %}{{worker_heartbeats()}}{% endif %}
       {% for applicant in notice.applicants %}
@@ -129,6 +130,9 @@
           {% endif %}
         </article>
       {% endfor %}
+      {% else %}
+        <small>Checking for the latest items…</small>
+      {% endif %}
     {% endcall %}
   {% else %}
     <section class="panel"><h2>All caught up</h2><p>No requests or warnings to review.</p></section>

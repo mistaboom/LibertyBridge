@@ -1,0 +1,5 @@
+  {% if monitoring and traffic.mode == 'block' %}
+    <p id="usage-notice" class="notice warning">Internet access is off. Onboard services are still available.</p>
+  {% elif monitoring and (not traffic.available or not traffic.controller_healthy) %}
+    <p id="usage-notice" class="notice caution">Usage may be out of date.</p>
+  {% else %}<p id="usage-notice" hidden></p>{% endif %}
